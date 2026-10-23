@@ -4,6 +4,8 @@ Runs inside Blender's own Python (`blender --background --python build.py -- ...
 It must stay self-contained: stdlib, bpy, bmesh and mathutils only, never
 `merkle_city`. It adds no randomness; everything comes from the plan, including
 which windows are lit (see `window_is_lit`, specified in docs/plan-format.md).
+The builder owns shapes and colours of materials the plan does not name
+(asphalt, glass, foliage by season...).
 
 Geometry uses the data API and bmesh only. bpy.ops is limited to file output
 (save, render, glTF export).
@@ -22,122 +24,104 @@ from mathutils import Euler, Matrix, Vector
 
 MM = 1 / 1000
 COLOUR_LAYER = "Col"
-BASE, EMISSIVE, GLOW = 0, 1, 2
-"""Material slots: BASE for everything, EMISSIVE for lit windows and lights, GLOW for the
-dim light pools under street lights."""
-GLOW_STRENGTH = 1.0
+BASE, EMISSIVE = 0, 1
+"""Material slots: BASE for everything, EMISSIVE for lit windows, signs and lamp heads."""
+LIT_STRENGTH = 2.2
 
-SIDEWALK_HEIGHT = 0.15
-SLAB_HEIGHT = 0.2
-SLAB_INSET = 1.0
-"""Parks, plazas and fields stop short of the lot edge so lot boundaries stay readable."""
+# Heights (m). The carriageway is at 0; sidewalks, quays and blocks are raised.
+GROUND_BOTTOM = -3.0
+CURB = 0.18
+GRASS = 0.24
+WATER_LEVEL = -1.1
+MARK = 0.02
 
-GROUND_BOTTOM = -4.0
-WATER_LEVEL = -1.5
-DECK_TOP = 0.0
-DECK_THICKNESS = 0.9
-RAILING_HEIGHT = 1.1
-RAILING_WIDTH = 0.3
-ARCH_SEGMENTS = 10
-PYLON_HEIGHT = 18.0
-PYLON_SIDE = 1.6
-CABLE_SEGMENTS = 12
-CABLE_SAG = 0.85
-"""Share of the pylon height the main cable drops to at mid-span."""
+STRATA = ((0.14, (0.80, 0.68, 0.46)), (0.46, (0.44, 0.28, 0.15)), (0.40, (0.30, 0.19, 0.11)))
+"""Slab layers under the ground: share of the depth and colour, top to bottom."""
+SLAB_DEPTH_SHARE = 0.07
 
-STRATA = ((0.25, (0.17, 0.11, 0.06)), (0.35, (0.26, 0.18, 0.11)), (0.40, (0.30, 0.29, 0.27)))
-"""Diorama layers below the ground: share of the slab depth and colour, top to bottom."""
-SLAB_DEPTH_SHARE = 0.05
-"""Slab depth as a share of the site side, so the cut stays visible at any city size."""
+ASPHALT = (0.10, 0.10, 0.11)
+SIDEWALK = (0.60, 0.58, 0.55)
+CURB_SIDE = (0.42, 0.41, 0.40)
+LOT_PAVING = (0.66, 0.63, 0.58)
+PLAZA = (0.78, 0.70, 0.56)
+PLAZA_RING = (0.62, 0.52, 0.40)
+LINE_YELLOW = (0.95, 0.68, 0.05)
+LINE_WHITE = (0.88, 0.88, 0.86)
+QUAY = (0.62, 0.56, 0.46)
+STONE = (0.70, 0.66, 0.58)
+BANK = (0.46, 0.34, 0.22)
+WATER = (0.04, 0.34, 0.46)
+DECK = (0.52, 0.36, 0.22)
+GLASS = (0.10, 0.17, 0.24)
+CURTAIN_GLASS = (0.18, 0.34, 0.48)
+DOOR = (0.10, 0.07, 0.06)
+FLAT_ROOF = (0.78, 0.76, 0.72)
+STEEL = (0.30, 0.31, 0.33)
+TANK = (0.50, 0.34, 0.20)
+HEDGE = (0.10, 0.30, 0.08)
+WOOD = (0.48, 0.30, 0.16)
+LAMP_POST = (0.16, 0.18, 0.17)
+LIT_WINDOW = (1.0, 0.76, 0.42)
+LAMP_LIGHT = (1.0, 0.82, 0.52)
+LAMP_WATTS = {"dawn": 500, "sunset": 700, "night": 1600}
+"""Spot light power under each lamp head, by time of day."""
+LAMP_CONE = 110
+LAMP_REACH = 1.0
+"""Distance (m) from the post to the lamp head along the arm."""
+LAMP_HEAD = 4.25
+TYRE = (0.06, 0.06, 0.06)
+HEADLIGHT = (1.0, 0.95, 0.80)
+FLOWERS = ((0.95, 0.25, 0.30), (0.98, 0.80, 0.15), (0.75, 0.35, 0.90), (1.0, 0.55, 0.20))
+TRUNK = (0.30, 0.18, 0.09)
+SNOW = (0.88, 0.90, 0.94)
 
-SILL, HEAD = 0.30, 0.75
-"""Window band within a floor, as shares of the floor height."""
-JAMB = 0.20
-"""Wall on each side of a window, as a share of the bay width."""
-MIN_BAY_SHARE = 0.8
-"""Walls shorter than this share of one bay get no windows."""
-WINDOW_OFFSET = 0.05
-"""Window panes float this far (m) in front of their wall."""
-
-ASPHALT = (0.035, 0.037, 0.042)
-SIDEWALK = (0.42, 0.42, 0.40)
-BANK = (0.20, 0.16, 0.11)
-WATER = (0.03, 0.12, 0.20)
-CONCRETE = (0.45, 0.44, 0.42)
-STONE = (0.60, 0.56, 0.48)
-GLASS = (0.035, 0.05, 0.07)
-LIT_WINDOW = (1.0, 0.72, 0.38)
-LIT_STRENGTH = 6.0
-PLAZA = (0.55, 0.48, 0.38)
-SNOW = (0.70, 0.72, 0.76)
-GROUND_BY_SEASON = {
-    "spring": {
-        "meadow": (0.20, 0.36, 0.10),
-        "park": (0.12, 0.36, 0.08),
-        "field": (0.40, 0.46, 0.14),
-    },
-    "summer": {
-        "meadow": (0.16, 0.27, 0.09),
-        "park": (0.09, 0.30, 0.07),
-        "field": (0.42, 0.38, 0.12),
-    },
-    "autumn": {
-        "meadow": (0.28, 0.25, 0.09),
-        "park": (0.20, 0.22, 0.07),
-        "field": (0.36, 0.26, 0.10),
-    },
-    "winter": {"meadow": SNOW, "park": (0.62, 0.66, 0.66), "field": (0.66, 0.67, 0.70)},
+GRASS_BY_SEASON = {
+    "spring": (0.30, 0.58, 0.16),
+    "summer": (0.22, 0.50, 0.12),
+    "autumn": (0.48, 0.44, 0.13),
+    "winter": SNOW,
 }
-"""Meadow, park and field colours by the `season` trait."""
-TRUNK = (0.18, 0.11, 0.06)
 FOLIAGE_BY_SEASON = {
-    "spring": {
-        "round": (0.30, 0.50, 0.12),
-        "poplar": (0.36, 0.52, 0.14),
-        "conifer": (0.05, 0.20, 0.08),
-    },
-    "summer": {
-        "round": (0.10, 0.28, 0.06),
-        "poplar": (0.14, 0.32, 0.07),
-        "conifer": (0.04, 0.16, 0.07),
-    },
-    "autumn": {
-        "round": (0.62, 0.25, 0.04),
-        "poplar": (0.66, 0.46, 0.05),
-        "conifer": (0.04, 0.15, 0.07),
-    },
-    "winter": {"round": SNOW, "poplar": (0.30, 0.24, 0.18), "conifer": (0.06, 0.16, 0.10)},
-}
-TREE_SEGMENTS = 6
-TRUNK_SIDE = 0.45
-LAMP_HEIGHT, LAMP_ARM = 6.5, 1.6
-LAMP_GREY = (0.12, 0.12, 0.13)
-LAMP_LIGHT = (1.0, 0.80, 0.50)
-POOL = (0.42, 0.28, 0.12)
-POOL_RADIUS = 5.0
-POOL_HEIGHT = 0.03
-BEACON = (1.0, 0.15, 0.10)
+    "spring": {"round": (0.36, 0.66, 0.16), "poplar": (0.42, 0.68, 0.18),
+               "conifer": (0.08, 0.30, 0.12), "blossom": (0.98, 0.58, 0.74),
+               "bush": (0.24, 0.52, 0.12)},
+    "summer": {"round": (0.16, 0.44, 0.08), "poplar": (0.22, 0.50, 0.10),
+               "conifer": (0.06, 0.26, 0.10), "blossom": (0.20, 0.48, 0.10),
+               "bush": (0.14, 0.40, 0.08)},
+    "autumn": {"round": (0.92, 0.42, 0.06), "poplar": (0.96, 0.72, 0.10),
+               "conifer": (0.06, 0.24, 0.10), "blossom": (0.86, 0.22, 0.10),
+               "bush": (0.70, 0.30, 0.08)},
+    "winter": {"round": SNOW, "poplar": (0.42, 0.32, 0.22), "conifer": (0.10, 0.26, 0.14),
+               "blossom": SNOW, "bush": (0.80, 0.84, 0.88)},
+}  # fmt: skip
+TREE_SEGMENTS = 7
+
 SUN = {
-    "day": ((1.0, 0.97, 0.92), 4.0, 50),
-    "dawn": ((1.0, 0.78, 0.62), 2.5, 15),
-    "sunset": ((1.0, 0.62, 0.40), 2.5, 12),
-    "night": ((0.55, 0.62, 1.0), 0.7, 40),
+    "day": ((1.0, 0.96, 0.90), 3.6, 52),
+    "dawn": ((1.0, 0.80, 0.64), 2.6, 18),
+    "sunset": ((1.0, 0.66, 0.44), 2.6, 15),
+    "night": ((0.58, 0.66, 1.0), 0.5, 45),
 }
 AMBIENT = {
-    "day": ((0.55, 0.70, 0.90), 1.0),
-    "dawn": ((0.80, 0.62, 0.62), 1.0),
-    "sunset": ((0.85, 0.50, 0.35), 1.0),
-    "night": ((0.10, 0.13, 0.26), 1.0),
+    "day": ((0.78, 0.84, 0.95), 1.0),
+    "dawn": ((0.86, 0.72, 0.70), 0.9),
+    "sunset": ((0.90, 0.62, 0.48), 0.9),
+    "night": ((0.12, 0.15, 0.30), 0.9),
 }
 """World light (colour, strength); the backdrop the camera sees is SKY."""
 SKY = {
-    "day": (0.55, 0.70, 0.90),
-    "dawn": (0.80, 0.62, 0.62),
-    "sunset": (0.85, 0.50, 0.35),
-    "night": (0.02, 0.03, 0.07),
+    "day": ((0.80, 0.84, 0.90), (0.95, 0.96, 0.97)),
+    "dawn": ((0.86, 0.74, 0.72), (0.97, 0.90, 0.86)),
+    "sunset": ((0.86, 0.60, 0.48), (0.98, 0.84, 0.70)),
+    "night": ((0.03, 0.04, 0.09), (0.10, 0.12, 0.22)),
 }
-OVERLAY_INK = {"day": 0.06, "dawn": 0.08, "sunset": 0.08, "night": 0.75}
+"""Backdrop gradient (top, bottom)."""
+OVERLAY_INK = {"day": 0.10, "dawn": 0.10, "sunset": 0.10, "night": 0.75}
 ENGINES = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH", "CYCLES": "CYCLES"}
+FALLBACK = {"EEVEE": "WORKBENCH", "WORKBENCH": "CYCLES"}
+CYCLES_SAMPLES = 16
+ASPECT = 3 / 4
+"""Render height over width."""
 
 
 def timing(phase: str, started: float) -> float:
@@ -146,8 +130,9 @@ def timing(phase: str, started: float) -> float:
     return now
 
 
-def oklch_to_linear_srgb(lightness: int, chroma: int, hue: int) -> tuple[float, float, float]:
-    """Plan colours are OKLCH in thousandths (L, C) and degrees (H)."""
+def oklch(colour) -> tuple[float, float, float]:
+    """Plan colours are OKLCH in thousandths (L, C) and degrees (H); returns linear sRGB."""
+    lightness, chroma, hue = colour
     big_l, c, h = lightness / 1000, chroma / 1000, math.radians(hue)
     a, b = c * math.cos(h), c * math.sin(h)
     l_ = (big_l + 0.3963377774 * a + 0.2158037573 * b) ** 3
@@ -172,6 +157,15 @@ def window_is_lit(lit_seed: int, index: int, permille: int) -> bool:
     return x % 1000 < permille
 
 
+# ---------------------------------------------------------------------------- primitives
+
+
+def new_bmesh():
+    bm = bmesh.new()
+    # 8-bit colours: a quarter of the size of float colours in the glb.
+    return bm, bm.loops.layers.color.new(COLOUR_LAYER)
+
+
 def add_face(bm, layer, corners, colour, material: int = BASE) -> None:
     face = bm.faces.new([bm.verts.new(corner) for corner in corners])
     face.material_index = material
@@ -179,9 +173,11 @@ def add_face(bm, layer, corners, colour, material: int = BASE) -> None:
         loop[layer] = (*colour, 1.0)
 
 
-def add_box(bm, layer, rect, z0, z1, side, top) -> None:
+def add_box(bm, layer, rect, z0, z1, side, top, material: int = BASE) -> None:
     """Box without a bottom face, coloured per face through corner colours."""
     x0, y0, x1, y1 = rect
+    if x1 <= x0 or y1 <= y0 or z1 <= z0:
+        return
     v = [bm.verts.new(co) for co in (
         (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),
         (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),
@@ -195,99 +191,32 @@ def add_box(bm, layer, rect, z0, z1, side, top) -> None:
     ]
     for verts, colour in faces:
         face = bm.faces.new(verts)
+        face.material_index = material
         for loop in face.loops:
             loop[layer] = (*colour, 1.0)
 
 
-def add_gable(bm, layer, rect, z, height, ridge: str, roof, wall) -> None:
-    """Two roof slopes meeting at a ridge along `ridge`, closed by two wall-coloured gables."""
-    x0, y0, x1, y1 = rect
-    top = z + height
-    if ridge == "x":
-        ym = (y0 + y1) / 2
-        faces = [
-            (((x0, y0, z), (x1, y0, z), (x1, ym, top), (x0, ym, top)), roof),
-            (((x1, y1, z), (x0, y1, z), (x0, ym, top), (x1, ym, top)), roof),
-            (((x0, y1, z), (x0, y0, z), (x0, ym, top)), wall),
-            (((x1, y0, z), (x1, y1, z), (x1, ym, top)), wall),
-        ]
-    else:
-        xm = (x0 + x1) / 2
-        faces = [
-            (((x1, y0, z), (x1, y1, z), (xm, y1, top), (xm, y0, top)), roof),
-            (((x0, y1, z), (x0, y0, z), (xm, y0, top), (xm, y1, top)), roof),
-            (((x0, y0, z), (x1, y0, z), (xm, y0, top)), wall),
-            (((x1, y1, z), (x0, y1, z), (xm, y1, top)), wall),
-        ]
-    for corners, colour in faces:
-        add_face(bm, layer, corners, colour)
-
-
-class WindowCounter:
-    """Numbers a building's windows in the canonical order of docs/plan-format.md."""
-
-    def __init__(self, lit_seed: int, permille: int) -> None:
-        self.lit_seed, self.permille, self.index = lit_seed, permille, 0
-
-    def next_is_lit(self) -> bool:
-        lit = window_is_lit(self.lit_seed, self.index, self.permille)
-        self.index += 1
-        return lit
-
-
-def add_wall(bm, layer, a, b, z0, z1, floors: int, bay: float, wall, windows: WindowCounter):
-    """One wall quad from corner a to corner b (outward normal on the right), with one window
-    quad per floor and bay floating WINDOW_OFFSET in front of it. Floating panes keep the
-    face count at one per window instead of cutting the wall around each of them."""
-    add_face(bm, layer, ((*a, z0), (*b, z0), (*b, z1), (*a, z1)), wall)
-    length = math.dist(a, b)
-    bays = round(length / bay)
-    if length < bay * MIN_BAY_SHARE or bays < 1:
+def add_prism(bm, layer, centre, z0, z1, r0, r1, segments, colour, material=BASE, cap=True,
+              rotation=0.0) -> None:  # fmt: skip
+    """Regular `segments`-gon frustum from radius r0 at z0 to r1 at z1 (r1 = 0 is a cone)."""
+    cx, cy = centre
+    ring = [(math.cos(rotation + 2 * math.pi * k / segments),
+             math.sin(rotation + 2 * math.pi * k / segments)) for k in range(segments)]  # fmt: skip
+    low = [(cx + r0 * c, cy + r0 * s, z0) for c, s in ring]
+    if r1 == 0:
+        for k in range(segments):
+            add_face(bm, layer, (low[k], low[(k + 1) % segments], (cx, cy, z1)), colour, material)
         return
-    nx, ny = (b[1] - a[1]) / length * WINDOW_OFFSET, (a[0] - b[0]) / length * WINDOW_OFFSET
-
-    def point(t: float, z: float) -> tuple[float, float, float]:
-        return (a[0] + (b[0] - a[0]) * t + nx, a[1] + (b[1] - a[1]) * t + ny, z)
-
-    floor_height = (z1 - z0) / floors
-    for floor in range(floors):
-        bottom = z0 + floor * floor_height
-        sill, head = bottom + floor_height * SILL, bottom + floor_height * HEAD
-        for i in range(bays):
-            w0, w1 = (i + JAMB) / bays, (i + 1 - JAMB) / bays
-            lit = windows.next_is_lit()
-            add_face(
-                bm, layer, (point(w0, sill), point(w1, sill), point(w1, head), point(w0, head)),
-                LIT_WINDOW if lit else GLASS, EMISSIVE if lit else BASE,
-            )  # fmt: skip
-
-
-def add_building(bm, layer, building, palette, base: float, permille: int) -> None:
-    """Tiers with windowed walls and a roof-coloured top; a gable roof sits on the top tier.
-    Walls go south, east, north, west, matching the window numbering."""
-    wall = palette[building["wall"]]
-    roof = building["roof"]
-    bay = building["bay"] * MM
-    windows = WindowCounter(building["lit_seed"], permille)
-    for tier in building["tiers"]:
-        x0, y0, x1, y1 = rect_m(tier["rect"])
-        z0, z1 = (base + value * MM for value in tier["z"])
-        add_face(
-            bm, layer, ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)), palette["roof"]
-        )
-        corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
-        for i in range(4):
-            add_wall(bm, layer, corners[i], corners[(i + 1) % 4], z0, z1, tier["floors"], bay,
-                     wall, windows)  # fmt: skip
-    if roof["kind"] == "gable":
-        top = building["tiers"][-1]
-        z = base + top["z"][1] * MM
-        add_gable(bm, layer, rect_m(top["rect"]), z, roof["height"] * MM, roof["ridge"],
-                  palette["roof"], wall)  # fmt: skip
+    high = [(cx + r1 * c, cy + r1 * s, z1) for c, s in ring]
+    for k in range(segments):
+        j = (k + 1) % segments
+        add_face(bm, layer, (low[k], low[j], high[j], high[k]), colour, material)
+    if cap:
+        add_face(bm, layer, high, colour, material)
 
 
 def add_beam(bm, layer, start, end, thickness: float, colour, material: int = BASE) -> None:
-    """Square prism between two 3D points (cables, arch ribs); open at both ends."""
+    """Square prism between two 3D points; open at both ends."""
     a, b = Vector(start), Vector(end)
     axis = (b - a).normalized()
     side = axis.cross(Vector((0, 0, 1)))
@@ -306,83 +235,31 @@ def add_beam(bm, layer, start, end, thickness: float, colour, material: int = BA
             loop[layer] = (*colour, 1.0)
 
 
-def add_bridge(bm, layer, bridge, accent) -> None:
-    """Deck and railings for every bridge, plus piers (beam), ribs (arch) or pylons and
-    cables (suspension). Geometry is built along the bridge axis in local (u, v) terms."""
-    x0, y0, x1, y1 = rect_m(bridge["rect"])
-    along_y = bridge["axis"] == "y"
-    u0, u1, v0, v1 = (y0, y1, x0, x1) if along_y else (x0, x1, y0, y1)
-
-    def at(u: float, v: float, z: float) -> tuple[float, float, float]:
-        return (v, u, z) if along_y else (u, v, z)
-
-    def box(ua, ub, va, vb, z0, z1, colour) -> None:
-        corners = (va, ua, vb, ub) if along_y else (ua, va, ub, vb)
-        add_box(bm, layer, corners, z0, z1, colour, colour)
-
-    deck_bottom = DECK_TOP - DECK_THICKNESS
-    box(u0, u1, v0, v1, deck_bottom, DECK_TOP, CONCRETE)
-    for va, vb in ((v0, v0 + RAILING_WIDTH), (v1 - RAILING_WIDTH, v1)):
-        box(u0, u1, va, vb, DECK_TOP, DECK_TOP + RAILING_HEIGHT, CONCRETE)
-
-    span = u1 - u0
-    style = bridge["style"]
-    if style == "beam":
-        for share in (1 / 3, 2 / 3):
-            u = u0 + span * share
-            box(u - 1.0, u + 1.0, v0 + 1.0, v1 - 1.0, GROUND_BOTTOM, deck_bottom, CONCRETE)
-    elif style == "arch":
-        rise = deck_bottom - WATER_LEVEL
-        for v in (v0 + 1.0, v1 - 1.0):
-            points = []
-            for k in range(ARCH_SEGMENTS + 1):
-                t = k / ARCH_SEGMENTS
-                points.append(at(u0 + span * t, v, WATER_LEVEL + rise * 4 * t * (1 - t)))
-            for start, end in zip(points, points[1:], strict=False):
-                add_beam(bm, layer, start, end, 0.9, accent)
-    elif style == "suspension":
-        towers = (u0 + span * 0.2, u0 + span * 0.8)
-        top = DECK_TOP + PYLON_HEIGHT
-        for u in towers:
-            for v in (v0, v1):
-                box(u - PYLON_SIDE / 2, u + PYLON_SIDE / 2, v - PYLON_SIDE / 2, v + PYLON_SIDE / 2,
-                    GROUND_BOTTOM, top, accent)  # fmt: skip
-            box(u - 0.5, u + 0.5, v0, v1, top - 1.5, top - 0.5, accent)
-        for v in (v0, v1):
-            # Back stays to the banks, then a sagging main span between the pylons.
-            add_beam(bm, layer, at(u0, v, DECK_TOP), at(towers[0], v, top), 0.35, accent)
-            add_beam(bm, layer, at(towers[1], v, top), at(u1, v, DECK_TOP), 0.35, accent)
-            previous = at(towers[0], v, top)
-            for k in range(1, CABLE_SEGMENTS + 1):
-                t = k / CABLE_SEGMENTS
-                z = top - PYLON_HEIGHT * CABLE_SAG * 4 * t * (1 - t)
-                point = at(towers[0] + (towers[1] - towers[0]) * t, v, z)
-                add_beam(bm, layer, previous, point, 0.35, accent)
-                previous = point
-
-
-def add_prism(bm, layer, centre, z0, z1, r0, r1, segments, colour, material=BASE, scale_y=1.0,
-              cap=True) -> None:  # fmt: skip
-    """Regular `segments`-gon frustum from radius r0 at z0 to r1 at z1 (r1 = 0 is a cone),
-    optionally squashed along y; open at the bottom."""
-    cx, cy = centre
-    ring = [(math.cos(2 * math.pi * k / segments), math.sin(2 * math.pi * k / segments))
-            for k in range(segments)]  # fmt: skip
-    low = [(cx + r0 * c, cy + r0 * s * scale_y, z0) for c, s in ring]
-    if r1 == 0:
-        for k in range(segments):
-            add_face(bm, layer, (low[k], low[(k + 1) % segments], (cx, cy, z1)), colour, material)
-        return
-    high = [(cx + r1 * c, cy + r1 * s * scale_y, z1) for c, s in ring]
-    for k in range(segments):
-        j = (k + 1) % segments
-        add_face(bm, layer, (low[k], low[j], high[j], high[k]), colour, material)
-    if cap:
-        add_face(bm, layer, high, colour, material)
+def add_gable(bm, layer, rect, z, height, roof, wall, overhang: float = 0.4) -> None:
+    """Two slopes meeting at a ridge along the longer side, closed by two gables."""
+    x0, y0, x1, y1 = rect
+    top = z + height
+    o = overhang
+    if x1 - x0 >= y1 - y0:
+        ym = (y0 + y1) / 2
+        add_face(bm, layer, ((x0 - o, y0 - o, z), (x1 + o, y0 - o, z), (x1 + o, ym, top),
+                             (x0 - o, ym, top)), roof)  # fmt: skip
+        add_face(bm, layer, ((x1 + o, y1 + o, z), (x0 - o, y1 + o, z), (x0 - o, ym, top),
+                             (x1 + o, ym, top)), roof)  # fmt: skip
+        add_face(bm, layer, ((x0, y1, z), (x0, y0, z), (x0, ym, top)), wall)
+        add_face(bm, layer, ((x1, y0, z), (x1, y1, z), (x1, ym, top)), wall)
+    else:
+        xm = (x0 + x1) / 2
+        add_face(bm, layer, ((x1 + o, y0 - o, z), (x1 + o, y1 + o, z), (xm, y1 + o, top),
+                             (xm, y0 - o, top)), roof)  # fmt: skip
+        add_face(bm, layer, ((x0 - o, y1 + o, z), (x0 - o, y0 - o, z), (xm, y0 - o, top),
+                             (xm, y1 + o, top)), roof)  # fmt: skip
+        add_face(bm, layer, ((x0, y0, z), (x1, y0, z), (xm, y0, top)), wall)
+        add_face(bm, layer, ((x1, y1, z), (x0, y1, z), (xm, y1, top)), wall)
 
 
 def add_blob(bm, layer, centre, z0, z1, radius, segments, colour) -> None:
-    """Low-poly crown: a ring bulging between two cones (a bicone with a waist band)."""
+    """Low-poly crown: a ring bulging between two cones."""
     third = (z1 - z0) / 3
     add_prism(bm, layer, centre, z0, z0 + third, radius * 0.55, radius, segments, colour, cap=False)
     add_prism(bm, layer, centre, z0 + third, z0 + 2 * third, radius, radius * 0.85, segments,
@@ -390,97 +267,690 @@ def add_blob(bm, layer, centre, z0, z1, radius, segments, colour) -> None:
     add_prism(bm, layer, centre, z0 + 2 * third, z1, radius * 0.85, 0, segments, colour)
 
 
-def tree_mesh(name: str, variant, season: str):
+def add_ring(bm, layer, rect, z0, z1, out, side, top) -> None:
+    """A band of `out` metres around a rectangle, without overlapping corners."""
+    x0, y0, x1, y1 = rect
+    add_box(bm, layer, (x0 - out, y0 - out, x1 + out, y0), z0, z1, side, top)
+    add_box(bm, layer, (x0 - out, y1, x1 + out, y1 + out), z0, z1, side, top)
+    add_box(bm, layer, (x0 - out, y0, x0, y1), z0, z1, side, top)
+    add_box(bm, layer, (x1, y0, x1 + out, y1), z0, z1, side, top)
+
+
+def rect_m(rect_mm, inset: float = 0.0) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = (value * MM for value in rect_mm)
+    return (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
+
+
+# ------------------------------------------------------------------------------- facades
+
+
+class Wall:
+    """One side of a footprint, from corner a to corner b with the outward normal on the right."""
+
+    def __init__(self, name: str, rect, a, b) -> None:
+        self.name, self.rect, self.a, self.b = name, rect, a, b
+        self.length = math.dist(a, b)
+        self.nx = (b[1] - a[1]) / self.length
+        self.ny = (a[0] - b[0]) / self.length
+
+    def point(self, t: float, z: float, out: float = 0.0) -> tuple[float, float, float]:
+        a, b = self.a, self.b
+        return (
+            a[0] + (b[0] - a[0]) * t + self.nx * out,
+            a[1] + (b[1] - a[1]) * t + self.ny * out,
+            z,
+        )
+
+    def quad(self, bm, layer, t0, t1, z0, z1, out, colour, material=BASE) -> None:
+        p = self.point
+        add_face(bm, layer, (p(t0, z0, out), p(t1, z0, out), p(t1, z1, out), p(t0, z1, out)),
+                 colour, material)  # fmt: skip
+
+    def slab(self, t0, t1, out0, out1):
+        """Axis-aligned rectangle in front of the wall between t0..t1 and out0..out1 metres."""
+        x0, y0, x1, y1 = self.rect
+        w, h = x1 - x0, y1 - y0
+        if self.name == "s":
+            return (x0 + t0 * w, y0 - out1, x0 + t1 * w, y0 - out0)
+        if self.name == "n":
+            return (x1 - t1 * w, y1 + out0, x1 - t0 * w, y1 + out1)
+        if self.name == "e":
+            return (x1 + out0, y0 + t0 * h, x1 + out1, y0 + t1 * h)
+        return (x0 - out1, y1 - t1 * h, x0 - out0, y1 - t0 * h)
+
+
+def walls(rect) -> list[Wall]:
+    x0, y0, x1, y1 = rect
+    return [Wall("s", rect, (x0, y0), (x1, y0)), Wall("e", rect, (x1, y0), (x1, y1)),
+            Wall("n", rect, (x1, y1), (x0, y1)), Wall("w", rect, (x0, y1), (x0, y0))]  # fmt: skip
+
+
+class Windows:
+    """Numbers a building's windows in the canonical order of docs/plan-format.md."""
+
+    def __init__(self, lit_seed: int, permille: int) -> None:
+        self.lit_seed, self.permille, self.index = lit_seed, permille, 0
+
+    def next_is_lit(self) -> bool:
+        lit = window_is_lit(self.lit_seed, self.index, self.permille)
+        self.index += 1
+        return lit
+
+
+def add_window(bm, layer, wall: Wall, t0, t1, z0, z1, trim, lit: bool) -> None:
+    """A glass pane in a slightly larger frame, both floating just in front of the wall."""
+    margin = 0.12 / wall.length
+    wall.quad(bm, layer, t0 - margin, t1 + margin, z0 - 0.12, z1 + 0.12, 0.04, trim)
+    wall.quad(bm, layer, t0, t1, z0, z1, 0.07, LIT_WINDOW if lit else GLASS,
+              EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def facade(bm, layer, b, wall: Wall, tier, tier_index, colours, windows: Windows, base) -> None:
+    """Windows, balconies and the ground floor on one wall of one tier."""
+    floor_h = b["floor_height"] * MM
+    floors = tier["floors"]
+    z_tier = base + tier["z"][0] * MM
+    bays = max(1, round(wall.length / (b["bay"] * MM)))
+    front = wall.name in b["fronts"]
+    special_ground = tier_index == 0 and front and b["ground"] in ("shop", "lobby", "door")
+    style = b["windows"]
+    for floor in range(floors):
+        z = z_tier + floor * floor_h
+        if floor == 0 and special_ground:
+            ground_floor(bm, layer, b, wall, z, floor_h, colours)
+            continue
+        if wall.length < 2.5:
+            continue
+        if style == "curtain":
+            for i in range(bays):
+                t0, t1 = (i + 0.04) / bays, (i + 0.96) / bays
+                lit = windows.next_is_lit()
+                pane, material = (LIT_WINDOW, EMISSIVE) if lit else (CURTAIN_GLASS, BASE)
+                wall.quad(bm, layer, t0, t1, z + 0.35, z + floor_h - 0.05, 0.05, pane, material)
+            wall.quad(bm, layer, 0, 1, z, z + 0.35, 0.07, colours["trim"])
+            continue
+        if style == "band":
+            lit = windows.next_is_lit()
+            add_window(bm, layer, wall, 0.06, 0.94, z + floor_h * 0.32, z + floor_h * 0.78,
+                       colours["trim"], lit)  # fmt: skip
+            mullion = 0.1 / wall.length
+            for i in range(1, bays):
+                t = i / bays
+                wall.quad(bm, layer, t - mullion, t + mullion, z + floor_h * 0.30,
+                          z + floor_h * 0.80, 0.09, colours["trim"])  # fmt: skip
+            continue
+        for i in range(bays):
+            centre = (i + 0.5) / bays
+            if style == "pair":
+                half = 0.21 / bays
+                for t0 in (centre - half - 0.02 / bays, centre + 0.02 / bays):
+                    lit = windows.next_is_lit()
+                    add_window(bm, layer, wall, t0, t0 + half, z + floor_h * 0.30,
+                               z + floor_h * 0.78, colours["trim"], lit)  # fmt: skip
+            else:
+                half = 0.22 / bays
+                add_window(bm, layer, wall, centre - half, centre + half, z + floor_h * 0.28,
+                           z + floor_h * 0.80, colours["trim"], windows.next_is_lit())  # fmt: skip
+            if b["balconies"] and front and floor > 0:
+                balcony(bm, layer, wall, centre - 0.36 / bays, centre + 0.36 / bays, z, colours)
+
+
+def balcony(bm, layer, wall: Wall, t0, t1, z, colours) -> None:
+    add_box(bm, layer, wall.slab(t0, t1, 0.0, 1.2), z, z + 0.16, colours["trim"], colours["trim"])
+    add_box(bm, layer, wall.slab(t0, t1, 1.12, 1.2), z + 0.16, z + 1.05, colours["accent"],
+            colours["accent"])  # fmt: skip
+    for t in (t0, t1 - 0.06 / wall.length):
+        add_box(bm, layer, wall.slab(t, t + 0.06 / wall.length, 0.0, 1.2), z + 0.16, z + 1.05,
+                colours["accent"], colours["accent"])  # fmt: skip
+
+
+def ground_floor(bm, layer, b, wall: Wall, z, floor_h, colours) -> None:
+    """Shop front with awning and sign, a lobby door with a canopy, or a house door."""
+    trim, accent = colours["trim"], colours["accent"]
+    lit = colours["lamps_on"]
+    if b["ground"] == "shop":
+        wall.quad(bm, layer, 0.05, 0.95, z + 0.15, z + floor_h * 0.74, 0.04, colours["trim_dark"])
+        wall.quad(bm, layer, 0.07, 0.93, z + 0.3, z + floor_h * 0.70, 0.07,
+                  LIT_WINDOW if lit else GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+        top = z + floor_h * 0.80
+        stripes = max(2, round(wall.length * 0.9 / 0.9))
+        for k in range(stripes):
+            t0 = 0.05 + 0.9 * k / stripes
+            t1 = 0.05 + 0.9 * (k + 1) / stripes
+            colour = accent if (b["awning"] == "plain" or k % 2 == 0) else (0.95, 0.95, 0.92)
+            p = wall.point
+            add_face(bm, layer, (p(t1, top, 0.05), p(t0, top, 0.05), p(t0, top - 0.6, 1.5),
+                                 p(t1, top - 0.6, 1.5)), colour)  # fmt: skip
+            wall.quad(bm, layer, t0, t1, top - 0.85, top - 0.6, 1.5, colour)
+        sign = wall.slab(0.25, 0.75, 0.0, 0.25)
+        add_box(bm, layer, sign, top + 0.15, min(z + floor_h - 0.1, top + 0.75), accent,
+                accent, EMISSIVE if lit else BASE)  # fmt: skip
+        return
+    width = 2.0 if b["ground"] == "lobby" else 1.1
+    half = width / 2 / wall.length
+    door_h = 2.7 if b["ground"] == "lobby" else 2.2
+    wall.quad(bm, layer, 0.5 - half - 0.08 / wall.length, 0.5 + half + 0.08 / wall.length,
+              z, z + door_h + 0.12, 0.04, trim)  # fmt: skip
+    wall.quad(bm, layer, 0.5 - half, 0.5 + half, z, z + door_h, 0.07,
+              DOOR if b["ground"] == "lobby" else accent)  # fmt: skip
+    canopy = wall.slab(0.5 - half * 1.6, 0.5 + half * 1.6, 0.0, 1.2)
+    add_box(bm, layer, canopy, z + door_h + 0.25, z + door_h + 0.45, trim, accent)
+    # Ground-floor windows either side of the door.
+    for t in (0.2, 0.8):
+        if abs(t - 0.5) * wall.length > width:
+            add_window(bm, layer, wall, t - 0.6 / wall.length, t + 0.6 / wall.length,
+                       z + floor_h * 0.3, z + floor_h * 0.75, trim, False)  # fmt: skip
+
+
+def roof_prop(bm, layer, kind: str, x: float, y: float, z: float) -> None:
+    if kind == "ac":
+        add_box(bm, layer, (x - 0.8, y - 0.55, x + 0.8, y + 0.55), z, z + 0.9, (0.70, 0.70, 0.72),
+                (0.76, 0.76, 0.78))  # fmt: skip
+        add_prism(bm, layer, (x + 0.25, y), z + 0.9, z + 0.95, 0.35, 0.35, 8, STEEL)
+    elif kind == "tank":
+        for dx, dy in ((-0.8, -0.8), (0.8, -0.8), (-0.8, 0.8), (0.8, 0.8)):
+            add_box(bm, layer, (x + dx - 0.08, y + dy - 0.08, x + dx + 0.08, y + dy + 0.08), z,
+                    z + 1.6, STEEL, STEEL)  # fmt: skip
+        add_prism(bm, layer, (x, y), z + 1.6, z + 3.6, 1.15, 1.15, 10, TANK, cap=False)
+        add_prism(bm, layer, (x, y), z + 3.6, z + 4.3, 1.25, 0, 10, STEEL)
+    elif kind == "antenna":
+        add_box(bm, layer, (x - 0.06, y - 0.06, x + 0.06, y + 0.06), z, z + 5.0, STEEL, STEEL)
+        add_box(bm, layer, (x - 0.7, y - 0.03, x + 0.7, y + 0.03), z + 4.0, z + 4.08, STEEL, STEEL)
+        add_box(bm, layer, (x - 0.5, y - 0.03, x + 0.5, y + 0.03), z + 4.6, z + 4.68, STEEL, STEEL)
+    elif kind == "skylight":
+        add_box(bm, layer, (x - 1.0, y - 0.7, x + 1.0, y + 0.7), z, z + 0.45, STEEL,
+                CURTAIN_GLASS)  # fmt: skip
+
+
+def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
+    colours = {
+        "wall": oklch(palette["walls"][b["colour"]]),
+        "accent": oklch(palette["accents"][b["accent"]]),
+        "trim": oklch(palette["trim"][b["trim"]]),
+        "trim_dark": oklch(palette["trim"][1]),
+        "roof": oklch(palette["roof"]),
+        "lamps_on": lighting["lamps_on"],
+    }
+    wall_colour = colours["wall"]
+    windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    floor_h = b["floor_height"] * MM
+
+    if b["type"] == "rowhouse":
+        front_garden(bm, layer, rect_m(lot["rect"]), b["fronts"], base, grass)
+
+    for index, tier in enumerate(b["tiers"]):
+        rect = rect_m(tier["rect"])
+        z0, z1 = (base + v * MM for v in tier["z"])
+        top_colour = (
+            FLAT_ROOF if b["roof"] != "gable" or index < len(b["tiers"]) - 1 else wall_colour
+        )
+        add_box(bm, layer, rect, z0, z1, wall_colour, top_colour)
+        for wall in walls(rect):
+            facade(bm, layer, b, wall, tier, index, colours, windows, base)
+        if b["string_course"]:
+            for floor in range(1, tier["floors"]):
+                z = z0 + floor * floor_h
+                add_ring(
+                    bm, layer, rect, z - 0.11, z + 0.11, 0.12, colours["trim"], colours["trim"]
+                )
+        if index < len(b["tiers"]) - 1:
+            add_ring(bm, layer, rect, z1 - 0.3, z1, 0.25, colours["trim"], colours["trim"])
+
+    top = b["tiers"][-1]
+    rect = rect_m(top["rect"])
+    z = base + top["z"][1] * MM
+    if b["cornice"]:
+        add_ring(bm, layer, rect, z - 0.55, z, 0.4, colours["trim"], colours["trim"])
+    if b["roof"] == "gable":
+        span = min(rect[2] - rect[0], rect[3] - rect[1])
+        add_gable(bm, layer, rect, z, span * 0.42, colours["roof"], wall_colour)
+        return
+    if b["parapet"] or b["roof"] == "garden":
+        inner = (rect[0] + 0.3, rect[1] + 0.3, rect[2] - 0.3, rect[3] - 0.3)
+        add_ring(bm, layer, inner, z, z + 0.9, 0.3, wall_colour, colours["trim"])
+    if b["roof"] == "garden":
+        bed = (rect[0] + 1.0, rect[1] + 1.0, rect[2] - 1.0, rect[3] - 1.0)
+        add_box(bm, layer, bed, z, z + 0.35, (0.36, 0.25, 0.14), grass)
+        cx = (rect[0] + rect[2]) / 2
+        add_box(bm, layer, (cx - 0.7, bed[1], cx + 0.7, bed[3]), z + 0.35, z + 0.38, PLAZA, PLAZA)
+        w, h = bed[2] - bed[0], bed[3] - bed[1]
+        for k, (fx, fy) in enumerate(((0.15, 0.2), (0.3, 0.75), (0.2, 0.5), (0.7, 0.25),
+                                      (0.85, 0.6), (0.75, 0.85), (0.65, 0.5))):  # fmt: skip
+            size = 0.7 + 0.25 * (k % 3)
+            add_blob(bm, layer, (bed[0] + fx * w, bed[1] + fy * h), z + 0.35, z + 0.35 + size * 1.6,
+                     size, 6, (0.14, 0.42, 0.10) if k % 2 else (0.24, 0.52, 0.14))  # fmt: skip
+    for kind, x, y in b["roof_props"]:
+        roof_prop(bm, layer, kind, x * MM, y * MM, z)
+
+
+def front_garden(bm, layer, lot, fronts, base, grass) -> None:
+    """Lawn between a rowhouse and the street, edged by a hedge with a gap for the path."""
+    add_box(bm, layer, lot, base, base + 0.06, grass, grass)
+    for wall in walls(lot):
+        if wall.name not in fronts:
+            continue
+        gap = 0.7 / wall.length
+        for t0, t1 in ((0.02, 0.5 - gap), (0.5 + gap, 0.98)):
+            add_box(bm, layer, wall.slab(t0, t1, -0.75, -0.15), base, base + 0.9, HEDGE, HEDGE)
+
+
+# ---------------------------------------------------------------------------------- city
+
+
+def slab_depth(plan) -> float:
+    x0, _, x1, _ = rect_m(plan["site"]["rect"])
+    return (x1 - x0) * SLAB_DEPTH_SHARE
+
+
+def street(bm, layer, entry, grid, intersections) -> None:
+    """Carriageway with markings and crosswalks between two sidewalks, or a canal between quays."""
+    x0, y0, x1, y1 = rect_m(entry["rect"])
+    along_y = entry["axis"] == "y"
+    edge = (grid["quay"] if entry["kind"] == "canal" else grid["sidewalk"]) * MM
+
+    def strip(u0, u1, v0, v1, z0, z1, side, top, material=BASE):
+        """A rectangle in corridor terms: u along, v across from the low edge."""
+        if along_y:
+            add_box(bm, layer, (x0 + v0, y0 + u0, x0 + v1, y0 + u1), z0, z1, side, top, material)
+        else:
+            add_box(bm, layer, (x0 + u0, y0 + v0, x0 + u1, y0 + v1), z0, z1, side, top, material)
+
+    length = (y1 - y0) if along_y else (x1 - x0)
+    width = (x1 - x0) if along_y else (y1 - y0)
+    if entry["kind"] == "canal":
+        strip(0, length, 0, edge, GROUND_BOTTOM, CURB, STONE, QUAY)
+        strip(0, length, width - edge, width, GROUND_BOTTOM, CURB, STONE, QUAY)
+        strip(0, length, edge, width - edge, GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        return
+    strip(0, length, 0, edge, GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
+    strip(0, length, width - edge, width, GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
+    strip(0, length, edge, width - edge, GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
+    centre = width / 2
+    # Crosswalks at both ends, then a dashed centre line between them.
+    zebra = 3.2
+    for u0 in (0.4, length - 0.4 - zebra):
+        v = edge + 0.4
+        while v + 0.5 <= width - edge - 0.3:
+            strip(u0, u0 + zebra, v, v + 0.5, 0.0, MARK, LINE_WHITE, LINE_WHITE)
+            v += 1.0
+    u = zebra + 2.0
+    while u + 2.0 <= length - zebra - 2.0:
+        strip(u, u + 2.0, centre - 0.08, centre + 0.08, 0.0, MARK, LINE_YELLOW, LINE_YELLOW)
+        u += 4.0
+
+
+def crossing(bm, layer, entry, grid, water_line) -> None:
+    """Asphalt square with sidewalk corners, or a bridge over the canal."""
+    x0, y0, x1, y1 = rect_m(entry["rect"])
+    s = grid["sidewalk"] * MM
+    if not entry["bridge"]:
+        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
+        for cx0, cy0 in ((x0, y0), (x1 - s, y0), (x0, y1 - s), (x1 - s, y1 - s)):
+            add_box(bm, layer, (cx0, cy0, cx0 + s, cy0 + s), GROUND_BOTTOM, CURB, CURB_SIDE,
+                    SIDEWALK)  # fmt: skip
+        return
+    q = grid["quay"] * MM
+    canal_along_x = water_line[0] == "h"
+    if canal_along_x:
+        add_box(bm, layer, (x0, y0, x1, y0 + q), GROUND_BOTTOM, CURB, STONE, QUAY)
+        add_box(bm, layer, (x0, y1 - q, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
+        add_box(bm, layer, (x0, y0 + q, x1, y1 - q), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        deck = (x0 + s, y0, x1 - s, y1)
+        rails = ((x0 + s, y0, x0 + s + 0.3, y1), (x1 - s - 0.3, y0, x1 - s, y1))
+        span_axis, a0, a1, b0, b1 = "y", y0 + q, y1 - q, x0 + s, x1 - s
+    else:
+        add_box(bm, layer, (x0, y0, x0 + q, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
+        add_box(bm, layer, (x1 - q, y0, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
+        add_box(bm, layer, (x0 + q, y0, x1 - q, y1), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        deck = (x0, y0 + s, x1, y1 - s)
+        rails = ((x0, y0 + s, x1, y0 + s + 0.3), (x0, y1 - s - 0.3, x1, y1 - s))
+        span_axis, a0, a1, b0, b1 = "x", x0 + q, x1 - q, y0 + s, y1 - s
+    add_box(bm, layer, deck, -0.5, 0.0, STONE, ASPHALT)
+    for rail in rails:
+        add_box(bm, layer, rail, 0.0, 1.0, STONE, STONE)
+    # A stone arch under the deck, drawn as a stepped vault on each face.
+    steps = 6
+    for k in range(steps):
+        t0, t1 = k / steps, (k + 1) / steps
+        lift = 4 * ((t0 + t1) / 2) * (1 - (t0 + t1) / 2)
+        z_low = WATER_LEVEL + (-0.5 - WATER_LEVEL) * lift
+        p0, p1 = a0 + (a1 - a0) * t0, a0 + (a1 - a0) * t1
+        rect = (b0, p0, b1, p1) if span_axis == "y" else (p0, b0, p1, b1)
+        add_box(bm, layer, rect, z_low, -0.5, STONE, STONE)
+
+
+def park(bm, layer, entry, season, lamps_on) -> None:
+    x0, y0, x1, y1 = rect_m(entry["rect"])
+    grass = GRASS_BY_SEASON[season]
+    add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
+    for path in entry["park"]["paths"]:
+        add_box(bm, layer, rect_m(path), GRASS, GRASS + 0.03, PLAZA, PLAZA)
+    if entry["park"]["pond"]:
+        pond = rect_m(entry["park"]["pond"])
+        add_box(bm, layer, (pond[0] - 0.5, pond[1] - 0.5, pond[2] + 0.5, pond[3] + 0.5), GRASS,
+                GRASS + 0.15, STONE, STONE)  # fmt: skip
+        add_box(bm, layer, pond, GRASS, GRASS + 0.17, WATER, WATER)
+    for k, bed in enumerate(entry["park"]["beds"]):
+        r = rect_m(bed)
+        add_box(bm, layer, r, GRASS, GRASS + 0.3, (0.40, 0.26, 0.14), (0.34, 0.22, 0.12))
+        colour = FLOWERS[k % len(FLOWERS)] if season != "winter" else SNOW
+        step = 0.6
+        x = r[0] + 0.3
+        while x < r[2] - 0.3:
+            y = r[1] + 0.3
+            while y < r[3] - 0.3:
+                add_box(bm, layer, (x - 0.18, y - 0.18, x + 0.18, y + 0.18), GRASS + 0.3,
+                        GRASS + 0.5, colour, colour)  # fmt: skip
+                y += step
+            x += step
+
+
+def landmark_block(bm, layer, lm, palette, season, lit) -> None:
+    x0, y0, x1, y1 = rect_m(lm["rect"])
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    height = lm["height"] * MM
+    kind = lm["kind"]
+    grass = GRASS_BY_SEASON[season]
+    if kind == "chapel":
+        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
+        add_box(bm, layer, (cx - 1.5, y0, cx + 1.5, cy), GRASS, GRASS + 0.03, PLAZA, PLAZA)
+    else:
+        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, CURB, CURB_SIDE, PLAZA)
+        add_prism(bm, layer, (cx, cy), CURB, CURB + 0.03, 15.0, 15.0, 24, PLAZA_RING)
+        add_prism(bm, layer, (cx, cy), CURB + 0.03, CURB + 0.05, 13.5, 13.5, 24, PLAZA)
+    base = CURB
+    wall = oklch(palette["walls"][0])
+    accent = oklch(palette["accents"][0])
+    roof = oklch(palette["roof"])
+    trim = oklch(palette["trim"][0])
+    if kind == "fountain":
+        add_prism(bm, layer, (cx, cy), base, base + 0.7, 7.0, 7.0, 20, STONE)
+        add_prism(bm, layer, (cx, cy), base + 0.7, base + 0.72, 6.5, 6.5, 20, WATER)
+        add_prism(bm, layer, (cx, cy), base, base + height * 0.55, 0.7, 0.5, 10, STONE)
+        add_prism(bm, layer, (cx, cy), base + height * 0.55, base + height * 0.62, 0.5, 2.2, 12,
+                  STONE)  # fmt: skip
+        add_prism(bm, layer, (cx, cy), base + height * 0.62, base + height, 0.35, 0, 8,
+                  (0.70, 0.88, 0.95))  # fmt: skip
+    elif kind == "clock_tower":
+        side = 3.2
+        add_box(bm, layer, (cx - side, cy - side, cx + side, cy + side), base, base + height * 0.8,
+                wall, wall)  # fmt: skip
+        add_ring(bm, layer, (cx - side, cy - side, cx + side, cy + side), base + height * 0.62,
+                 base + height * 0.64, 0.25, trim, trim)  # fmt: skip
+        for w in walls((cx - side, cy - side, cx + side, cy + side)):
+            z = base + height * 0.70
+            w.quad(bm, layer, 0.25, 0.75, z - 1.6, z + 1.6, 0.06, (0.96, 0.95, 0.90),
+                   EMISSIVE if lit else BASE)  # fmt: skip
+            w.quad(bm, layer, 0.48, 0.52, z - 0.1, z + 1.2, 0.09, DOOR)
+            w.quad(bm, layer, 0.5, 0.68, z - 0.06, z + 0.06, 0.09, DOOR)
+        add_ring(bm, layer, (cx - side, cy - side, cx + side, cy + side), base + height * 0.8,
+                 base + height * 0.82, 0.4, trim, trim)  # fmt: skip
+        add_prism(bm, layer, (cx, cy), base + height * 0.82, base + height, side * 1.42, 0, 4,
+                  roof, rotation=math.pi / 4)  # fmt: skip
+    elif kind == "chapel":
+        nave = (cx - 6.0, cy - 2.0, cx + 6.0, cy + 14.0)
+        add_box(bm, layer, nave, GRASS, GRASS + 8.0, (0.95, 0.92, 0.84), (0.95, 0.92, 0.84))
+        for w in walls(nave):
+            if w.name in ("e", "w"):
+                for t in (0.2, 0.4, 0.6, 0.8):
+                    w.quad(bm, layer, t - 0.03, t + 0.03, GRASS + 2.5, GRASS + 6.0, 0.05,
+                           LIT_WINDOW if lit else accent, EMISSIVE if lit else BASE)  # fmt: skip
+        add_gable(bm, layer, nave, GRASS + 8.0, 5.0, roof, (0.95, 0.92, 0.84))
+        tower = (cx - 2.5, cy - 7.0, cx + 2.5, cy - 2.0)
+        add_box(bm, layer, tower, GRASS, GRASS + height * 0.72, (0.95, 0.92, 0.84),
+                (0.95, 0.92, 0.84))  # fmt: skip
+        for w in walls(tower):
+            w.quad(bm, layer, 0.3, 0.7, GRASS + height * 0.58, GRASS + height * 0.68, 0.05, DOOR)
+        add_prism(bm, layer, (cx, cy - 4.5), GRASS + height * 0.72, GRASS + height, 3.6, 0, 4,
+                  roof, rotation=math.pi / 4)  # fmt: skip
+        walls(nave)[0].quad(bm, layer, 0.4, 0.6, GRASS, GRASS + 3.2, 0.05, WOOD)
+    elif kind == "ferris_wheel":
+        radius = height / 2 - 1.5
+        hub = base + radius + 2.0
+        spread = 4.0
+        ring_colour, material = (LAMP_LIGHT, EMISSIVE) if lit else (accent, BASE)
+        segments = 20
+        angles = [2 * math.pi * k / segments for k in range(segments)]
+        points = [(cx + radius * math.cos(a), cy, hub + radius * math.sin(a)) for a in angles]
+        cabins = [oklch(c) for c in palette["walls"]]
+        for k in range(segments):
+            add_beam(bm, layer, points[k], points[(k + 1) % segments], 0.5, ring_colour, material)
+            if k % 2 == 0:
+                add_beam(bm, layer, (cx, cy, hub), points[k], 0.2, (0.9, 0.9, 0.9))
+                x, _, z = points[k]
+                colour = cabins[(k // 2) % len(cabins)]
+                add_box(bm, layer, (x - 0.9, cy - 0.9, x + 0.9, cy + 0.9), z - 2.0, z - 0.4,
+                        colour, colour)  # fmt: skip
+        for dy in (-spread, spread):
+            add_beam(bm, layer, (cx - radius * 0.45, cy + dy, base), (cx, cy + dy * 0.2, hub), 0.6,
+                     (0.9, 0.9, 0.9))  # fmt: skip
+            add_beam(bm, layer, (cx + radius * 0.45, cy + dy, base), (cx, cy + dy * 0.2, hub), 0.6,
+                     (0.9, 0.9, 0.9))  # fmt: skip
+        add_box(bm, layer, (cx - 4.0, cy - 2.5, cx + 4.0, cy + 2.5), base, base + 0.4, wall, wall)
+
+
+def lighthouse(bm, layer, lm, lit) -> None:
+    x0, y0, x1, y1 = rect_m(lm["rect"])
+    add_box(bm, layer, (x0, y0, x1, y1), WATER_LEVEL - 0.2, CURB, DECK, DECK)
+    side = lm["side"]
+    end = {"north": ((x0 + x1) / 2, y1 - 3.0), "south": ((x0 + x1) / 2, y0 + 3.0),
+           "east": (x1 - 3.0, (y0 + y1) / 2), "west": (x0 + 3.0, (y0 + y1) / 2)}[side]  # fmt: skip
+    height = lm["height"] * MM
+    shaft = height * 0.78
+    bands = 5
+    for k in range(bands):
+        z0, z1 = CURB + shaft * k / bands, CURB + shaft * (k + 1) / bands
+        r0, r1 = 2.6 * (1 - 0.35 * k / bands), 2.6 * (1 - 0.35 * (k + 1) / bands)
+        colour = (0.95, 0.95, 0.93) if k % 2 == 0 else (0.80, 0.10, 0.08)
+        add_prism(bm, layer, end, z0, z1, r0, r1, 10, colour, cap=k == bands - 1)
+    top = CURB + shaft
+    add_prism(bm, layer, end, top, top + 0.4, 2.3, 2.3, 10, STEEL)
+    add_prism(bm, layer, end, top + 0.4, CURB + height * 0.92, 1.3, 1.3, 10,
+              LAMP_LIGHT if lit else CURTAIN_GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+    add_prism(bm, layer, end, CURB + height * 0.92, CURB + height, 1.7, 0, 10, (0.80, 0.10, 0.08))
+
+
+def build_ground(plan, materials, collection) -> None:
+    """Slab strata, meadow, water, promenade, streets, intersections and blocks."""
+    season = plan["traits"]["season"]
+    grass = GRASS_BY_SEASON[season]
+    site = rect_m(plan["site"]["rect"])
+    depth = slab_depth(plan)
+    bm, layer = new_bmesh()
+    top = GROUND_BOTTOM
+    for share, colour in STRATA:
+        add_box(bm, layer, site, top - depth * share, top, colour, colour)
+        top -= depth * share
+    for piece in plan["site"]["fill"]:
+        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.1, BANK, grass)
+    for piece in plan["site"]["water"]:
+        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+    for piece in plan["site"]["promenade"]:
+        r = rect_m(piece)
+        add_box(bm, layer, r, GROUND_BOTTOM, CURB, STONE, PLAZA)
+    new_object("site", bm, materials, collection)
+
+    bm, layer = new_bmesh()
+    for entry in plan["streets"]:
+        street(bm, layer, entry, plan["grid"], plan["intersections"])
+    for entry in plan["intersections"]:
+        crossing(bm, layer, entry, plan["grid"], plan["water"]["line"])
+    new_object("streets", bm, materials, collection)
+
+
+def build_blocks(plan, materials, collection) -> None:
+    palette = plan["traits"]["palette"]
+    season = plan["traits"]["season"]
+    lit = plan["lighting"]["lamps_on"]
+    landmarks = {lm["block"]: lm for lm in plan["landmarks"] if lm["block"] is not None}
+    for entry in plan["blocks"]:
+        bm, layer = new_bmesh()
+        rect = rect_m(entry["rect"])
+        if entry["kind"] == "park":
+            park(bm, layer, entry, season, lit)
+        elif entry["kind"] == "landmark":
+            landmark_block(bm, layer, landmarks[entry["index"]], palette, season, lit)
+        else:
+            add_box(bm, layer, rect, GROUND_BOTTOM, CURB, CURB_SIDE, LOT_PAVING)
+            for lot in entry["lots"]:
+                if lot["use"] == "garden":
+                    add_box(bm, layer, rect_m(lot["rect"], 0.3), CURB, GRASS, CURB_SIDE,
+                            GRASS_BY_SEASON[season])  # fmt: skip
+                else:
+                    add_building(bm, layer, lot, lot["building"], palette, CURB, plan["lighting"],
+                                 GRASS_BY_SEASON[season])  # fmt: skip
+        new_object(f"block_{entry['index']}_{entry['kind']}", bm, materials, collection)
+    for lm in plan["landmarks"]:
+        if lm["kind"] == "lighthouse":
+            bm, layer = new_bmesh()
+            lighthouse(bm, layer, lm, lit)
+            new_object(f"{lm['id']}_lighthouse", bm, materials, collection)
+
+
+# --------------------------------------------------------------------------------- props
+
+
+def finish_mesh(name: str, bm, materials):
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for material in materials:
+        mesh.materials.append(material)
+    mesh.color_attributes.active_color_name = COLOUR_LAYER
+    return mesh
+
+
+def new_object(name: str, bm, materials, collection):
+    obj = bpy.data.objects.new(name, finish_mesh(name, bm, materials))
+    collection.objects.link(obj)
+    return obj
+
+
+def plant_mesh(name: str, variant, season: str, materials):
     bm, layer = new_bmesh()
     trunk = variant["trunk"] * MM
     crown = variant["crown_height"] * MM
     radius = variant["crown_radius"] * MM
-    half = TRUNK_SIDE / 2
-    add_box(bm, layer, (-half, -half, half, half), 0.0, trunk + crown * 0.3, TRUNK, TRUNK)
-    foliage = FOLIAGE_BY_SEASON[season][variant["kind"]]
-    if variant["kind"] == "conifer":
+    kind = variant["kind"]
+    foliage = FOLIAGE_BY_SEASON[season][kind]
+    if kind == "bush":
+        add_blob(bm, layer, (0, 0), 0.0, crown, radius, 6, foliage)
+        return finish_mesh(name, bm, materials)
+    add_box(bm, layer, (-0.2, -0.2, 0.2, 0.2), 0.0, trunk + crown * 0.3, TRUNK, TRUNK)
+    if kind == "conifer":
         add_prism(bm, layer, (0, 0), trunk, trunk + crown * 0.6, radius, 0, TREE_SEGMENTS, foliage)
         add_prism(bm, layer, (0, 0), trunk + crown * 0.35, trunk + crown, radius * 0.7, 0,
                   TREE_SEGMENTS, foliage)  # fmt: skip
     else:
         add_blob(bm, layer, (0, 0), trunk, trunk + crown, radius, TREE_SEGMENTS, foliage)
-    return finish_mesh(name, bm)
+    return finish_mesh(name, bm, materials)
 
 
-def lamp_mesh(name: str, lit: bool):
-    """Pole at the origin with its arm and head along +x."""
+def lamp_mesh(name: str, lit: bool, materials):
+    """Post at the origin with its arm and head along +x."""
     bm, layer = new_bmesh()
-    add_box(bm, layer, (-0.09, -0.09, 0.09, 0.09), 0.0, LAMP_HEIGHT, LAMP_GREY, LAMP_GREY)
-    add_box(bm, layer, (0.0, -0.05, LAMP_ARM, 0.05), LAMP_HEIGHT - 0.1, LAMP_HEIGHT, LAMP_GREY,
-            LAMP_GREY)  # fmt: skip
-    head = (LAMP_ARM - 0.6, -0.25, LAMP_ARM + 0.1, 0.25)
-    head_colour = LAMP_LIGHT if lit else LAMP_GREY
-    first = len(bm.faces)
-    add_box(bm, layer, head, LAMP_HEIGHT - 0.3, LAMP_HEIGHT - 0.1, head_colour, head_colour)
-    if lit:
-        for face in list(bm.faces)[first:]:
-            face.material_index = EMISSIVE
-        # A dim pool of light on the road under the head, readable from far above.
-        add_prism(bm, layer, (LAMP_ARM - 0.25, 0.0), POOL_HEIGHT, POOL_HEIGHT, POOL_RADIUS,
-                  POOL_RADIUS, 8, POOL, GLOW)  # fmt: skip
-    return finish_mesh(name, bm)
+    add_box(bm, layer, (-0.08, -0.08, 0.08, 0.08), 0.0, 4.6, LAMP_POST, LAMP_POST)
+    add_box(bm, layer, (0.0, -0.04, 1.1, 0.04), 4.5, 4.6, LAMP_POST, LAMP_POST)
+    head = LAMP_LIGHT if lit else (0.85, 0.85, 0.80)
+    add_box(bm, layer, (0.75, -0.18, 1.25, 0.18), 4.3, 4.5, head, head, EMISSIVE if lit else BASE)
+    return finish_mesh(name, bm, materials)
 
 
-def vehicle_mesh(name: str, kind: str, length: float, width: float, height: float, paint):
-    """Body along +x centred on the origin: a lower body plus a glass cabin (cars, taxis),
-    a cab ahead of a box (vans) or a full box with a window band (buses)."""
+def street_lights(plan, collection) -> None:
+    """A real spot light under every lamp head, sharing one light datablock. Lights are not
+    exported to the glb; they only light the render."""
+    watts = LAMP_WATTS.get(plan["traits"]["time_of_day"], 0)
+    if not plan["lighting"]["lamps_on"] or not watts:
+        return
+    light = bpy.data.lights.new("street_light", "SPOT")
+    light.color, light.energy = LAMP_LIGHT, watts
+    light.spot_size, light.spot_blend = math.radians(LAMP_CONE), 0.8
+    light.shadow_soft_size = 0.4
+    light.use_shadow = False
+    for k, (x, y, heading) in enumerate(plan["lamps"]):
+        h = math.radians(heading)
+        obj = bpy.data.objects.new(f"street_light_{k:04d}", light)
+        obj.location = (x * MM + LAMP_REACH * math.cos(h), y * MM + LAMP_REACH * math.sin(h),
+                        CURB + LAMP_HEAD)  # fmt: skip
+        collection.objects.link(obj)
+
+
+def bench_mesh(name: str, materials):
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-0.8, -0.22, 0.8, 0.22), 0.42, 0.5, WOOD, WOOD)
+    add_box(bm, layer, (-0.8, -0.26, 0.8, -0.2), 0.5, 0.9, WOOD, WOOD)
+    for x in (-0.65, 0.65):
+        add_box(bm, layer, (x - 0.05, -0.22, x + 0.05, 0.22), 0.0, 0.42, LAMP_POST, LAMP_POST)
+    return finish_mesh(name, bm, materials)
+
+
+def vehicle_mesh(name: str, kind: str, length, width, height, paint, lit: bool, materials):
+    """Body along +x centred on the origin, on four wheels, with headlights."""
     bm, layer = new_bmesh()
     hl, hw = length / 2, width / 2
+    clearance = 0.35
+    wheel = 0.33
+    for x in (-hl + 0.8, hl - 0.9):
+        for y in (-hw, hw - 0.25):
+            add_box(bm, layer, (x - wheel, y, x + wheel, y + 0.25), 0.0, 2 * wheel, TYRE, TYRE)
     if kind == "bus":
-        add_box(bm, layer, (-hl, -hw, hl, hw), 0.25, height, paint, paint)
+        add_box(bm, layer, (-hl, -hw, hl, hw), clearance, height, paint, (0.92, 0.92, 0.92))
         add_box(bm, layer, (-hl - 0.03, -hw - 0.03, hl + 0.03, hw + 0.03), height * 0.55,
-                height * 0.85, GLASS, paint)  # fmt: skip
+                height * 0.86, GLASS, paint)  # fmt: skip
     elif kind == "van":
-        add_box(bm, layer, (-hl, -hw, hl * 0.45, hw), 0.25, height, paint, paint)
-        add_box(bm, layer, (hl * 0.45, -hw, hl, hw), 0.25, height * 0.7, GLASS, paint)
+        add_box(bm, layer, (-hl, -hw, hl * 0.4, hw), clearance, height, paint, paint)
+        add_box(bm, layer, (hl * 0.4, -hw, hl, hw), clearance, height * 0.62, paint, paint)
+        add_box(bm, layer, (hl * 0.4, -hw * 0.95, hl * 0.85, hw * 0.95), height * 0.62,
+                height * 0.92, GLASS, paint)  # fmt: skip
     else:
-        add_box(bm, layer, (-hl, -hw, hl, hw), 0.25, height * 0.55, paint, paint)
-        add_box(bm, layer, (-hl * 0.55, -hw * 0.9, hl * 0.35, hw * 0.9), height * 0.55, height,
+        add_box(bm, layer, (-hl, -hw, hl, hw), clearance, height * 0.6, paint, paint)
+        add_box(bm, layer, (-hl * 0.5, -hw * 0.9, hl * 0.3, hw * 0.9), height * 0.6, height,
                 GLASS, paint)  # fmt: skip
         if kind == "taxi":
-            add_box(bm, layer, (-0.3, -0.25, 0.3, 0.25), height, height + 0.2, paint, paint)
-    return finish_mesh(name, bm)
+            add_box(bm, layer, (-0.3, -0.25, 0.3, 0.25), height, height + 0.22, (0.98, 0.98, 0.9),
+                    (0.98, 0.98, 0.9))  # fmt: skip
+    light = HEADLIGHT if lit else (0.9, 0.9, 0.85)
+    for y in (-hw + 0.2, hw - 0.5):
+        add_box(bm, layer, (hl, y, hl + 0.05, y + 0.3), clearance + 0.3, clearance + 0.5, light,
+                light, EMISSIVE if lit else BASE)  # fmt: skip
+    return finish_mesh(name, bm, materials)
 
 
-def place(name: str, mesh, collection, x_mm: int, y_mm: int, heading: int = 0,
+def place(name: str, mesh, collection, x_mm: int, y_mm: int, z: float = 0.0, heading: int = 0,
           scale: float = 1.0) -> None:  # fmt: skip
     obj = bpy.data.objects.new(name, mesh)
-    obj.location = (x_mm * MM, y_mm * MM, 0.0)
+    obj.location = (x_mm * MM, y_mm * MM, z)
     obj.rotation_euler = (0.0, 0.0, math.radians(heading))
     obj.scale = (scale, scale, scale)
     collection.objects.link(obj)
 
 
 def build_props(plan, materials, scene_collection) -> None:
-    """Trees, street lights and vehicles as instances of a few shared meshes."""
+    """Plants, benches, street lights and vehicles as instances of a few shared meshes."""
     season = plan["traits"]["season"]
-    lamps_on = plan["lighting"]["lamps_on"]
+    lit = plan["lighting"]["lamps_on"]
 
     def collection(name: str):
         new = bpy.data.collections.new(name)
         scene_collection.children.link(new)
         return new
 
-    def with_materials(mesh):
-        for material in materials:
-            mesh.materials.append(material)
-        return mesh
+    plants = collection("plants")
+    variants = [plant_mesh(f"plant_variant_{k}", v, season, materials)
+                for k, v in enumerate(plan["plants"]["variants"])]  # fmt: skip
+    for k, (x, y, variant, scale) in enumerate(plan["plants"]["items"]):
+        place(f"plant_{k:05d}", variants[variant], plants, x, y, CURB, 0, scale / 1000)
 
-    trees = collection("trees")
-    variants = [with_materials(tree_mesh(f"tree_variant_{k}", v, season))
-                for k, v in enumerate(plan["trees"]["variants"])]  # fmt: skip
-    for k, (x, y, variant, scale) in enumerate(plan["trees"]["items"]):
-        place(f"tree_{k:05d}", variants[variant], trees, x, y, 0, scale / 1000)
+    benches = collection("benches")
+    bench = bench_mesh("bench", materials)
+    for k, (x, y, heading) in enumerate(plan["benches"]):
+        place(f"bench_{k:04d}", bench, benches, x, y, GRASS, heading)
 
     lamps = collection("lamps")
-    lamp = with_materials(lamp_mesh("lamp", lamps_on))
+    lamp = lamp_mesh("lamp", lit, materials)
     for k, (x, y, heading) in enumerate(plan["lamps"]):
-        place(f"lamp_{k:05d}", lamp, lamps, x, y, heading)
+        place(f"lamp_{k:04d}", lamp, lamps, x, y, CURB, heading)
+    street_lights(plan, lamps)
 
     vehicles = collection("vehicles")
     catalogue = plan["vehicles"]
@@ -490,186 +960,12 @@ def build_props(plan, materials, scene_collection) -> None:
         colour = catalogue["taxi"] if name == "taxi" else catalogue["paints"][paint]
         key = (kind, -1 if name == "taxi" else paint)
         if key not in meshes:
-            meshes[key] = with_materials(vehicle_mesh(
-                f"vehicle_{name}_{key[1]}", name, length * MM, width * MM, height * MM,
-                oklch_to_linear_srgb(*colour),
-            ))  # fmt: skip
-        place(f"vehicle_{k:05d}", meshes[key], vehicles, x, y, heading)
+            meshes[key] = vehicle_mesh(f"vehicle_{name}_{key[1]}", name, length * MM, width * MM,
+                                       height * MM, oklch(colour), lit, materials)  # fmt: skip
+        place(f"vehicle_{k:04d}", meshes[key], vehicles, x, y, 0.0, heading)
 
 
-def landmark_obelisk(bm, layer, lm, centre, size, height) -> None:
-    half = min(size) / 2
-    add_box(bm, layer, (centre[0] - half, centre[1] - half, centre[0] + half, centre[1] + half),
-            0.0, 2.0, STONE, STONE)  # fmt: skip
-    add_prism(bm, layer, centre, 2.0, height * 0.9, half * 0.42, half * 0.3, 4, STONE)
-    add_prism(bm, layer, centre, height * 0.9, height, half * 0.3, 0, 4, STONE)
-
-
-def landmark_tower(bm, layer, lm, centre, size, height, accent, lit) -> None:
-    half = min(size) / 2
-    add_prism(bm, layer, centre, 0.0, 10.0, half, half * 0.8, 8, CONCRETE)
-    add_prism(bm, layer, centre, 10.0, height * 0.72, half * 0.4, half * 0.25, 8, CONCRETE)
-    add_prism(bm, layer, centre, height * 0.72, height * 0.76, half * 0.25, half * 0.95, 8, accent)
-    add_prism(bm, layer, centre, height * 0.76, height * 0.81, half * 0.95, half * 0.95, 8, GLASS)
-    add_prism(bm, layer, centre, height * 0.81, height * 0.83, half * 0.95, half * 0.3, 8, accent)
-    add_prism(bm, layer, centre, height * 0.83, height * 0.99, half * 0.12, half * 0.05, 6,
-              CONCRETE)  # fmt: skip
-    add_prism(bm, layer, centre, height * 0.99, height, 0.6, 0.6, 6, BEACON if lit else CONCRETE,
-              EMISSIVE if lit else BASE)  # fmt: skip
-
-
-def landmark_cathedral(bm, layer, lm, centre, size, height, palette) -> None:
-    along, across = (size[0], size[1]) if lm["axis"] == "x" else (size[1], size[0])
-    cx, cy = centre
-
-    def box(a0, a1, c0, c1, z0, z1, side, top) -> None:
-        rect = (cx + a0, cy + c0, cx + a1, cy + c1) if lm["axis"] == "x" else (
-            cx + c0, cy + a0, cx + c1, cy + a1)  # fmt: skip
-        add_box(bm, layer, rect, z0, z1, side, top)
-
-    nave = height * 0.38
-    box(-along / 2, along / 2, -across * 0.28, across * 0.28, 0.0, nave, STONE, palette["roof"])
-    box(-along * 0.12, along * 0.12, -across / 2, across / 2, 0.0, nave, STONE, palette["roof"])
-    box(along / 2 - 8.0, along / 2, -across * 0.32, across * 0.32, 0.0, height * 0.6, STONE,
-        palette["roof"])  # fmt: skip
-    radius = across * 0.3
-    add_prism(bm, layer, centre, nave, nave + height * 0.12, radius, radius, 8, STONE)
-    base = nave + height * 0.12
-    dome = height - base - 3.0
-    for k in range(4):
-        a0, a1 = math.pi / 2 * k / 4, math.pi / 2 * (k + 1) / 4
-        add_prism(bm, layer, centre, base + dome * math.sin(a0), base + dome * math.sin(a1),
-                  radius * math.cos(a0), radius * math.cos(a1), 8, palette["accent"],
-                  cap=k == 3)  # fmt: skip
-    add_prism(bm, layer, centre, height - 3.0, height, 1.2, 0, 8, palette["accent"])
-
-
-def landmark_stadium(bm, layer, lm, centre, size, height, palette) -> None:
-    rx, ry = size[0] / 2, size[1] / 2
-    segments = 20
-    inner = 0.62
-    for k in range(segments):
-        a0, a1 = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
-
-        def at(angle: float, share: float, z: float) -> tuple[float, float, float]:
-            return (
-                centre[0] + rx * share * math.cos(angle),
-                centre[1] + ry * share * math.sin(angle),
-                z,
-            )
-
-        add_face(bm, layer, (at(a0, 1, 0), at(a1, 1, 0), at(a1, 1, height), at(a0, 1, height)),
-                 CONCRETE)  # fmt: skip
-        add_face(bm, layer, (at(a0, inner, 2.0), at(a1, inner, 2.0), at(a1, 1, height),
-                             at(a0, 1, height)), palette["accent"])  # fmt: skip
-        add_face(bm, layer, (at(a1, inner, 0.3), at(a0, inner, 0.3), at(a0, inner, 2.0),
-                             at(a1, inner, 2.0)), CONCRETE)  # fmt: skip
-    pitch = [(centre[0] + rx * inner * math.cos(2 * math.pi * k / segments),
-              centre[1] + ry * inner * math.sin(2 * math.pi * k / segments), 0.3)
-             for k in range(segments)]  # fmt: skip
-    add_face(bm, layer, pitch, (0.10, 0.34, 0.08))
-
-
-def landmark_ferris_wheel(bm, layer, lm, centre, size, height, palette, lit) -> None:
-    """Wheel in the vertical plane along the landmark axis, on two A-frame legs."""
-    along_x = lm["axis"] == "x"
-    radius = height / 2 - 1.5
-    hub_z = radius + 2.0
-    spread = min(size) / 2 - 1.0
-
-    def at(u: float, v: float, z: float) -> tuple[float, float, float]:
-        return (centre[0] + u, centre[1] + v, z) if along_x else (centre[0] + v, centre[1] + u, z)
-
-    ring_colour, ring_material = (LAMP_LIGHT, EMISSIVE) if lit else (palette["accent"], BASE)
-    segments = 20
-    angles = [2 * math.pi * k / segments for k in range(segments)]
-    points = [at(radius * math.cos(a), 0.0, hub_z + radius * math.sin(a)) for a in angles]
-    for k in range(segments):
-        add_beam(bm, layer, points[k], points[(k + 1) % segments], 0.6, ring_colour, ring_material)
-        if k % 2 == 0:
-            add_beam(bm, layer, at(0, 0, hub_z), points[k], 0.25, CONCRETE)
-            x, y, z = points[k]
-            add_box(bm, layer, (x - 0.9, y - 0.9, x + 0.9, y + 0.9), z - 2.2, z - 0.4,
-                    palette["wall_b"], palette["roof"])  # fmt: skip
-    for v in (-spread, spread):
-        add_beam(bm, layer, at(-radius * 0.45, v, 0.0), at(0, v * 0.2, hub_z), 0.7, CONCRETE)
-        add_beam(bm, layer, at(radius * 0.45, v, 0.0), at(0, v * 0.2, hub_z), 0.7, CONCRETE)
-
-
-def landmark_lighthouse(bm, layer, lm, centre, size, height, lit) -> None:
-    half = min(size) / 2
-    bands = 5
-    shaft = height * 0.78
-    for k in range(bands):
-        z0, z1 = shaft * k / bands, shaft * (k + 1) / bands
-        r0 = half * (1 - 0.35 * k / bands)
-        r1 = half * (1 - 0.35 * (k + 1) / bands)
-        colour = (0.80, 0.80, 0.78) if k % 2 == 0 else (0.62, 0.08, 0.06)
-        add_prism(bm, layer, centre, z0, z1, r0, r1, 8, colour, cap=k == bands - 1)
-    top = half * 0.65
-    add_prism(bm, layer, centre, shaft, shaft + 0.6, top * 1.3, top * 1.3, 8, LAMP_GREY)
-    add_prism(bm, layer, centre, shaft + 0.6, height * 0.92, top * 0.8, top * 0.8, 8,
-              LAMP_LIGHT if lit else GLASS, EMISSIVE if lit else BASE)  # fmt: skip
-    add_prism(bm, layer, centre, height * 0.92, height, top, 0, 8, (0.62, 0.08, 0.06))
-
-
-def build_landmarks(plan, materials, collection, palette) -> None:
-    lit = plan["lighting"]["lamps_on"]
-    for lm in plan["landmarks"]:
-        bm, layer = new_bmesh()
-        x0, y0, x1, y1 = rect_m(lm["rect"])
-        centre, size, height = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0, y1 - y0), lm["height"] * MM
-        kind = lm["kind"]
-        if kind == "obelisk":
-            landmark_obelisk(bm, layer, lm, centre, size, height)
-        elif kind == "tower":
-            landmark_tower(bm, layer, lm, centre, size, height, palette["accent"], lit)
-        elif kind == "cathedral":
-            landmark_cathedral(bm, layer, lm, centre, size, height, palette)
-        elif kind == "stadium":
-            landmark_stadium(bm, layer, lm, centre, size, height, palette)
-        elif kind == "ferris_wheel":
-            landmark_ferris_wheel(bm, layer, lm, centre, size, height, palette, lit)
-        elif kind == "lighthouse":
-            landmark_lighthouse(bm, layer, lm, centre, size, height, lit)
-        obj = new_object(f"{lm['id']}_{kind}", bm, materials, collection)
-        obj.location.z = SIDEWALK_HEIGHT + SLAB_HEIGHT
-
-
-def finish_mesh(name: str, bm):
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    mesh.color_attributes.active_color_name = COLOUR_LAYER
-    return mesh
-
-
-def rect_m(rect_mm, inset: float = 0.0) -> tuple[float, float, float, float]:
-    x0, y0, x1, y1 = (value * MM for value in rect_mm)
-    return (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
-
-
-def slab_depth(plan) -> float:
-    x0, _, x1, _ = rect_m(plan["site"]["rect"])
-    return (x1 - x0) * SLAB_DEPTH_SHARE
-
-
-def new_object(name: str, bm, materials, collection):
-    mesh = bpy.data.meshes.new(name)
-    bm.to_mesh(mesh)
-    bm.free()
-    for material in materials:
-        mesh.materials.append(material)
-    mesh.color_attributes.active_color_name = COLOUR_LAYER
-    obj = bpy.data.objects.new(name, mesh)
-    collection.objects.link(obj)
-    return obj
-
-
-def new_bmesh():
-    bm = bmesh.new()
-    # 8-bit colours: a quarter of the size of float colours in the glb.
-    return bm, bm.loops.layers.color.new(COLOUR_LAYER)
+# --------------------------------------------------------------------------------- scene
 
 
 def node_tree(owner):
@@ -683,7 +979,7 @@ def vertex_colour_material(name: str, emission: float = 0.0):
     material = bpy.data.materials.new(name)
     tree = node_tree(material)
     principled = tree.nodes["Principled BSDF"]
-    principled.inputs["Roughness"].default_value = 0.85
+    principled.inputs["Roughness"].default_value = 0.8
     attribute = tree.nodes.new("ShaderNodeVertexColor")
     attribute.layer_name = COLOUR_LAYER
     tree.links.new(attribute.outputs["Color"], principled.inputs["Base Color"])
@@ -694,126 +990,42 @@ def vertex_colour_material(name: str, emission: float = 0.0):
 
 
 def clear_scene() -> None:
-    for collection in (
-        bpy.data.objects,
-        bpy.data.meshes,
-        bpy.data.materials,
-        bpy.data.lights,
-        bpy.data.cameras,
-        bpy.data.curves,
-    ):
+    for collection in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.lights,
+                       bpy.data.cameras, bpy.data.curves):  # fmt: skip
         for item in list(collection):
             collection.remove(item)
 
 
-def build_diorama(plan, materials, collection) -> None:
-    """Strata under the whole site, meadow on the free land and water inside the slab."""
-    site = rect_m(plan["site"]["rect"])
-    depth = slab_depth(plan)
-    bm, layer = new_bmesh()
-    top = GROUND_BOTTOM
-    for share, colour in STRATA:
-        add_box(bm, layer, site, top - depth * share, top, colour, colour)
-        top -= depth * share
-    new_object("site_strata", bm, materials, collection)
-
-    bm, layer = new_bmesh()
-    for piece in plan["site"]["fill"]:
-        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.0, BANK,
-                GROUND_BY_SEASON[plan["traits"]["season"]]["meadow"])  # fmt: skip
-    new_object("site_land", bm, materials, collection)
-
-    if plan["site"]["water"]:
-        bm, layer = new_bmesh()
-        for piece in plan["site"]["water"]:
-            add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
-        new_object("water", bm, materials, collection)
-
-
-def build_geometry(plan, materials, collection) -> None:
-    palette = {
-        role: oklch_to_linear_srgb(*value)
-        for role, value in plan["traits"]["palette"]["oklch"].items()
-    }
-    lit_permille = plan["lighting"]["lit_permille"]
-    lot_colours = {**GROUND_BY_SEASON[plan["traits"]["season"]], "plaza": PLAZA}
-    build_diorama(plan, materials, collection)
-
-    # Asphalt on the dry ground of each cell plus half an avenue; its sides form the banks.
-    bm, layer = new_bmesh()
-    for neighbourhood in plan["neighbourhoods"]:
-        for piece in neighbourhood["ground"]:
-            add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.0, BANK, ASPHALT)
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
-    new_object("city_ground", bm, materials, collection)
-
-    bm, layer = new_bmesh()
-    for bridge in plan["bridges"]:
-        add_bridge(bm, layer, bridge, palette["accent"])
-    new_object("bridges", bm, materials, collection)
-
-    for neighbourhood in plan["neighbourhoods"]:
-        prefix = f"q{neighbourhood['index']:02d}"
-        ground, ground_layer = new_bmesh()
-        buildings, building_layer = new_bmesh()
-        for block in neighbourhood["blocks"]:
-            for piece in block["land"]:
-                add_box(
-                    ground, ground_layer, rect_m(piece), 0.0, SIDEWALK_HEIGHT, SIDEWALK, SIDEWALK
-                )
-        for lot in neighbourhood["lots"]:
-            if lot["use"] == "build":
-                building = lot["building"]
-                add_building(buildings, building_layer, building, palette, SIDEWALK_HEIGHT,
-                             lit_permille[building["type"]])  # fmt: skip
-            else:
-                colour = lot_colours[lot["use"]]
-                add_box(ground, ground_layer, rect_m(lot["rect"], SLAB_INSET), SIDEWALK_HEIGHT,
-                        SIDEWALK_HEIGHT + SLAB_HEIGHT, colour, colour)  # fmt: skip
-        new_object(f"{prefix}_ground", ground, materials, collection)
-        new_object(f"{prefix}_buildings", buildings, materials, collection)
-
-    build_landmarks(plan, materials, collection, palette)
-    build_props(plan, materials, collection)
-
-
 def tallest_point(plan) -> float:
-    heights = [PYLON_HEIGHT if plan["bridges"] else 0.0]
-    heights += [lm["height"] * MM + SIDEWALK_HEIGHT + SLAB_HEIGHT for lm in plan["landmarks"]]
-    for neighbourhood in plan["neighbourhoods"]:
-        for lot in neighbourhood["lots"]:
+    heights = [lm["height"] * MM + CURB for lm in plan["landmarks"]]
+    for entry in plan["blocks"]:
+        for lot in entry["lots"]:
             if lot["use"] == "build":
-                building = lot["building"]
-                roof = building["roof"].get("height", 0)
-                heights.append((building["tiers"][-1]["z"][1] + roof) * MM + SIDEWALK_HEIGHT)
-    return max(heights)
+                b = lot["building"]
+                heights.append(b["tiers"][-1]["z"][1] * MM + CURB + 6.0)
+    return max(heights, default=10.0)
 
 
 def fit_camera(plan, camera, rotation: Euler) -> float:
     """Aim the orthographic camera at the whole slab, buildings and strata included,
-    and return the ortho scale that frames it with a small margin."""
+    and return the ortho scale that frames it in a 4:3 frame with a small margin."""
     x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
     low = GROUND_BOTTOM - slab_depth(plan)
     high = tallest_point(plan)
     corners = [Vector((x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (low, high)]
     basis = rotation.to_matrix()
-    inverse = basis.transposed()
-    local = [inverse @ corner for corner in corners]
+    local = [basis.transposed() @ corner for corner in corners]
     xs, ys, zs = ([point[i] for point in local] for i in range(3))
     centre = Vector(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(zs) + 100.0))
     camera.rotation_euler = rotation
     camera.location = basis @ centre
-    span = max(max(xs) - min(xs), max(ys) - min(ys))
     camera.data.clip_end = (max(zs) - min(zs)) + 200.0
-    return span * 1.06
+    return max(max(xs) - min(xs), (max(ys) - min(ys)) / ASPECT) * 1.08
 
 
-def set_background(scene, plan, palette_ground) -> None:
-    """Lighting from a flat sky; camera rays see a vertical gradient towards the ground colour."""
-    time_of_day = plan["traits"]["time_of_day"]
-    sky = SKY[time_of_day]
-    bottom = tuple(0.55 * s + 0.45 * g * (0.25 if time_of_day == "night" else 1.0)
-                   for s, g in zip(sky, palette_ground, strict=True))  # fmt: skip
+def set_background(scene, time_of_day: str) -> None:
+    """Lighting from a flat sky; camera rays see a soft vertical gradient."""
+    top, bottom = SKY[time_of_day]
     world = bpy.data.worlds.get("World") or bpy.data.worlds.new("World")
     scene.world = world
     tree = node_tree(world)
@@ -826,7 +1038,7 @@ def set_background(scene, plan, palette_ground) -> None:
     split = nodes.new("ShaderNodeSeparateXYZ")
     ramp = nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.elements[0].color = (*bottom, 1.0)
-    ramp.color_ramp.elements[1].color = (*sky, 1.0)
+    ramp.color_ramp.elements[1].color = (*top, 1.0)
     backdrop = nodes.new("ShaderNodeBackground")
     path = nodes.new("ShaderNodeLightPath")
     mix = nodes.new("ShaderNodeMixShader")
@@ -839,30 +1051,42 @@ def set_background(scene, plan, palette_ground) -> None:
     links.new(mix.outputs["Shader"], nodes["World Output"].inputs["Surface"])
 
 
+def use_engine(scene, engine: str) -> None:
+    scene.render.engine = ENGINES[engine]
+    if engine == "CYCLES":
+        # CPU path tracing needs no GPU; a few samples are enough for flat low-poly shading.
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = CYCLES_SAMPLES
+    if engine == "EEVEE":
+        # Screen-space ray tracing and fast GI give the soft contact shadows of a diorama.
+        scene.eevee.use_raytracing = True
+        scene.eevee.use_fast_gi = True
+
+
 def setup_scene(plan, engine: str, resolution: int) -> None:
     scene = bpy.context.scene
     time_of_day = plan["traits"]["time_of_day"]
-    ground = oklch_to_linear_srgb(*plan["traits"]["palette"]["oklch"]["ground"])
-    set_background(scene, plan, ground)
+    set_background(scene, time_of_day)
 
     colour, strength, elevation = SUN[time_of_day]
     sun_data = bpy.data.lights.new("sun", "SUN")
-    sun_data.color, sun_data.energy, sun_data.angle = colour, strength, math.radians(3)
+    sun_data.color, sun_data.energy, sun_data.angle = colour, strength, math.radians(5)
     sun = bpy.data.objects.new("sun", sun_data)
-    sun.rotation_euler = Euler((math.radians(90 - elevation), 0, math.radians(-30)))
+    sun.rotation_euler = Euler((math.radians(90 - elevation), 0, math.radians(-35)))
     scene.collection.objects.link(sun)
 
     camera_data = bpy.data.cameras.new("camera")
     camera_data.type = "ORTHO"
     camera = bpy.data.objects.new("camera", camera_data)
     camera_data.ortho_scale = fit_camera(
-        plan, camera, Euler((math.radians(60), 0, math.radians(45)))
+        plan, camera, Euler((math.radians(58), 0, math.radians(45)))
     )
     scene.collection.objects.link(camera)
     scene.camera = camera
 
-    scene.render.engine = ENGINES[engine]
-    scene.render.resolution_x = scene.render.resolution_y = resolution
+    use_engine(scene, engine)
+    scene.render.resolution_x = resolution
+    scene.render.resolution_y = round(resolution * ASPECT)
     scene.render.image_settings.file_format = "PNG"
     scene.view_settings.view_transform = "Standard"
     scene.display.shading.color_type = "VERTEX"
@@ -874,16 +1098,17 @@ def add_overlay(plan) -> None:
     the glb export, so it appears only in the render and the .blend."""
     scene = bpy.context.scene
     camera = scene.camera
-    scale = camera.data.ortho_scale
+    width = camera.data.ortho_scale
+    height = width * ASPECT
     fonts = Path(bpy.utils.system_resource("DATAFILES", path="fonts"))
     curve = bpy.data.curves.new("overlay", "FONT")
     curve.font = bpy.data.fonts.load(str(fonts / "DejaVuSansMono.woff2"))
-    count = len(plan["neighbourhoods"])
     curve.body = (
         f"merkle root {plan['root']}\n"
-        f"{plan['leaf_count']} leaves · {count} neighbourhoods · {plan['algorithm']}"
+        f"{plan['leaf_count']} leaves · {len(plan['blocks'])} blocks · "
+        f"{plan['traits']['palette']['name']} · {plan['algorithm']}"
     )
-    curve.size = scale * 0.0125
+    curve.size = width * 0.0125
     ink = OVERLAY_INK[plan["traits"]["time_of_day"]]
     material = bpy.data.materials.new("overlay_ink")
     tree = node_tree(material)
@@ -893,25 +1118,29 @@ def add_overlay(plan) -> None:
     curve.materials.append(material)
     text = bpy.data.objects.new("overlay", curve)
     text.parent = camera
-    margin = scale * 0.03
+    margin = width * 0.03
     text.matrix_parent_inverse = Matrix.Identity(4)
-    text.location = (-scale / 2 + margin, -scale / 2 + margin + curve.size * 1.3, -1.0)
+    text.location = (-width / 2 + margin, -height / 2 + margin + curve.size * 1.3, -1.0)
     scene.collection.objects.link(text)
 
 
 def render(path: Path, engine: str) -> str:
+    """Render with `engine`, falling back along FALLBACK when a GPU engine cannot start
+    (for example on a machine without a GPU)."""
     scene = bpy.context.scene
     scene.render.filepath = str(path)
-    try:
-        bpy.ops.render.render(write_still=True)
-        return engine
-    except RuntimeError as error:
-        if engine != "EEVEE":
-            raise
-        print(f"MERKLE_CITY_WARNING EEVEE render failed ({error}); falling back to WORKBENCH")
-        scene.render.engine = ENGINES["WORKBENCH"]
-        bpy.ops.render.render(write_still=True)
-        return "WORKBENCH"
+    current = engine
+    while True:
+        try:
+            bpy.ops.render.render(write_still=True)
+            return current
+        except RuntimeError as error:
+            following = FALLBACK.get(current)
+            if following is None:
+                raise
+            print(f"MERKLE_CITY_WARNING {current} render failed ({error}); trying {following}")
+            current = following
+            use_engine(scene, current)
 
 
 def main(argv: list[str]) -> None:
@@ -930,15 +1159,17 @@ def main(argv: list[str]) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     clear_scene()
     materials = (vertex_colour_material("city_base"),
-                 vertex_colour_material("city_lit", LIT_STRENGTH),
-                 vertex_colour_material("city_glow", GLOW_STRENGTH))  # fmt: skip
-    build_geometry(plan, materials, bpy.context.scene.collection)
+                 vertex_colour_material("city_lit", LIT_STRENGTH))  # fmt: skip
+    collection = bpy.context.scene.collection
+    build_ground(plan, materials, collection)
+    build_blocks(plan, materials, collection)
+    build_props(plan, materials, collection)
     setup_scene(plan, args.engine, args.resolution)
     if args.plan_hash:
         bpy.context.scene["plan_hash"] = args.plan_hash
     started = timing("geometry", started)
 
-    # Draco shrinks the glb about sevenfold; 20-bit positions keep ~2 mm precision on 2 km.
+    # Draco shrinks the glb about sevenfold; 20-bit positions keep sub-millimetre precision.
     bpy.ops.export_scene.gltf(
         filepath=str(args.out / "city.glb"),
         export_format="GLB",

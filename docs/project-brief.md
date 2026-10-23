@@ -112,3 +112,17 @@ Esclusi: privacy/GDPR e legale (solo hash, MIT), compliance, ML, DevOps, FinOps,
 - Blender installato: **5.2.3 LTS** (sostituisce la 4.5 LTS prevista in Fase 1). `.env`: `BLENDER_VERSION=5.2`.
 - `.gitattributes` forza LF: i file di fixture vengono hashati byte per byte, quindi la conversione CRLF di Git su Windows cambierebbe le root attese.
 - `uv` non è installato: va installato dall'utente prima di creare `pyproject.toml`.
+
+## Ridisegno (planner/7) — decisioni confermate
+
+Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferimenti: diorami lowpoly "cartoon" (Sketchfab, Fab).
+
+- Scala: da 1 a 9 isolati (3 × 3), isolati di 48 m, strade di 16 m (marciapiedi 3,5 m), ogni isolato circondato da strade con incroci e strisce pedonali. Ogni isolato è un sottoalbero del merkle tree (max 9 gruppi).
+- Colori: palette curate scelte dalla root (mediterranean, pastel, pop, candy, nordic), un colore diverso per ogni edificio dentro l'isolato.
+- Edifici a moduli: palazzine, condomini, uffici a vetrate, negozi, case a schiera; vetrine con tende a strisce e insegne, portoni con pensilina, cornici delle finestre, marcapiano, cornicioni, balconi, parapetti, tetti con condizionatori, serbatoi, antenne, lucernari o giardini pensili.
+- Strade: marciapiedi con cordolo, mezzeria tratteggiata, strisce pedonali, lampioni, veicoli con ruote e fari, viali alberati (linee intere, una specie per via).
+- Più natura: campagna alberata attorno alla città, parchi con laghetto e aiuole, giardinetti, cortili, giardini davanti alle case.
+- Acqua alla nuova scala: canale con banchine e ponti di pietra, oppure lungomare con promenade (faro sul molo), oppure niente.
+- Landmark: al massimo uno, sull'isolato centrale (fontana, ruota panoramica, chiesetta, torre dell'orologio), più il faro.
+- Luce morbida: EEVEE con ray tracing e fast GI, sole a 5°, sfondo neutro chiaro; render 4:3.
+- Tenuta tutta l'infrastruttura (merkle, PRNG, validatore, CLI, CI, determinismo); nessuna compatibilità con i piani precedenti.

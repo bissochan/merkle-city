@@ -1,7 +1,8 @@
 from collections import Counter
 from hashlib import sha256
 
-from merkle_city.core.traits import TIME_OF_DAY, city_traits
+from merkle_city.core.blocks import TEMPLATES
+from merkle_city.core.traits import PALETTES, TIME_OF_DAY, city_traits
 
 
 def seed(i: int) -> bytes:
@@ -27,9 +28,16 @@ def test_time_of_day_matches_its_rarity_table():
         assert abs(counts[name] - expected) < expected * 0.15
 
 
-def test_palette_values_are_integer_oklch_in_range():
-    for i in range(200):
-        for lightness, chroma, hue in city_traits(seed(i), seed(0))["palette"]["oklch"].values():
-            assert 0 <= lightness <= 1000
-            assert 0 <= chroma <= 400
-            assert 0 <= hue < 360
+def test_palettes_are_integer_oklch_with_enough_distinct_walls():
+    most_lots = max(len(cells) for cells in TEMPLATES.values())
+    for name, palette in PALETTES.items():
+        walls = palette["walls"]
+        assert len(set(walls)) == len(walls) >= most_lots, name
+        for lightness, chroma, hue in [*walls, *palette["accents"], palette["roof"],
+                                       *palette["trim"]]:  # fmt: skip
+            assert 0 <= lightness <= 1000 and 0 <= chroma <= 400 and 0 <= hue < 360
+
+
+def test_every_palette_is_reachable():
+    names = {city_traits(seed(i), seed(0))["palette"]["name"] for i in range(300)}
+    assert names == set(PALETTES)

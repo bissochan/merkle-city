@@ -64,9 +64,11 @@ def _write_plan(source: Path, keep_empty: bool, out: Path) -> tuple[dict, str]:
     (out / "plan.json").write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", "utf-8")
     typer.echo(f"root          {plan['root']}")
     typer.echo(f"leaves        {plan['leaf_count']}")
-    typer.echo(f"neighbourhoods {len(plan['neighbourhoods'])}")
+    typer.echo(f"blocks        {len(plan['blocks'])}")
+    typer.echo(f"palette       {plan['traits']['palette']['name']}")
     typer.echo(f"plan hash     {digest}")
-    typer.echo(f"water         {plan['water']['kind']}, {len(plan['bridges'])} bridges")
+    landmarks = ", ".join(lm["kind"] for lm in plan["landmarks"]) or "none"
+    typer.echo(f"water         {plan['water']['kind']}; landmarks: {landmarks}")
     problems = validate_plan(plan)
     for problem in problems:
         typer.echo(f"invalid       {problem}", err=True)

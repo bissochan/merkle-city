@@ -10,47 +10,70 @@ from typing import Any
 
 from merkle_city.core.rng import Stream
 
-TIME_OF_DAY = (("day", 50), ("sunset", 20), ("dawn", 15), ("night", 15))
+TIME_OF_DAY = (("day", 55), ("sunset", 18), ("dawn", 12), ("night", 15))
 SEASON = (("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15))
-ARCHITECTURE = (("modern", 40), ("classic", 35), ("mixed", 25))
-PALETTE_SCHEME = (("analogous", 40), ("complementary", 30), ("triadic", 20), ("monochrome", 10))
-TERRAIN = (("inland", 40), ("river", 35), ("coast", 25))
-FOG_CHANCE = (1, 5)
+ARCHITECTURE = (("modern", 35), ("classic", 40), ("mixed", 25))
+TERRAIN = (("inland", 40), ("canal", 35), ("seafront", 25))
+FOG_CHANCE = (1, 6)
 
-SCHEME_HUE_OFFSETS = {
-    "analogous": (0, 30, 330),
-    "complementary": (0, 180, 0),
-    "triadic": (0, 120, 240),
-    "monochrome": (0, 0, 0),
-}
-# role -> (hue slot, lightness range, chroma range); thousandths of OKLCH L and C.
-PALETTE_ROLES = (
-    ("wall_a", 0, (780, 900), (30, 80)),
-    ("wall_b", 1, (700, 860), (40, 110)),
-    ("wall_c", 2, (620, 800), (40, 120)),
-    ("roof", 1, (380, 560), (60, 140)),
-    ("accent", 2, (550, 720), (120, 200)),
-    ("ground", 0, (600, 720), (20, 60)),
-)
+# name -> walls (one per building, distinct within a block), accents (awnings, signs,
+# balconies), roof, trim (window frames, cornices: light then dark).
+PALETTES: dict[str, dict[str, Any]] = {
+    "mediterranean": {
+        "walls": [(640, 150, 40), (800, 130, 80), (870, 60, 85), (730, 110, 232), (640, 110, 190),
+                  (720, 160, 30), (680, 100, 125), (920, 35, 90), (760, 120, 10), (740, 90, 300)],
+        "accents": [(480, 140, 255), (570, 200, 27), (580, 150, 150), (860, 160, 95)],
+        "roof": (560, 130, 40),
+        "trim": [(960, 12, 90), (320, 30, 250)],
+    },
+    "pastel": {
+        "walls": [(880, 80, 165), (860, 90, 55), (830, 80, 305), (930, 100, 100), (860, 80, 235),
+                  (840, 90, 355), (810, 70, 140), (850, 100, 70), (870, 80, 200), (940, 40, 95)],
+        "accents": [(630, 170, 10), (600, 150, 250), (680, 160, 145), (790, 160, 80)],
+        "roof": (580, 70, 250),
+        "trim": [(970, 10, 100), (380, 40, 260)],
+    },
+    "pop": {
+        "walls": [(620, 210, 27), (740, 190, 55), (890, 180, 100), (720, 190, 145),
+                  (620, 180, 255), (580, 180, 300), (700, 200, 350), (800, 140, 210),
+                  (950, 10, 100), (420, 40, 260)],
+        "accents": [(460, 160, 265), (960, 5, 100), (320, 20, 260), (870, 180, 95)],
+        "roof": (430, 40, 260),
+        "trim": [(965, 8, 100), (300, 20, 260)],
+    },
+    "nordic": {
+        "walls": [(540, 140, 30), (780, 140, 85), (500, 90, 150), (580, 80, 245), (940, 15, 95),
+                  (720, 20, 250), (720, 120, 70), (580, 90, 200), (600, 130, 45), (910, 90, 100)],
+        "accents": [(430, 110, 250), (610, 160, 30), (330, 20, 60), (860, 130, 90)],
+        "roof": (400, 40, 30),
+        "trim": [(955, 12, 95), (300, 20, 40)],
+    },
+    "candy": {
+        "walls": [(700, 210, 355), (800, 150, 190), (910, 180, 105), (760, 190, 55),
+                  (620, 200, 300), (840, 200, 130), (780, 140, 235), (740, 180, 25),
+                  (870, 120, 165), (960, 10, 100)],
+        "accents": [(440, 190, 300), (580, 210, 15), (960, 5, 100), (340, 50, 270)],
+        "roof": (520, 80, 300),
+        "trim": [(970, 8, 100), (330, 40, 280)],
+    },
+}  # fmt: skip
+PALETTE_WEIGHTS = (("mediterranean", 25), ("pastel", 20), ("pop", 20), ("nordic", 15),
+                   ("candy", 20))  # fmt: skip
 
 
 def _pick(stream: Stream, table: Sequence[tuple[str, int]]) -> str:
     return table[stream.weighted_index([weight for _, weight in table])][0]
 
 
-def _palette(stream: Stream) -> dict[str, Any]:
-    scheme = _pick(stream.fork("scheme"), PALETTE_SCHEME)
-    base_hue = stream.fork("hue").below(360)
-    offsets = SCHEME_HUE_OFFSETS[scheme]
-    colours = {}
-    for role, slot, (l_min, l_max), (c_min, c_max) in PALETTE_ROLES:
-        role_stream = stream.fork(role)
-        colours[role] = [
-            role_stream.between(l_min, l_max),
-            role_stream.between(c_min, c_max),
-            (base_hue + offsets[slot]) % 360,
-        ]
-    return {"scheme": scheme, "oklch": colours}
+def palette(name: str) -> dict[str, Any]:
+    source = PALETTES[name]
+    return {
+        "name": name,
+        "walls": [list(c) for c in source["walls"]],
+        "accents": [list(c) for c in source["accents"]],
+        "roof": list(source["roof"]),
+        "trim": [list(c) for c in source["trim"]],
+    }
 
 
 def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
@@ -60,6 +83,6 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
         "season": _pick(atmosphere.fork("season"), SEASON),
         "fog": atmosphere.fork("fog").chance(*FOG_CHANCE),
         "architecture": _pick(atmosphere.fork("architecture"), ARCHITECTURE),
-        "palette": _palette(atmosphere.fork("palette")),
+        "palette": palette(_pick(atmosphere.fork("palette"), PALETTE_WEIGHTS)),
         "terrain": _pick(Stream(terrain_seed, "terrain"), TERRAIN),
     }

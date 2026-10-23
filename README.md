@@ -3,12 +3,12 @@
 Deterministic low-poly cities generated in Blender from the merkle root of a dataset.
 The same input always produces the same city; similar datasets produce similar cities.
 
-Status: early development. The core plans neighbourhoods, streets, blocks, lots,
-buildings (houses, apartments, shops, stepped towers, flat or gable roofs), water
-(river or coast), bridges (beam, arch, suspension), windows lit by time of day,
-landmarks (tower, cathedral, stadium, ferris wheel, obelisk, lighthouse), seasonal
-trees, street lights and parked traffic, and the Blender builder renders them as
-an isometric diorama on a layered slab.
+Status: early development. Each city is a colourful low-poly diorama of 1 to 9
+blocks: rowhouses, walkups, apartments, offices and shops, each in its own colour
+from a curated palette, with shop fronts and striped awnings, balconies, cornices
+and rooftop tanks; boulevards and parks; a canal with bridges or a seafront with a
+lighthouse; a fountain, ferris wheel, chapel or clock tower; seasonal trees, street
+lights and traffic; lit windows at dusk and night.
 
 ## Usage
 
@@ -17,7 +17,8 @@ uv run merkle-city build data/records.txt --out out/
 ```
 
 The input is a text file (one leaf per line) or a directory (one leaf per file).
-The output folder gets `plan.json`, `city.blend`, `city.png` (2048 × 2048 by
+Up to 9 leaves give one block each; larger inputs are grouped into 9 blocks.
+The output folder gets `plan.json`, `city.blend`, `city.png` (2048 × 1536 by
 default, with the root printed at the bottom; `--no-overlay` removes it) and
 `city.glb` (Draco-compressed; `--no-draco` for viewers without a Draco decoder).
 `merkle-city plan` writes only the plan, without Blender; `merkle-city root`
@@ -40,6 +41,27 @@ uv sync
 uv run pytest                  # includes real Blender builds when Blender is configured
 uv run pytest -m "not blender" # core only
 uv run ruff check .
+```
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+
+- **Core** (Ubuntu 24.04 and Windows Server 2025): locked install, ruff, and the
+  tests that need no Blender.
+- **Blender** (both systems): Blender 5.2.3 is downloaded from
+  download.blender.org, checked against its official SHA-256 and cached per
+  release. The runners have no GPU, so the Blender tests render with Cycles on
+  the CPU (`MERKLE_CITY_TEST_ENGINE=CYCLES`). Each system then builds the
+  reference city in `tests/fixtures/ci_city.txt` and uploads its render.
+- **Compare**: fails if the reference plan differs between the two systems, and
+  reports in the job summary whether the glb is also identical (measured, not
+  promised).
+
+To reproduce the Blender job locally:
+
+```bash
+MERKLE_CITY_TEST_ENGINE=CYCLES uv run pytest -m blender
 ```
 
 ## License

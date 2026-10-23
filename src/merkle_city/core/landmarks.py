@@ -1,87 +1,56 @@
-"""Landmarks: one to three per city, chosen by the root, standing on plazas
-(a lighthouse stands by the sea, on a waterfront park or the slab's meadow).
+"""Landmarks: at most one per city, chosen by the root, filling the centre block
+(a fountain square, a ferris wheel, a chapel or a clock tower), plus a
+lighthouse on a pier in some seafront cities.
 
 They follow the root like the rest of the city's identity, so changing the data
-can change them. The plan gives each landmark a footprint centred on its lot,
-an axis (along the lot's longer side) and a height; the builder owns the shape.
+can change them. The builder owns the shapes; the plan gives the kind, the
+area and the height, and lists the plaza's trees and benches.
 """
 
 from typing import Any
 
-from merkle_city.core.geometry import Rect, height, touches, width
+from merkle_city.core.greenery import tree
+from merkle_city.core.layout import Block
 from merkle_city.core.rng import Stream
+from merkle_city.core.water import Water, pier
 
-# kind -> (weight, footprint along the axis, footprint across, height range), mm
-KINDS = {
-    "tower": (20, 16_000, 16_000, (120_000, 200_000)),
-    "cathedral": (20, 56_000, 28_000, (40_000, 60_000)),
-    "stadium": (15, 100_000, 64_000, (16_000, 24_000)),
-    "ferris_wheel": (15, 50_000, 12_000, (45_000, 65_000)),
-    "obelisk": (15, 12_000, 12_000, (25_000, 45_000)),
-    "lighthouse": (15, 10_000, 10_000, (24_000, 34_000)),
+KINDS = (("fountain", 30), ("ferris_wheel", 20), ("chapel", 25), ("clock_tower", 25))
+HEIGHT_MM = {
+    "fountain": (5_000, 7_000),
+    "ferris_wheel": (32_000, 42_000),
+    "chapel": (22_000, 30_000),
+    "clock_tower": (26_000, 36_000),
+    "lighthouse": (16_000, 22_000),
 }
-COUNT = (1, 3)
-MARGIN_MM = 4_000
+CHANCE = (3, 4)
+MIN_BLOCKS = 3
+"""A block landmark needs at least this many blocks, so it never is the whole city."""
+LIGHTHOUSE_CHANCE = (2, 5)
+PLAZA_TREE_INSET_MM = 4_000
 
 
-def _fit(lot: Rect, kind: str) -> tuple[Rect, str] | None:
-    _, along, across, _ = KINDS[kind]
-    axis = "x" if width(lot) >= height(lot) else "y"
-    size_x, size_y = (along, across) if axis == "x" else (across, along)
-    if width(lot) < size_x + 2 * MARGIN_MM or height(lot) < size_y + 2 * MARGIN_MM:
-        return None
-    cx, cy = (lot[0] + lot[2]) // 2, (lot[1] + lot[3]) // 2
-    x0, y0 = cx - size_x // 2, cy - size_y // 2
-    return (x0, y0, x0 + size_x, y0 + size_y), axis
-
-
-def plan_landmarks(
-    root: bytes,
-    neighbourhoods: list[dict[str, Any]],
-    fill: list[list[int]],
-    water: list[Rect],
-    coast: bool,
-) -> list[dict[str, Any]]:
-    """`neighbourhoods` are plan entries with their lots, in plan order; `fill` is the
-    site's meadow. Sites on the meadow are named `fill_<k>` after their fill piece."""
-    by_centre = sorted(neighbourhoods, key=lambda n: (n["ring"], n["index"]))
-    plazas = [lot for n in by_centre for lot in n["lots"] if lot["use"] == "plaza"]
-    seaside = [{"id": lot["id"], "rect": lot["rect"]} for n in by_centre for lot in n["lots"]
-               if lot["use"] == "park"]  # fmt: skip
-    seaside += [{"id": f"fill_{k}", "rect": piece} for k, piece in enumerate(fill)]
-    shore = [
-        site for site in seaside if coast and any(touches(tuple(site["rect"]), w) for w in water)
-    ]
-
+def plan_landmarks(root: bytes, blocks: list[Block], water: Water) -> tuple[list[dict], list, list]:
+    """Landmarks, and the trees and benches around a block landmark."""
     stream = Stream(root, "landmarks")
-    allowed = [kind for kind in KINDS if kind != "lighthouse" or shore]
-    count = stream.fork("count").between(*COUNT)
-    picker = stream.fork("kinds")
-    used: set[str] = set()
-    landmarks = []
-    # Kinds are drawn without replacement; one that fits no free site is skipped, so a
-    # city still gets `count` landmarks whenever enough sites exist.
-    while allowed and len(landmarks) < count:
-        kind = allowed.pop(picker.weighted_index([KINDS[k][0] for k in allowed]))
-        sites = shore if kind == "lighthouse" else plazas
-        for lot in sites:
-            if lot["id"] in used:
-                continue
-            fitted = _fit(tuple(lot["rect"]), kind)
-            if fitted is None:
-                continue
-            rect, axis = fitted
-            used.add(lot["id"])
-            landmark_id = f"lm_{len(landmarks)}"
-            landmarks.append(
-                {
-                    "id": landmark_id,
-                    "kind": kind,
-                    "lot": lot["id"],
-                    "rect": list(rect),
-                    "axis": axis,
-                    "height": stream.fork(landmark_id).between(*KINDS[kind][3]),
-                }
-            )
-            break
-    return landmarks
+    landmarks: list[dict[str, Any]] = []
+    plants, benches = [], []
+    if len(blocks) >= MIN_BLOCKS and stream.fork("present").chance(*CHANCE):
+        kind = KINDS[stream.fork("kind").weighted_index([w for _, w in KINDS])][0]
+        centre = blocks[0]
+        landmarks.append({"id": "lm_0", "kind": kind, "block": 0, "rect": list(centre.rect),
+                          "height": stream.fork("height").between(*HEIGHT_MM[kind])})  # fmt: skip
+        x0, y0, x1, y1 = centre.rect
+        i = PLAZA_TREE_INSET_MM
+        for k, (x, y) in enumerate(((x0 + i, y0 + i), (x1 - i, y0 + i), (x0 + i, y1 - i),
+                                    (x1 - i, y1 - i))):  # fmt: skip
+            plants.append(tree(stream.fork(f"tree{k}"), x, y))
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        benches += [[cx, y0 + 9_000, 90], [cx, y1 - 9_000, 270], [x0 + 9_000, cy, 0],
+                    [x1 - 9_000, cy, 180]]  # fmt: skip
+    if water.kind == "sea" and stream.fork("lighthouse").chance(*LIGHTHOUSE_CHANCE):
+        p = pier(water)
+        landmarks.append({"id": f"lm_{len(landmarks)}", "kind": "lighthouse", "block": None,
+                          "rect": list(p), "side": water.side,
+                          "height": stream.fork("lighthouse-height").between(
+                              *HEIGHT_MM["lighthouse"])})  # fmt: skip
+    return landmarks, plants, benches

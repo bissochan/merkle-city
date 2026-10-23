@@ -1,97 +1,67 @@
-from collections import Counter
-
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from merkle_city.core.buildings import (
-    CENTRE_TOWER_FLOORS,
-    FLOOR_HEIGHT_MM,
-    FLOORS,
-    MIN_SIDE_MM,
-    TYPE_WEIGHTS,
-    plan_building,
-)
+from merkle_city.core.blocks import plan_block
+from merkle_city.core.buildings import TYPES, front_sides, plan_building
+from merkle_city.core.geometry import contains
+from merkle_city.core.layout import blocks
 from merkle_city.core.merkle import leaf_hash
-from merkle_city.core.plan import build_plan
 from merkle_city.core.rng import Stream
+from merkle_city.core.traits import palette
 
-ARCHITECTURES = ("modern", "classic", "mixed")
-
-
-def inside(inner, outer) -> bool:
-    return (
-        outer[0] <= inner[0]
-        and outer[1] <= inner[1]
-        and inner[2] <= outer[2]
-        and inner[3] <= outer[3]
-    )
+PALETTE = palette("pop")
+BLOCK = (0, 0, 48_000, 48_000)
 
 
-lots = st.tuples(
-    st.integers(min_value=14_000, max_value=60_000), st.integers(min_value=15_000, max_value=40_000)
-).map(lambda size: (0, 0, *size))
+def test_front_sides_are_the_block_edges():
+    assert front_sides((0, 0, 24_000, 24_000), BLOCK) == ["s", "w"]
+    assert front_sides((16_000, 0, 32_000, 24_000), BLOCK) == ["s"]
+    assert front_sides(BLOCK, BLOCK) == ["s", "e", "n", "w"]
+
+
+lots = st.sampled_from([(0, 0, 24_000, 24_000), (0, 0, 16_000, 24_000), (0, 0, 48_000, 24_000),
+                        (0, 0, 12_000, 24_000), BLOCK])  # fmt: skip
 
 
 @settings(max_examples=300, deadline=None)
-@given(
-    st.binary(min_size=32, max_size=32),
-    lots,
-    st.sampled_from(sorted(TYPE_WEIGHTS)),
-    st.integers(min_value=0, max_value=5),
-    st.sampled_from(ARCHITECTURES),
-)
-def test_building_is_valid(seed, lot, zone, ring, architecture):
-    building = plan_building(lot, "q00_b00_l00", zone, ring, architecture, Stream(seed, "district"))
-    kind = building["type"]
-    assert kind in {name for name, _ in TYPE_WEIGHTS[zone]}
-    low, high = CENTRE_TOWER_FLOORS if kind == "tower" and ring == 0 else FLOORS[kind]
-    assert low <= building["floors"] <= high
-
-    # Tiers stack without gaps, shrink upwards, stay in the lot and are never too thin.
-    tiers = building["tiers"]
-    assert tiers[0]["z"][0] == 0
-    assert sum(tier["floors"] for tier in tiers) == building["floors"]
-    assert tiers[-1]["z"][1] == building["floors"] * FLOOR_HEIGHT_MM[kind]
-    for lower, upper in zip(tiers, tiers[1:], strict=False):
-        assert lower["z"][1] == upper["z"][0]
-        assert inside(upper["rect"], lower["rect"])
-    for tier in tiers:
-        x0, y0, x1, y1 = tier["rect"]
-        assert inside(tier["rect"], lot)
-        assert min(x1 - x0, y1 - y0) >= MIN_SIDE_MM
-
-    roof = building["roof"]
-    assert roof["kind"] == "flat" or kind in ("house", "apartment")
-    if roof["kind"] == "gable":
-        assert roof["height"] > 0
+@given(st.binary(min_size=32, max_size=32), lots, st.integers(0, 1),
+       st.sampled_from(["modern", "classic", "mixed"]))  # fmt: skip
+def test_building_is_valid(seed, lot, ring, architecture):
+    b = plan_building(lot, "b0_l0", BLOCK, ring, 3, architecture, PALETTE, Stream(seed, "block"))
+    floors, centre_floors, floor_height, _, _ = TYPES[b["type"]]
+    low, high = centre_floors if ring == 0 else floors
+    assert low <= b["floors"] <= high
+    assert b["fronts"] == front_sides(lot, BLOCK)
+    assert sum(t["floors"] for t in b["tiers"]) == b["floors"]
+    assert b["tiers"][-1]["z"][1] == b["floors"] * floor_height
+    for lower, upper in zip(b["tiers"], b["tiers"][1:], strict=False):
+        assert lower["z"][1] == upper["z"][0] and contains(lower["rect"], upper["rect"])
+    assert all(contains(lot, tuple(t["rect"])) for t in b["tiers"])
+    top = tuple(b["tiers"][-1]["rect"])
+    assert all(contains(top, (x, y, x, y)) for _, x, y in b["roof_props"])
+    assert (b["roof"] == "gable") <= (b["type"] == "rowhouse")
+    assert b["roof_props"] == [] or b["roof"] == "flat"
+    assert 0 <= b["accent"] < len(PALETTE["accents"]) and b["trim"] in (0, 1)
 
 
-def test_modern_apartments_are_flat_roofed():
-    for i in range(200):
-        stream = Stream(i.to_bytes(32, "big"), "district")
-        building = plan_building(
-            (0, 0, 30_000, 30_000), "q00_b00_l00", "mixed", 1, "modern", stream
-        )
-        if building["type"] == "apartment":
-            assert building["roof"]["kind"] == "flat"
+def test_wall_colours_are_distinct_within_a_block():
+    for block in blocks([leaf_hash(i.to_bytes(4, "big")) for i in range(9)]):
+        for k in range(40):
+            entry, _, _ = plan_block(
+                type(block)(**{**block.__dict__, "seed": bytes([k]) * 32}), "mixed", PALETTE, False
+            )
+            colours = [lot["building"]["colour"] for lot in entry["lots"] if lot["use"] == "build"]
+            assert len(colours) == len(set(colours))
 
 
-def test_architecture_changes_roofs_only():
-    stream = Stream(bytes(32), "district")
+def test_architecture_restyles_but_never_moves_buildings():
+    stream = Stream(bytes(32), "block")
+    shape = ("type", "floors", "floor_height", "fronts", "tiers", "colour", "accent", "lit_seed")
+    lot = (0, 0, 24_000, 24_000)
     results = [
-        plan_building((0, 0, 20_000, 30_000), f"q00_b00_l{i:02d}", "residential", 2, style, stream)
-        for style in ARCHITECTURES
+        plan_building(lot, f"b0_l{i}", BLOCK, 1, 0, style, PALETTE, stream)
+        for style in ("modern", "classic")
         for i in range(30)
     ]
-    by_style = [results[i * 30 : (i + 1) * 30] for i in range(3)]
-    strip = [[{k: v for k, v in b.items() if k != "roof"} for b in group] for group in by_style]
-    assert strip[0] == strip[1] == strip[2]
-    roofs = [Counter(b["roof"]["kind"] for b in group) for group in by_style]
-    assert roofs[1]["gable"] > roofs[0]["gable"]  # classic has more gables than modern
-
-
-def test_only_build_lots_have_buildings():
-    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(30)])
-    for neighbourhood in plan["neighbourhoods"]:
-        for lot in neighbourhood["lots"]:
-            assert ("building" in lot) == (lot["use"] == "build")
+    modern, classic = results[:30], results[30:]
+    assert [{k: b[k] for k in shape} for b in modern] == [{k: b[k] for k in shape} for b in classic]

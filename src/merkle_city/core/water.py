@@ -1,87 +1,87 @@
-"""Water from the terrain seed: a straight river band or a sea beyond a coastline.
+"""Water from the terrain seed: a canal along one street line, a seafront, or none.
 
-Water depends only on the first leaf, so appending data never moves it.
-Coordinates are absolute (not relative to the city's bounds) for the same reason;
-water rectangles are clipped to a fixed world extent large enough for 64 cells.
+Water depends only on the first leaf and uses absolute coordinates, so
+appending data never moves it. A canal replaces the street corridors of one
+grid line next to the centre block: their middle becomes water between two
+quays, and the intersections on that line become bridges. A seafront puts the
+sea beyond a promenade just outside the 3 × 3 city, on one side.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from merkle_city.core.geometry import Rect, area, height, intersection, subtract_all, width
-from merkle_city.core.layout import CELL_PITCH_MM
+from merkle_city.core.geometry import Rect
+from merkle_city.core.layout import HALF, PITCH_MM, STREET_MM
 from merkle_city.core.rng import Stream
 
-WORLD_HALF_MM = 10 * CELL_PITCH_MM
-RIVER_OFFSET_MM = (-300_000, 300_000)
-RIVER_WIDTH_MM = (40_000, 70_000)
-COAST_DISTANCE_MM = (CELL_PITCH_MM * 16 // 10, CELL_PITCH_MM * 34 // 10)
-COAST_SIDES = ("north", "east", "south", "west")
-MIN_ROAD_WIDTH_MM = 6_000
-"""Narrowest dry strip still kept as a road (a pedestrian lane)."""
+WORLD_HALF_MM = 1_000_000
+QUAY_MM = 3_000
+"""Each side of the canal; the water is the corridor minus both quays."""
+PROMENADE_MM = 8_000
+SEA_START_MM = PITCH_MM + HALF + STREET_MM + PROMENADE_MM
+"""The sea begins beyond the outer corridors of a full 3 × 3 city and a promenade."""
+PIER = (6_000, 36_000)
+"""Width and length of the pier that carries a lighthouse."""
+SIDES = ("north", "east", "south", "west")
 
 
 @dataclass(frozen=True)
 class Water:
     kind: str
-    """`none`, `river` or `coast`."""
-    rects: list[Rect] = field(default_factory=list)
-    flow: str = ""
-    """River only: `x` or `y`, the axis the river runs along."""
+    """`none`, `canal` or `sea`."""
+    line: tuple[str, int] | None = None
+    """Canal only: the corridor line, `("h", j)` between rows j and j+1, or `("v", i)`."""
     side: str = ""
-    """Coast only: the side of the city the sea is on."""
+    """Sea only."""
+    rects: tuple[Rect, ...] = ()
+    """Water, in absolute coordinates, clipped to the world extent."""
+    promenade: Rect | None = None
 
 
 def plan_water(terrain: str, terrain_seed: bytes) -> Water:
     stream = Stream(terrain_seed, "water")
     w = WORLD_HALF_MM
-    if terrain == "river":
-        flow = stream.fork("flow").choice(("x", "y"))
-        band = stream.fork("width").between(*RIVER_WIDTH_MM)
-        low = stream.fork("offset").between(*RIVER_OFFSET_MM) - band // 2
-        rect = (-w, low, w, low + band) if flow == "x" else (low, -w, low + band, w)
-        return Water("river", [rect], flow=flow)
-    if terrain == "coast":
-        side = stream.fork("side").choice(COAST_SIDES)
-        d = stream.fork("distance").between(*COAST_DISTANCE_MM)
-        rect = {
-            "north": (-w, d, w, w),
-            "east": (d, -w, w, w),
-            "south": (-w, -w, w, -d),
-            "west": (-w, -w, -d, w),
-        }[side]
-        return Water("coast", [rect], side=side)
+    if terrain == "canal":
+        line = (stream.fork("axis").choice(("h", "v")), stream.fork("line").choice((-1, 0)))
+        low = line[1] * PITCH_MM + HALF + QUAY_MM
+        high = line[1] * PITCH_MM + HALF + STREET_MM - QUAY_MM
+        rect = (-w, low, w, high) if line[0] == "h" else (low, -w, high, w)
+        return Water("canal", line=line, rects=(rect,))
+    if terrain == "seafront":
+        side = stream.fork("side").choice(SIDES)
+        s, p = SEA_START_MM, SEA_START_MM - PROMENADE_MM
+        sea = {"north": (-w, s, w, w), "east": (s, -w, w, w),
+               "south": (-w, -w, w, -s), "west": (-w, -w, -s, w)}[side]  # fmt: skip
+        promenade = {"north": (-w, p, w, s), "east": (p, -w, s, w),
+                     "south": (-w, -s, w, -p), "west": (-s, -w, -p, w)}[side]  # fmt: skip
+        return Water("sea", side=side, rects=(sea,), promenade=promenade)
     return Water("none")
 
 
-def water_area(rect: Rect, water: Water) -> int:
-    return sum(area(cut) for wet in water.rects if (cut := intersection(rect, wet)))
+def on_canal(kind: str, index: tuple[int, int], water: Water) -> bool:
+    """Whether a corridor (`kind` `v`/`h` at grid `(i, j)`) lies on the canal line."""
+    if water.line is None:
+        return False
+    axis, position = water.line
+    i, j = index
+    return (axis == "h" and kind == "h" and j == position) or (
+        axis == "v" and kind == "v" and i == position
+    )
 
 
-def is_mostly_water(rect: Rect, water: Water) -> bool:
-    return 2 * water_area(rect, water) > area(rect)
+def intersection_on_canal(i: int, j: int, water: Water) -> bool:
+    if water.line is None:
+        return False
+    axis, position = water.line
+    return (axis == "h" and j == position) or (axis == "v" and i == position)
 
 
-def land_pieces(rect: Rect, water: Water) -> list[Rect]:
-    return subtract_all(rect, water.rects)
-
-
-def clip_road(rect: Rect, water: Water) -> tuple[list[Rect], Rect | None]:
-    """Land pieces of a road and, if it crosses a river head-on, its wet part as a bridge.
-
-    A road crosses head-on when it runs perpendicular to the river's flow. Roads
-    running along the river, and anything in the sea, lose their wet part. Dry
-    pieces narrower than MIN_ROAD_WIDTH_MM across the road are not roads and are dropped.
-    """
-    runs_along_y = height(rect) > width(rect)
-    land = [
-        piece
-        for piece in land_pieces(rect, water)
-        if (width(piece) if runs_along_y else height(piece)) >= MIN_ROAD_WIDTH_MM
-    ]
-    if water.kind != "river":
-        return land, None
-    wet = intersection(rect, water.rects[0])
-    if wet is None:
-        return land, None
-    crosses = runs_along_y if water.flow == "x" else not runs_along_y
-    return land, wet if crosses else None
+def pier(water: Water) -> Rect:
+    """A pier from the promenade into the sea, on the city's centre line."""
+    width, length = PIER
+    s = SEA_START_MM
+    return {
+        "north": (-width // 2, s, width // 2, s + length),
+        "south": (-width // 2, -s - length, width // 2, -s),
+        "east": (s, -width // 2, s + length, width // 2),
+        "west": (-s - length, -width // 2, -s, width // 2),
+    }[water.side]
