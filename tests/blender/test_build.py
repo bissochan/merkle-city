@@ -1,0 +1,59 @@
+"""Real Blender builds. Skipped when Blender is not configured (BLENDER_PATH or PATH)."""
+
+import json
+import os
+from hashlib import sha256
+
+import pytest
+from dotenv import load_dotenv
+
+from merkle_city.blender.runner import BlenderError, check_version, find_blender, run_build
+from merkle_city.core.merkle import leaf_hash
+from merkle_city.core.plan import build_plan, plan_hash
+
+pytestmark = pytest.mark.blender
+
+
+@pytest.fixture(scope="module")
+def blender():
+    load_dotenv()
+    try:
+        path = find_blender(os.environ.get("BLENDER_PATH"))
+        check_version(path, os.environ.get("BLENDER_VERSION", "5.2"))
+    except BlenderError as error:
+        pytest.skip(str(error))
+    return path
+
+
+def build_twice(blender, tmp_path, leaf_count: int):
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(leaf_count)])
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), "utf-8")
+    outputs = []
+    for run in ("a", "b"):
+        out = tmp_path / run
+        result = run_build(
+            blender, plan_path, out, engine="WORKBENCH", resolution=64, plan_hash=plan_hash(plan)
+        )
+        outputs.append((out, result))
+    return plan, outputs
+
+
+def test_build_writes_outputs_and_a_deterministic_glb(blender, tmp_path):
+    plan, [(first, result), (second, _)] = build_twice(blender, tmp_path, 5)
+    assert result.engine == "WORKBENCH"
+    assert {"geometry", "render", "export_glb"} <= result.timings.keys()
+    for name in ("city.blend", "city.png", "city.glb"):
+        assert (first / name).stat().st_size > 0
+    glb = (first / "city.glb").read_bytes()
+    assert sha256(glb).digest() == sha256((second / "city.glb").read_bytes()).digest()
+    assert plan["root"].encode() in glb  # scene extras carry the merkle root
+
+
+def test_build_failure_is_reported(blender, tmp_path):
+    bad_plan = tmp_path / "plan.json"
+    bad_plan.write_text("{}", "utf-8")
+    with pytest.raises(BlenderError, match="build failed"):
+        run_build(
+            blender, bad_plan, tmp_path / "out", engine="WORKBENCH", resolution=64, plan_hash=""
+        )

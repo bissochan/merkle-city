@@ -3,8 +3,23 @@
 Deterministic low-poly cities generated in Blender from the merkle root of a dataset.
 The same input always produces the same city; similar datasets produce similar cities.
 
-Status: early development. The pure-Python core (merkle tree, input leaves, random
-streams) is in place; city planning and the Blender builder are next.
+Status: early development. The core plans neighbourhoods, streets, blocks and lots;
+the Blender builder renders them with placeholder box buildings. Buildings, water,
+landmarks and vehicles are not planned yet.
+
+## Usage
+
+```bash
+uv run merkle-city build data/records.txt --out out/
+```
+
+The input is a text file (one leaf per line) or a directory (one leaf per file).
+The output folder gets `plan.json`, `city.blend`, `city.png` and `city.glb`.
+`merkle-city plan` writes only the plan, without Blender; `merkle-city root`
+prints the leaf hashes and the merkle root for independent verification.
+
+The same input always gives the same plan and the same `city.glb` on the same
+machine. The PNG is not bit-identical between runs (EEVEE sampling).
 
 - Design decisions: [docs/project-brief.md](docs/project-brief.md)
 - Merkle and randomness specification: [docs/merkle-spec.md](docs/merkle-spec.md)
@@ -16,7 +31,8 @@ see `.env.example`).
 
 ```bash
 uv sync
-uv run pytest
+uv run pytest                  # includes real Blender builds when Blender is configured
+uv run pytest -m "not blender" # core only
 uv run ruff check .
 ```
 

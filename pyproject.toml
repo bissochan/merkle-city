@@ -9,7 +9,13 @@ authors = [
     { name = "Luca Bissoli", email = "lucabisso1902@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "python-dotenv>=1.2.4",
+    "typer>=0.27.3",
+]
+
+[project.scripts]
+merkle-city = "merkle_city.cli:app"
 
 [build-system]
 requires = ["uv_build>=0.13.5,<0.14.0"]
@@ -24,6 +30,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["blender: runs the real Blender (skipped when Blender is not configured)"]
 
 [tool.ruff]
 line-length = 100
