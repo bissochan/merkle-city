@@ -19,7 +19,11 @@ has jetties, rowboats, sailboats, a ferry and ducks. Soft hills rise around the
 flat city, the river runs between sloping banks, and the slab's cut shows the
 layers under the hills. The render is a miniature: tilt-shift depth of field,
 bloom after dusk, haze in foggy cities, low-poly clouds and birds, stars at
-night, and one of four views chosen by the root.
+night, and one of four views chosen by the root. Bigger datasets make taller,
+denser cities; the countryside can hold a railway with a station and a train,
+striped fields, orchards and woods, and seafronts a container port; churches,
+cinemas and theatres stand among the houses, and skyscrapers rise as bullets,
+extended pyramids or stepped towers.
 
 ## Usage
 
@@ -34,6 +38,16 @@ default, with the root printed at the bottom; `--no-overlay` removes it) and
 `city.glb` (Draco-compressed; `--no-draco` for viewers without a Draco decoder).
 `merkle-city plan` writes only the plan, without Blender; `merkle-city root`
 prints the leaf hashes and the merkle root for independent verification.
+When the output folder lies inside the input folder, it is left out of the
+dataset, so building again gives the same city.
+
+```bash
+uv run merkle-city prove data/photos trip/beach.jpg --out out/proof
+```
+
+`prove` checks that one file (or, for a text file, a line number) is in the
+dataset: it writes `proof.json` with the merkle audit path and renders the city
+with the block that holds it in colour and the rest faded.
 
 The same input always gives the same plan and the same `city.glb` on the same
 machine. The PNG is not bit-identical between runs (EEVEE sampling).

@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Any
 
 from merkle_city.core.blocks import plan_block
+from merkle_city.core.countryside import plan_farmland, plan_railway
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
@@ -20,6 +21,7 @@ from merkle_city.core.layout import (
     SIDEWALK_MM,
     STREET_MM,
     blocks,
+    city_scale,
     group_size,
 )
 from merkle_city.core.merkle import merkle_root
@@ -32,9 +34,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 12
+PLAN_VERSION = 13
 """Schema of the JSON document."""
-ALGORITHM = "planner/12"
+ALGORITHM = "planner/13"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -47,11 +49,15 @@ RIVER_VIEW_MM = 15_000
 """Countryside kept beyond the river's outermost bend when the slab is widened for it."""
 
 LIT_PERMILLE = {
-    "day": {"rowhouse": 0, "walkup": 0, "apartment": 0, "office": 0, "shop": 0},
-    "dawn": {"rowhouse": 150, "walkup": 150, "apartment": 200, "office": 250, "shop": 500},
-    "sunset": {"rowhouse": 200, "walkup": 200, "apartment": 250, "office": 350, "shop": 700},
-    "night": {"rowhouse": 400, "walkup": 450, "apartment": 500, "office": 350, "shop": 900},
-}
+    "day": {"rowhouse": 0, "walkup": 0, "apartment": 0, "office": 0, "shop": 0,
+            "skyscraper": 0, "church": 0, "cinema": 0, "theatre": 0},
+    "dawn": {"rowhouse": 150, "walkup": 150, "apartment": 200, "office": 250, "shop": 500,
+             "skyscraper": 300, "church": 300, "cinema": 600, "theatre": 500},
+    "sunset": {"rowhouse": 200, "walkup": 200, "apartment": 250, "office": 350, "shop": 700,
+               "skyscraper": 450, "church": 500, "cinema": 900, "theatre": 800},
+    "night": {"rowhouse": 400, "walkup": 450, "apartment": 500, "office": 350, "shop": 900,
+              "skyscraper": 400, "church": 700, "cinema": 1000, "theatre": 900},
+}  # fmt: skip
 """Share of windows lit, by time of day and building type."""
 
 
@@ -114,11 +120,14 @@ def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
             "promenade": [list(p) for p in promenade], "fill": [list(p) for p in fill]}  # fmt: skip
 
 
-def _meadow(fill, landmarks, water: Water, terrain_seed: bytes) -> list[list[int]]:
-    """Countryside trees and bushes, clear of landmarks and the river's banks."""
+def _meadow(fill, landmarks, water: Water, terrain_seed: bytes,
+            keep_clear: list[Rect]) -> list[list[int]]:  # fmt: skip
+    """Countryside trees and bushes, clear of landmarks, the railway, farmland and woods,
+    and the river's banks."""
     meadow = Stream(terrain_seed, "meadow")
     m = 3_000
-    avoid = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in (lm["rect"] for lm in landmarks)]
+    rects = [lm["rect"] for lm in landmarks] + list(keep_clear)
+    avoid = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in rects]
     plants = []
     for piece in fill:
         stream = meadow.fork(f"{piece[0]},{piece[1]}")
@@ -136,18 +145,24 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     traits = city_traits(root, terrain_seed)
     water = plan_water(traits["terrain"], terrain_seed)
     city = blocks(leaves)
+    scale = city_scale(group_size(len(leaves)))
 
     streets = plan_streets([b.cell for b in city], {b.cell: b.ring for b in city}, water,
-                           terrain_seed)  # fmt: skip
+                           terrain_seed, scale)  # fmt: skip
     plants, benches = list(streets["plants"]), list(streets["benches"])
     ground = [tuple(s["rect"]) for s in streets["streets"]]
     ground += [tuple(x["rect"]) for x in streets["intersections"]]
     ground += [b.rect for b in city]
     site = _site(ground, water)
+    railway = plan_railway(tuple(site["rect"]), ground, water, terrain_seed)
+    rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
+             if railway and railway[k]]  # fmt: skip
+    farmland = plan_farmland(site["fill"], ground + rails, water, terrain_seed)
+    farms = [tuple(r[:4]) for k in ("fields", "orchards", "woods") for r in farmland[k]]
 
     # Landmarks: a major one on a block, countryside ones, and always at least one.
-    major = choose_major(root, city, water)
-    landmarks = choose_minor(root, site["fill"], water, major is not None)
+    major = choose_major(root, city, water, scale)
+    landmarks = choose_minor(root, site["fill"], water, major is not None, scale, rails + farms)
     if major is None and not landmarks:
         major = fallback_major(root, city)
     if major:
@@ -160,19 +175,21 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     for block in city:
         is_landmark = major is not None and block.index == major["block"]
         entry, block_plants, block_benches = plan_block(
-            block, traits["architecture"], traits["palette"], is_landmark, water.river
+            block, traits["architecture"], traits["palette"], is_landmark, water.river, scale
         )
         entries.append(entry)
         plants += block_plants
         benches += block_benches
-    plants += _meadow(site["fill"], landmarks, water, terrain_seed)
+    plants += farmland["plants"]
+    plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms)
 
     # Water life first (its jetties block the promenade), then street furniture, all
     # clear of lamps, plants, benches and each other.
     clearance = obstacles(streets["lamps"], plants, benches)
-    taken = ground + [tuple(lm["rect"]) for lm in landmarks]
+    taken = ground + [tuple(lm["rect"]) for lm in landmarks] + rails + farms
     water_life = plan_water_life(water, site, streets["streets"], streets["intersections"],
-                                 entries, landmarks, taken, clearance, terrain_seed)  # fmt: skip
+                                 entries, landmarks, taken, clearance, terrain_seed,
+                                 rails[:1] if railway and railway["bridges"] else [])  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
     piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
@@ -180,6 +197,9 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
                                len(traits["palette"]["accents"]))  # fmt: skip
     # Hills in the countryside, flat wherever something stands or water flows.
     flat = taken + [tuple(r) for r in site["water"] + site["promenade"]] + piers
+    flat = [r for r in flat if r not in [tuple(w) for w in farmland["woods"]]]
+    if water_life["port"]:
+        flat.append(tuple(water_life["port"]["quay"]))
     site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed)
 
     return {
@@ -189,6 +209,7 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "root": root.hex(),
         "leaf_count": len(leaves),
         "group_size": group_size(len(leaves)),
+        "scale": scale,
         "terrain_seed": terrain_seed.hex(),
         "traits": traits,
         "grid": {
@@ -226,6 +247,12 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "lamps": streets["lamps"],
         "vehicles": {**catalogue(), "items": streets["vehicles"]},
         "furniture": furniture,
+        "countryside": {
+            "railway": railway,
+            "fields": farmland["fields"],
+            "orchards": farmland["orchards"],
+            "woods": farmland["woods"],
+        },
         "water_life": water_life,
     }
 

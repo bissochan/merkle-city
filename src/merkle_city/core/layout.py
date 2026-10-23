@@ -48,6 +48,15 @@ def group_size(leaf_count: int) -> int:
     return size
 
 
+MAX_SCALE = 4
+
+
+def city_scale(size: int) -> int:
+    """How big the dataset is, 0 to MAX_SCALE: a step for every 8-fold growth of the
+    group size. It changes only when the city is regrouped, so appending data keeps it."""
+    return min(MAX_SCALE, (size.bit_length() - 1) // 3)
+
+
 def spiral_cell(index: int) -> tuple[int, int]:
     """Cell of the index-th position on a square spiral starting at (0, 0).
 

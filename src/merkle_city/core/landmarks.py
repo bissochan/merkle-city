@@ -40,6 +40,8 @@ HEIGHT_MM = {
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
                  "observatory": 14_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
+BIG_CITY_SCALE = 2
+"""From this scale on, a city always has a major landmark and more minor ones."""
 MIN_BLOCKS = 3
 """A block landmark needs at least this many blocks, unless it is the only landmark."""
 LIGHTHOUSE_CHANCE = (2, 5)
@@ -54,11 +56,13 @@ def _pick(stream: Stream, table) -> str:
     return table[stream.weighted_index([w for _, w in table])][0]
 
 
-def choose_major(root: bytes, blocks: list[Block], water: Water) -> dict[str, Any] | None:
+def choose_major(root: bytes, blocks: list[Block], water: Water,
+                 scale: int = 0) -> dict[str, Any] | None:  # fmt: skip
     """The major landmark and its block, decided before blocks are planned."""
     stream = Stream(root, "landmarks")
     dry = [b for b in blocks if not (water.river and rect_near(water.river, b.rect, BANK_MM))]
-    if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*MAJOR_CHANCE):
+    chance = (1, 1) if scale >= BIG_CITY_SCALE else MAJOR_CHANCE
+    if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*chance):
         return None
     return _major(stream, dry[0])
 
@@ -103,18 +107,20 @@ def _spot(fill: list[list[int]], size: int, taken: list[Rect], water: Water, str
     return None
 
 
-def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bool) -> list[dict]:
+def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bool,
+                 scale: int = 0, taken: list[Rect] | None = None) -> list[dict]:  # fmt: skip
     """Countryside landmarks and the lighthouse; at least one when there is no major one."""
     stream = Stream(root, "landmarks")
     landmarks: list[dict[str, Any]] = []
-    taken: list[Rect] = []
+    taken = list(taken or [])
     if water.kind == "sea" and stream.fork("lighthouse").chance(*LIGHTHOUSE_CHANCE):
         p = pier(water)
         landmarks.append({"id": "lm_lighthouse", "kind": "lighthouse", "block": None,
                           "rect": list(p), "side": water.side,
                           "height": stream.fork("lighthouse-height").between(
                               *HEIGHT_MM["lighthouse"])})  # fmt: skip
-    count = stream.fork("minor-count").between(*MINOR_COUNT)
+    low, high = MINOR_COUNT
+    count = stream.fork("minor-count").between(low, high + scale // 2)
     if not has_major and not landmarks:
         count = max(count, 1)
     kinds = stream.fork("minor-kinds")

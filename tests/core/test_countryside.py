@@ -1,0 +1,72 @@
+"""Railway, farmland, port, civic buildings, skyscrapers and the city's scale."""
+
+from collections import Counter
+from hashlib import sha256
+
+from merkle_city.core.buildings import CIVIC, SKYSCRAPER_SHAPES
+from merkle_city.core.layout import city_scale, group_size
+from merkle_city.core.plan import build_plan
+from merkle_city.core.validate import validate_plan
+
+
+def dataset(salt: bytes, count: int) -> list[bytes]:
+    return [sha256(salt + i.to_bytes(4, "big")).digest() for i in range(count)]
+
+
+def buildings(plan):
+    return [lot["building"] for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build"]
+
+
+def test_countryside_features_appear():
+    seen: Counter = Counter()
+    for i in range(40):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), 9))
+        country = plan["countryside"]
+        seen["railway"] += bool(country["railway"])
+        seen["station"] += bool(country["railway"] and country["railway"]["station"])
+        seen["train"] += bool(country["railway"] and country["railway"]["train"])
+        for key in ("fields", "orchards", "woods"):
+            seen[key] += len(country[key])
+        seen["port"] += bool(plan["water_life"]["port"])
+        seen["sea"] += plan["water"]["kind"] == "sea"
+    assert seen["railway"] >= 15 and seen["station"] and seen["train"]
+    assert seen["fields"] and seen["orchards"] and seen["woods"]
+    assert 0 < seen["port"] <= seen["sea"]
+
+
+def test_civic_buildings_and_skyscrapers_appear():
+    kinds: Counter = Counter()
+    for i in range(40):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), 9 * 32))
+        for block in plan["blocks"]:
+            civic = [lot for lot in block["lots"] if lot.get("building", {}).get("type")
+                     in dict(CIVIC)]  # fmt: skip
+            assert len(civic) <= 1
+        for b in buildings(plan):
+            kinds[b["type"]] += 1
+            if b["type"] == "skyscraper":
+                kinds[b["shape"]] += 1
+    assert all(kinds[name] for name, _ in CIVIC)
+    assert all(kinds[name] for name, _ in SKYSCRAPER_SHAPES)
+
+
+def test_bigger_datasets_make_bigger_cities():
+    assert [city_scale(group_size(n)) for n in (1, 9, 72, 576, 4608, 36864, 10**6)] == [
+        0, 0, 1, 2, 3, 4, 4]  # fmt: skip
+    small = build_plan(dataset(b"s", 9))
+    large = build_plan(dataset(b"s", 9 * 4096))
+    assert (small["scale"], large["scale"]) == (0, 4)
+    assert max(b["floors"] for b in buildings(large)) > max(b["floors"] for b in buildings(small))
+    parks = sum(b["kind"] == "park" for b in large["blocks"])
+    assert parks <= 2
+
+
+def test_validator_reports_plants_on_the_railway():
+    for i in range(40):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), 9))
+        if plan["countryside"]["railway"]:
+            break
+    assert validate_plan(plan) == []
+    x0, y0, x1, y1 = plan["countryside"]["railway"]["rect"]
+    plan["plants"]["items"].append([(x0 + x1) // 2, (y0 + y1) // 2, 0, 1000])
+    assert any("railway or farmland" in p for p in validate_plan(plan))

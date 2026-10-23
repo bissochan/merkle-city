@@ -126,7 +126,7 @@ def connect(kinds: dict[str, str], corridors, corners) -> None:
 
 def plan_streets(
     cells: list[tuple[int, int]], rings: dict[tuple[int, int], int], water: Water,
-    terrain_seed: bytes,
+    terrain_seed: bytes, scale: int = 0,
 ) -> dict[str, Any]:  # fmt: skip
     corridors, corners = street_grid(cells)
     occupied = set(cells)
@@ -193,7 +193,8 @@ def plan_streets(
                 def lane_point(d, o=offset, p=place):
                     return p(d, o)
 
-                cars = plan_lane(0, length, lane_point, heading, ring, s.fork(f"lane{lane}"))
+                cars = plan_lane(0, length, lane_point, heading, ring, s.fork(f"lane{lane}"),
+                                 scale)  # fmt: skip
                 vehicles += [
                     v for v in cars if not river or not point_near(river, v[:2], CAR_CLEARANCE_MM)
                 ]

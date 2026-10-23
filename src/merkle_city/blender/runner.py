@@ -69,6 +69,8 @@ def run_build(
     plan_hash: str,
     overlay: bool = True,
     draco: bool = True,
+    highlight: int | None = None,
+    note: str = "",
 ) -> BuildResult:
     command = [
         str(blender),
@@ -94,6 +96,8 @@ def run_build(
         plan_hash,
         *([] if overlay else ["--no-overlay"]),
         *([] if draco else ["--no-draco"]),
+        *([] if highlight is None else ["--highlight", str(highlight)]),
+        *(["--note", note] if note else []),
     ]
     try:
         result = subprocess.run(

@@ -1,4 +1,4 @@
-# City plan format (plan_version 12, planner/12)
+# City plan format (plan_version 13, planner/13)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -33,6 +33,14 @@ A city is a small diorama of 1 to 9 blocks (`isolati`) on a 3 × 3 grid.
   blocks exist.
 - `grid`: blocks are 48 m square on a 64 m pitch; between them run 16 m street
   corridors (3.5 m sidewalk, 9 m carriageway, 3.5 m sidewalk).
+- `scale` (0–4) tells how big the dataset is: `log2(group_size) // 3`, capped at 4,
+  a step for every 8-fold growth (up to 36 leaves: 0; up to 288: 1; up to 2304:
+  2; up to 18 432: 3; more: 4). It changes only when the city is
+  regrouped. Bigger cities have taller buildings (extra floors by type: walkup
+  0/0/1/1/2, apartment 0–4, office 0/2/4/7/10, skyscraper 0/2/5/8/12), more
+  offices and skyscrapers on large lots, denser traffic (gaps × 4 / (4 + scale)),
+  fewer parks (1 in 6 + 4 · scale), always a major landmark from scale 2, and up
+  to `scale // 2` more countryside landmarks.
 
 ## Streets
 
@@ -191,6 +199,30 @@ that face another lot are inset 0.6 m. Fields:
   follow the root's architecture; massing never does.
 - `bay`, `lit_seed`: see "Windows and lighting".
 
+### Special buildings
+
+`skyscraper`, `church`, `cinema` and `theatre` are shaped whole by the builder from
+a single `body` volume (no wings, tower, roof use, mural or ornament; `roof` is
+`special`):
+
+- a block of buildings gives one of its lots of at least 500 m² (not a whole-block
+  lot) to a civic building with a chance of 1 in 3: `church` 40 (nave, bell tower
+  with spire, rose window, stained glass), `cinema` 30 (poster panels, a marquee of
+  bulbs, a lit blade sign) or `theatre` 30 (a hall behind a portico of six columns
+  under a pediment);
+- large lots may hold a `skyscraper` (weight 35 + 15 · scale on centre-block large
+  lots, 8 + 8 · scale on other large lots), 20–28 floors (24–34 on the centre
+  block) of 3.8 m plus the scale bonus, on the largest square of its footprint,
+  with a `shape`: `bullet` 40 (a rounded ogive of glass facets with a spiral of
+  wall colour), `pyramid` 35 (an extended pyramid tapering to a spire) or
+  `stepped` 25 (three narrowing cylinders under a crown and a beacon). `shape`
+  is null for other buildings.
+
+Their windows are numbered floor by floor: a skyscraper's facets around each
+floor (16 for a bullet, 20 for a stepped tower; a pyramid's bays face by face,
+the corner bays being solid), a church's stained windows along its long walls,
+a cinema's two poster lights per street front, a theatre's three doors.
+
 ## Windows and lighting
 
 `lighting.lit_permille` gives, per building type, how many windows in a thousand
@@ -292,6 +324,38 @@ cosines and sines in thousandths (`core/clearance.py`), so footprints are exact
 integers. Boats keep their corners 0.4 m inside the water, clear of bridges,
 piers and jetties.
 
+## Countryside
+
+`countryside`, from the terrain seed:
+
+- `railway` (3 cities in 4, when the border has room): two tracks on an 8 m bed
+  along one side of the city that does not face the sea, from edge to edge of the
+  slab, stopping at the promenade. From the city's outer ground edge: 1 m of
+  grass, the station (5 m deep, 20 m long), a 3 m platform (44 m long), then the
+  bed, with at least 4 m of countryside beyond. `axis`, `rect`, `city_edge` (the
+  bed's edge on the city side, `low` or `high`), `tracks` (centre lines from that
+  edge), `bridges` (`[start, end]` along the axis over the river and the canal,
+  3 m past the water), `station` and `platform` (the first of the offsets 0, ±40,
+  ±80 m from the centre line that is dry), and `train` (`start` along the axis,
+  `track`, 2–4 `cars` of 14 m) in 2 cities in 3. Boats keep out from under a
+  railway that has bridges.
+- `fields`: 2–4 `[x0, y0, x1, y1, crop]` in stripes along their longer side
+  (crop colours by season), `orchards`: 1–2 rectangles of fruit trees every 4 m,
+  `woods`: 1–3 rectangles of dense trees (a 3.2 m grid, 9 in 10 kept), whose
+  trees are ordinary `plants`. They are carved out of countryside pieces, 3 m
+  apart and clear of the railway and the river's bank; meadow plants and
+  countryside landmarks keep 3 m from all of them. Fields, orchards and the
+  railway are flat; woods follow the hills.
+
+## Port
+
+On a seafront (2 cities in 3), `water_life.port` holds a 32 × 15 m concrete
+`quay` out from the promenade at one of ±64 or ±84 m from the centre line (the
+first that fits), two gantry `cranes` `[x, y, heading]` 2.5 m from its sea edge,
+`containers` `[x, y, heading, levels, colour]` (6 × 2.4 m, 1–3 high, one in five
+slots empty) behind them, and a `cargo` ship (34 × 8 m) moored along it. The
+jetty, the ferry and the sailboats keep clear of it.
+
 ## Footprints
 
 Furniture, boats and ducks have footprints made of circles (`SHAPES` in
@@ -352,6 +416,11 @@ The render, not the glb, adds a miniature look the plan does not describe:
   material, and a light ribbon of foam lines river banks, canal quays and the
   promenade.
 
+`merkle-city prove` renders with `--highlight <block>`: after the export, every
+object outside that block fades towards a pale grey (an object attribute read by
+the materials, lights dimmed too), and a lit ring and a pin mark the block; the
+overlay gets a third line with the proof.
+
 Clouds, birds and the overlay are added after the glb export, and street lights (real spot
 lights) are not exported.
 
@@ -368,6 +437,9 @@ carriageways; furniture stands on a walkway without reaching a road, water, a
 pier or a block; boats lie in the water and in the site, clear of bridges and
 piers; ducks swim; jetties stay off the city; no footprint overlaps another
 one, a lamp, a plant or a bench; and the relief grid covers the slab and is flat
-wherever the city, the water or a landmark stands. Property tests run it on random datasets, and check that
+wherever the city, the water, a landmark, the railway, farmland or the port
+stands; the railway, farmland, woods and the port stay inside the slab and off
+the city and the landmarks, plants keep off the tracks, fields and orchards, and
+the port's cranes and containers stand on its quay. Property tests run it on random datasets, and check that
 appending a leaf keeps the water and every complete block that is not a major
 landmark's block in either plan, apart from the style fields that follow the root.

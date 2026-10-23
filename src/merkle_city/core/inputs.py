@@ -64,15 +64,21 @@ def file_leaf_hash(relative_path: str, file_path: Path) -> bytes:
     return digest.digest()
 
 
-def leaves_from_directory(root: Path, *, max_leaves: int | None = None) -> DirectoryLeaves:
+def leaves_from_directory(
+    root: Path, *, max_leaves: int | None = None, exclude: Path | None = None
+) -> DirectoryLeaves:
     """One leaf per regular file under `root`, ordered by the UTF-8 bytes of its relative path.
 
-    Symlinks and Windows junctions are never followed and are reported instead.
+    Symlinks and Windows junctions are never followed and are reported instead. `exclude`
+    (typically the output folder, when it lies inside `root`) is skipped with its contents.
     """
     files: list[tuple[bytes, str, Path]] = []
     skipped: list[str] = []
+    excluded = exclude.resolve() if exclude else None
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         base = Path(dirpath)
+        if excluded:
+            dirnames[:] = [d for d in dirnames if (base / d).resolve() != excluded]
         for name in [*dirnames, *filenames]:
             path = base / name
             relative = path.relative_to(root).as_posix()

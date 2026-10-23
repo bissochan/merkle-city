@@ -78,3 +78,15 @@ consumed as a byte string. A `u64` is the next 8 bytes, big-endian.
 
 There are no float draws: the city plan uses integer millimetres, because
 libm results are not bit-identical across platforms.
+
+## Proofs
+
+`merkle-city prove INPUT TARGET` proves that a leaf belongs to the tree. The audit
+path lists, from the leaf up, the sibling of each node and the side it stands on
+(`left` or `right`); a level where the node is the unpaired last one, promoted
+unchanged, adds nothing. Folding the path, `node = H(0x01 || left || right)` with
+the node on the side opposite its sibling, must give the root.
+
+`proof.json` holds `root`, `leaf_index`, `leaf_hash`, `leaf_count`, `block` (the
+block the leaf's group became, `leaf_index // group_size`) and `path` as
+`[side, hex]` pairs. It never holds the file name or the content.

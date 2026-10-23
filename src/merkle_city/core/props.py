@@ -34,11 +34,14 @@ GAP_MM = {0: (4_000, 16_000), 1: (7_000, 30_000)}
 END_CLEARANCE_MM = 3_500
 
 
-def plan_lane(start: int, end: int, place, heading: int, ring: int, stream: Stream) -> list:
+def plan_lane(start: int, end: int, place, heading: int, ring: int, stream: Stream,
+              scale: int = 0) -> list:  # fmt: skip
     """Vehicles along one lane from `start` to `end`; `place(position)` maps a distance
-    along the lane to `(x, y)`."""
+    along the lane to `(x, y)`. Bigger cities (`scale`) have denser traffic."""
     vehicles = []
-    position = start + END_CLEARANCE_MM + stream.between(*GAP_MM[min(ring, 1)])
+    low, high = GAP_MM[min(ring, 1)]
+    gap = (low * 4 // (4 + scale), high * 4 // (4 + scale))
+    position = start + END_CLEARANCE_MM + stream.between(*gap)
     while True:
         kind = stream.weighted_index(TYPE_WEIGHTS)
         length = VEHICLE_TYPES[TYPE_NAMES[kind]][0]
@@ -46,7 +49,7 @@ def plan_lane(start: int, end: int, place, heading: int, ring: int, stream: Stre
             break
         x, y = place(position + length // 2)
         vehicles.append([x, y, heading, kind, stream.below(len(PAINTS))])
-        position += length + stream.between(*GAP_MM[min(ring, 1)])
+        position += length + stream.between(*gap)
     return vehicles
 
 

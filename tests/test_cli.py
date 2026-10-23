@@ -45,3 +45,17 @@ def test_leaf_cap_from_environment(tmp_path, monkeypatch):
     result = runner.invoke(app, ["root", str(source)])
     assert result.exit_code != 0
     assert "MAX_LEAVES" in result.output
+
+
+def test_output_folder_inside_the_input_is_left_out(tmp_path):
+    photos = tmp_path / "photos"
+    (photos / "trip").mkdir(parents=True)
+    (photos / "a.jpg").write_bytes(b"a")
+    (photos / "trip" / "b.jpg").write_bytes(b"b")
+    out = photos / "merkle-city"
+    first = runner.invoke(app, ["plan", str(photos), "--out", str(out)])
+    assert first.exit_code == 0, first.output
+    second = runner.invoke(app, ["plan", str(photos), "--out", str(out)])
+    plan = json.loads((out / "plan.json").read_text("utf-8"))
+    assert plan["leaf_count"] == 2
+    assert first.stdout.splitlines()[0] == second.stdout.splitlines()[0]  # same root

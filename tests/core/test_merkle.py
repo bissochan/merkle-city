@@ -4,7 +4,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from merkle_city.core.merkle import EmptyTreeError, leaf_hash, merkle_root, node_hash
+from merkle_city.core.merkle import (
+    EmptyTreeError,
+    audit_path,
+    leaf_hash,
+    merkle_root,
+    node_hash,
+    root_from_path,
+)
 
 # Certificate Transparency (RFC 6962) reference vectors: roots of the first n
 # of these leaf inputs, as used by the CT and Trillian test suites.
@@ -82,3 +89,14 @@ def test_empty_tree_is_an_error():
 def test_rejects_unhashed_leaves():
     with pytest.raises(ValueError, match="32 bytes"):
         merkle_root([b"not a hash"])
+
+
+def test_audit_paths_prove_every_leaf():
+    for count in (1, 2, 3, 5, 7, 64, 65):
+        leaves = [leaf_hash(i.to_bytes(4, "big")) for i in range(count)]
+        root = merkle_root(leaves)
+        for index in range(count):
+            path = audit_path(leaves, index)
+            assert root_from_path(leaves[index], path) == root
+            assert len(path) <= max(1, (count - 1).bit_length())
+        assert root_from_path(leaves[0], audit_path(leaves, 0)[:-1] or [("left", root)]) != root

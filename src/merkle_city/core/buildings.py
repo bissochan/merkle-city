@@ -19,7 +19,21 @@ TYPES = {
     "apartment": ((6, 9), (7, 11), 3_000, 0, 3_200),
     "office": ((9, 14), (12, 18), 3_600, 0, 2_800),
     "shop": ((1, 2), (1, 2), 4_200, 0, 4_000),
+    "skyscraper": ((20, 28), (24, 34), 3_800, 4_000, 3_000),
+    "church": ((1, 1), (1, 1), 10_000, 2_000, 4_000),
+    "cinema": ((2, 2), (2, 2), 5_000, 0, 4_000),
+    "theatre": ((2, 2), (2, 2), 6_500, 3_000, 4_000),
 }
+SPECIAL = ("skyscraper", "church", "cinema", "theatre")
+"""Types the builder shapes as a whole instead of from facade modules."""
+CIVIC = (("church", 40), ("cinema", 30), ("theatre", 30))
+CIVIC_CHANCE = (1, 3)
+"""Chance that a block of buildings gives one of its larger lots to a civic building."""
+SKYSCRAPER_SHAPES = (("bullet", 40), ("pyramid", 35), ("stepped", 25))
+"""A rounded ogive like a bullet, an extended pyramid with a spire, or stacked
+cylinders narrowing to a crown."""
+SKYSCRAPER_WEIGHT = {"large_centre": (35, 15), "large": (8, 8)}
+"""Skyscraper weight on large lots: (base, added per scale step)."""
 SMALL_LOT_MM2 = 450_000_000
 LARGE_LOT_MM2 = 1_000_000_000
 TYPE_WEIGHTS = {
@@ -28,6 +42,20 @@ TYPE_WEIGHTS = {
     "large": (("apartment", 55), ("office", 45)),
     "large_centre": (("apartment", 35), ("office", 65)),
 }
+FLOOR_BONUS = {
+    "rowhouse": (0, 0, 0, 0, 0),
+    "walkup": (0, 0, 1, 1, 2),
+    "apartment": (0, 1, 2, 3, 4),
+    "office": (0, 2, 4, 7, 10),
+    "shop": (0, 0, 0, 0, 0),
+    "skyscraper": (0, 2, 5, 8, 12),
+    "church": (0, 0, 0, 0, 0),
+    "cinema": (0, 0, 0, 0, 0),
+    "theatre": (0, 0, 0, 0, 0),
+}
+"""Extra floors by city scale: bigger datasets make taller cities."""
+OFFICE_PER_SCALE = 12
+"""Added to the office weight of large lots per scale step."""
 PARTY_GAP_MM = 600
 """Inset on lot sides that face another lot, so neighbours read as separate buildings."""
 FORECOURT_MM = 10_000
@@ -234,18 +262,78 @@ def _roof_use(top: Rect, keep_out: list[Rect], architecture: str, stream: Stream
     return {"kind": kind, "rect": list(free[stream.fork("half").below(len(free))])}
 
 
+def _special(kind: str, lot: Rect, block: Rect, ring: int, colour: int,
+             palette: dict[str, Any], stream: Stream, scale: int) -> dict[str, Any]:  # fmt: skip
+    """A skyscraper or a civic building: one volume the builder shapes whole. A skyscraper
+    stands on the largest square of its footprint; its `shape` is massing, from the block."""
+    floor_range, centre_range, floor_height, setback, bay = TYPES[kind]
+    floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
+    floors += FLOOR_BONUS[kind][scale]
+    fronts = front_sides(lot, block)
+    footprint = _footprint(lot, fronts, setback, lot == block)
+    rect = footprint
+    shape = None
+    if kind == "skyscraper":
+        shape = _pick(stream.fork("shape"), SKYSCRAPER_SHAPES)
+        x0, y0, x1, y1 = footprint
+        side = min(x1 - x0, y1 - y0)
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        rect = (cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)
+    return {
+        "type": kind,
+        "floors": floors,
+        "floor_height": floor_height,
+        "fronts": fronts,
+        "footprint": list(footprint),
+        "plan": "bar",
+        "tiers": [
+            {"rect": list(rect), "z": [0, floors * floor_height], "floors": floors, "part": "body"}
+        ],  # fmt: skip
+        "colour": colour,
+        "accent": stream.fork("accent").below(len(palette["accents"])),
+        "trim": 0,
+        "windows": "curtain" if kind == "skyscraper" else "single",
+        "bay": bay,
+        "cornice": False,
+        "string_course": False,
+        "balconies": False,
+        "ground": "lobby",
+        "awning": None,
+        "roof": "special",
+        "parapet": False,
+        "roof_props": [],
+        "roof_use": None,
+        "tower_cap": None,
+        "facade": "plain",
+        "colour2": None,
+        "mural": None,
+        "shape": shape,
+        "lit_seed": stream.fork("lights").below(1 << 32),
+    }
+
+
 def plan_building(
     lot: Rect, lot_id: str, block: Rect, ring: int, colour: int, architecture: str,
-    palette: dict[str, Any], seed_stream: Stream,
+    palette: dict[str, Any], seed_stream: Stream, scale: int = 0, civic: str | None = None,
 ) -> dict[str, Any]:  # fmt: skip
+    """The building on a lot; `civic` forces a church, cinema or theatre."""
     stream = seed_stream.fork("building").fork(lot_id)
     style = seed_stream.fork("style").fork(lot_id)
     whole_block = lot == block
     size = "small" if area(lot) < SMALL_LOT_MM2 else "medium" if area(lot) < LARGE_LOT_MM2 else (
         "large_centre" if ring == 0 else "large")  # fmt: skip
-    kind = _pick(stream.fork("type"), TYPE_WEIGHTS[size])
+    weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
+                    for name, w in TYPE_WEIGHTS[size])  # fmt: skip
+    if size in SKYSCRAPER_WEIGHT:
+        base, per_scale = SKYSCRAPER_WEIGHT[size]
+        if base + per_scale * scale:
+            weights += (("skyscraper", base + per_scale * scale),)
+    kind = civic or _pick(stream.fork("type"), weights)
+    if kind in SPECIAL:
+        return _special(kind, lot, block, ring, colour, palette, stream, scale)
     floor_range, centre_range, floor_height, setback, bay = TYPES[kind]
     floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
+    floors += FLOOR_BONUS[kind][scale]
     fronts = front_sides(lot, block)
     footprint = _footprint(lot, fronts, setback, whole_block)
     plan, tiers = _wings(footprint, fronts, kind, floors, floor_height, stream.fork("wings"))
@@ -316,5 +404,6 @@ def plan_building(
         }
         if facade == "mural"
         else None,
+        "shape": None,
         "lit_seed": stream.fork("lights").below(1 << 32),
     }

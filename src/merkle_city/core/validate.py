@@ -170,6 +170,49 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
             problems.append(f"plant at {x}, {y} stands in the river")
     problems += _street_life(plan, cross_sections, river)
     problems += _relief(plan, river)
+    problems += _countryside(plan)
+    return problems
+
+
+def _countryside(plan: dict[str, Any]) -> list[str]:
+    """The railway, farmland and the port stay off the city and the landmarks, inside the
+    slab, and keep plants out of the tracks, fields and orchards."""
+    problems: list[str] = []
+    site = tuple(plan["site"]["rect"])
+    country = plan["countryside"]
+    city = [tuple(item["rect"]) for key in ("streets", "intersections", "blocks")
+            for item in plan[key]]  # fmt: skip
+    landmarks = [tuple(lm["rect"]) for lm in plan["landmarks"] if lm["block"] is None]
+    railway = country["railway"]
+    rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
+             if railway and railway[k]]  # fmt: skip
+    plots = [tuple(r[:4]) for r in country["fields"] + country["orchards"]]
+    woods = [tuple(r) for r in country["woods"]]
+    fill = _rects(plan["site"]["fill"])
+    for rect in rails + plots + woods:
+        if not contains(site, rect):
+            problems.append(f"countryside piece {list(rect)} leaves the site")
+        if any(overlaps(rect, c) for c in city + landmarks):
+            problems.append(f"countryside piece {list(rect)} overlaps the city or a landmark")
+    for rect in plots + woods:
+        if not any(contains(f, rect) for f in fill):
+            problems.append(f"farmland {list(rect)} is not on the countryside")
+    pieces = plots + woods + rails[:1]
+    if any(overlaps(a, b) for i, a in enumerate(pieces) for b in pieces[i + 1 :]):
+        problems.append("farmland, woods or the railway overlap")
+    bare = rails + plots
+    for x, y, *_ in plan["plants"]["items"]:
+        if any(contains(r, (x, y, x, y)) for r in bare):
+            problems.append(f"plant at {x}, {y} stands on the railway or farmland")
+    port = plan["water_life"]["port"]
+    if port:
+        quay = tuple(port["quay"])
+        if not contains(site, quay) or not any(overlaps(quay, tuple(w))
+                                               for w in plan["site"]["water"]):  # fmt: skip
+            problems.append("the port's quay is not on the sea")
+        for x, y, *_ in port["cranes"] + port["containers"]:
+            if not contains(quay, (x, y, x, y)):
+                problems.append(f"port item at {x}, {y} is off the quay")
     return problems
 
 
@@ -190,6 +233,13 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     flat += _rects(plan["site"]["water"]) + _rects(plan["site"]["promenade"])
     flat += [tuple(lm["rect"]) for lm in plan["landmarks"]]
     flat += _rects(plan["water_life"]["jetties"])
+    country = plan["countryside"]
+    railway = country["railway"]
+    flat += [tuple(railway[k]) for k in ("rect", "station", "platform")
+             if railway and railway[k]]  # fmt: skip
+    flat += [tuple(r[:4]) for r in country["fields"] + country["orchards"]]
+    if plan["water_life"]["port"]:
+        flat.append(tuple(plan["water_life"]["port"]["quay"]))
     mask = flat_grid((x0, y0, x1, y1), flat, river, FLAT_MM)
     if any(m and h for mask_row, row in zip(mask, heights, strict=True)
            for m, h in zip(mask_row, row, strict=True)):  # fmt: skip
@@ -225,6 +275,11 @@ def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> l
     decks = [tuple(x["rect"]) for x in plan["intersections"] if x["bridge"]]
     decks += [tuple(s["rect"]) for s in plan["streets"] if s["bridges"]]
     decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks] + piers
+    railway = plan["countryside"]["railway"]
+    if railway and railway["bridges"]:
+        decks.append(tuple(railway["rect"]))
+    if life["port"]:
+        decks.append(tuple(life["port"]["quay"]))
     water = _rects(plan["water"]["rects"])
     ponds = [tuple(b["park"]["pond"]) for b in plan["blocks"]
              if b["kind"] == "park" and b["park"]["pond"]]  # fmt: skip

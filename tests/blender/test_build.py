@@ -138,3 +138,19 @@ def test_build_failure_is_reported(blender, tmp_path):
     bad_plan.write_text("{}", "utf-8")
     with pytest.raises(BlenderError, match="build failed"):
         run_build(blender, bad_plan, tmp_path / "out", engine=ENGINE, resolution=64, plan_hash="")
+
+
+def test_highlighted_build_keeps_the_glb_and_marks_the_block(blender, tmp_path):
+    # `prove` renders with --highlight: the fading happens after the export, so the glb is
+    # the plain build's, byte for byte; the marker lives only in the .blend and the render.
+    plan, [(first, _), _] = build_twice(blender, tmp_path, 9, start=1)
+    plan_path = tmp_path / "plan.json"
+    out = tmp_path / "proof"
+    run_build(blender, plan_path, out, engine=ENGINE, resolution=64, plan_hash=plan_hash(plan),
+              highlight=2, note="proof · leaf #2 · block 2 · 4 hashes")  # fmt: skip
+    glb = (out / "city.glb").read_bytes()
+    assert glb == (first / "city.glb").read_bytes()
+    assert b'"proof_marker"' not in glb
+    assert (out / "city.png").stat().st_size > 0
+    for name in (b'"railway"', b'"farmland"', b'"port"'):
+        assert name in glb

@@ -33,7 +33,12 @@ from merkle_city.core.rng import Stream
 from merkle_city.core.water import PROMENADE_MM, SEA_START_MM, Water
 
 # name -> (length, width) in mm
-BOAT_TYPES = {"rowboat": (4_000, 1_600), "sailboat": (7_000, 2_400), "ferry": (30_000, 8_000)}
+BOAT_TYPES = {
+    "rowboat": (4_000, 1_600),
+    "sailboat": (7_000, 2_400),
+    "ferry": (30_000, 8_000),
+    "cargo": (34_000, 8_000),
+}
 BOAT_NAMES = tuple(BOAT_TYPES)
 WATER_MARGIN_MM = 400
 """Boat corners keep this far inside the water."""
@@ -50,6 +55,15 @@ SAILBOATS = (2, 4)
 DUCK_GROUPS = (1, 2)
 DUCKS = (3, 5)
 POND_DUCKS = (2, 4)
+PORT_CHANCE = (2, 3)
+QUAY = (32_000, 15_000)
+"""Length along the shore and reach into the sea of the port's quay."""
+PORT_OFFSETS_MM = (-84_000, 84_000, -64_000, 64_000)
+CONTAINER = (6_000, 2_400)
+CONTAINER_LEVELS = (1, 3)
+CONTAINER_COLOURS = 6
+CRANE_EDGE_MM = 2_500
+"""Cranes stand this far from the quay's sea edge; containers keep behind them."""
 
 
 def heading_of(dx: int, dy: int) -> int:
@@ -170,13 +184,13 @@ def _river_jetty(river: River, site: Rect, ground: list[Rect], stream: Stream):
 def plan_water_life(
     water: Water, site: dict[str, Any], streets: list[dict], intersections: list[dict],
     blocks: list[dict], landmarks: list[dict], ground: list[Rect], clearance: Clearance,
-    terrain_seed: bytes,
+    terrain_seed: bytes, rail_decks: list[Rect] = (),
 ) -> dict[str, Any]:  # fmt: skip
     """Jetties, boats and ducks; their footprints go into `clearance`."""
     stream = Stream(terrain_seed, "water-life")
     site_rect = tuple(site["rect"])
     jetties: list[Rect] = []
-    decks = _decks(streets, intersections, landmarks)
+    decks = _decks(streets, intersections, landmarks) + list(rail_decks)
     paints = len(PAINTS)
     if water.kind == "canal":
         rects = [r for w in water.rects if (r := _clip(w, site_rect))]
@@ -185,6 +199,7 @@ def plan_water_life(
     else:
         rects = []
     harbour = Harbour(water, rects, decks, site_rect, clearance)
+    port = None
 
     if water.kind == "river":
         river = water.river
@@ -240,7 +255,7 @@ def plan_water_life(
                 x, y = s.between(rect[0], rect[2]), s.between(rect[1], rect[3])
                 harbour.flock(x, y, 0 if axis == "h" else 90, s)
     elif water.kind == "sea":
-        _sea(water, site_rect, harbour, jetties, stream)
+        port = _sea(water, site_rect, harbour, jetties, stream)
 
     # Ducks on park ponds.
     for block in blocks:
@@ -257,6 +272,7 @@ def plan_water_life(
     return {
         "boat_types": [[name, *BOAT_TYPES[name]] for name in BOAT_NAMES],
         "jetties": [list(r) for r in jetties],
+        "port": port,
         "boats": harbour.boats,
         "ducks": harbour.ducks,
     }
@@ -268,8 +284,57 @@ def _clip(rect, site: Rect) -> Rect | None:
     return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
 
 
-def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect], stream: Stream) -> None:
-    """A jetty from the promenade, a ferry along the shore and sailboats under one wind."""
+def _port(water: Water, site: Rect, harbour: Harbour, stream: Stream) -> dict[str, Any] | None:
+    """A container quay out from the promenade, two cranes at its sea edge and a cargo ship
+    moored along it."""
+    if not stream.fork("exists").chance(*PORT_CHANCE):
+        return None
+    side = water.side
+    s0 = SEA_START_MM
+    out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]
+    along_x = side in ("north", "south")
+    sign = 1 if side in ("north", "east") else -1
+    length, reach = QUAY
+    for offset in stream.fork("offset").shuffled(PORT_OFFSETS_MM):
+        a, b = sign * s0, sign * (s0 + reach)
+        span = (offset - length // 2, offset + length // 2)
+        quay = (span[0], min(a, b), span[1], max(a, b)) if along_x else (
+            min(a, b), span[0], max(a, b), span[1])  # fmt: skip
+        if not contains(site, quay) or any(overlaps(quay, d) for d in harbour.decks):
+            continue
+        harbour.decks.append(quay)
+        shore = (out + 90) % 360
+        edge = sign * (s0 + reach)
+        ship = (offset, edge + sign * 5_000) if along_x else (edge + sign * 5_000, offset)
+        harbour.boat(*ship, shore, "cargo", stream.fork("ship").below(len(PAINTS)))
+        cranes = []
+        for along in (-length // 4, length // 4):
+            depth = edge - sign * CRANE_EDGE_MM
+            x, y = (offset + along, depth) if along_x else (depth, offset + along)
+            cranes.append([x, y, out])
+        boxes = stream.fork("containers")
+        containers = []
+        c_len, c_wide = CONTAINER
+        rows = (reach - 2 * CRANE_EDGE_MM - 2_000) // (c_wide + 600)
+        columns = (length - 4_000) // (c_len + 800)
+        for row in range(rows):
+            depth = sign * (s0 + 2_000 + row * (c_wide + 600) + c_wide // 2)
+            for column in range(columns):
+                if boxes.chance(1, 5):
+                    continue
+                along = span[0] + 2_000 + column * (c_len + 800) + c_len // 2
+                x, y = (along, depth) if along_x else (depth, along)
+                containers.append([x, y, shore if along_x else out, boxes.between(
+                    *CONTAINER_LEVELS), boxes.below(CONTAINER_COLOURS)])  # fmt: skip
+        return {"quay": list(quay), "cranes": cranes, "containers": containers}
+    return None
+
+
+def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
+         stream: Stream) -> dict[str, Any] | None:  # fmt: skip
+    """A port, a jetty from the promenade, a ferry along the shore and sailboats under one
+    wind. Returns the port."""
+    port = _port(water, site, harbour, stream.fork("port"))
     side = water.side
     s0 = SEA_START_MM
     out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]
@@ -282,7 +347,7 @@ def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect], stream
         rect = (offset - width // 2, min(near, far), offset + width // 2, max(near, far))
     else:
         rect = (min(near, far), offset - width // 2, max(near, far), offset + width // 2)
-    if contains(site, rect):
+    if contains(site, rect) and not any(overlaps(rect, d) for d in harbour.decks):
         jetties.append(rect)
         harbour.decks.append(rect)
         for k, across in enumerate((-1, 1)):
@@ -308,3 +373,4 @@ def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect], stream
             x, y = (position, depth) if along_x else (depth, position)
             if harbour.boat(x, y, wind, "sailboat", s.below(len(PAINTS))):
                 break
+    return port

@@ -40,3 +40,30 @@ def merkle_root(leaves: Sequence[bytes]) -> bytes:
             paired.append(level[-1])
         level = paired
     return level[0]
+
+
+def audit_path(leaves: Sequence[bytes], index: int) -> list[tuple[str, bytes]]:
+    """The sibling hashes from leaf `index` up to the root, as ("left"|"right", hash): the
+    side the sibling stands on. Levels where the node is promoted unpaired add nothing."""
+    if not 0 <= index < len(leaves):
+        raise IndexError(f"leaf index {index} out of range for {len(leaves)} leaves")
+    path = []
+    level = list(leaves)
+    while len(level) > 1:
+        if index % 2:
+            path.append(("left", level[index - 1]))
+        elif index + 1 < len(level):
+            path.append(("right", level[index + 1]))
+        paired = [node_hash(level[i], level[i + 1]) for i in range(0, len(level) - 1, 2)]
+        if len(level) % 2:
+            paired.append(level[-1])
+        level, index = paired, index // 2
+    return path
+
+
+def root_from_path(leaf: bytes, path: Sequence[tuple[str, bytes]]) -> bytes:
+    """Fold an audit path back into the root it proves membership in."""
+    node = leaf
+    for side, sibling in path:
+        node = node_hash(sibling, node) if side == "left" else node_hash(node, sibling)
+    return node

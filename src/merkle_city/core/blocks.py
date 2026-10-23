@@ -8,8 +8,8 @@ colours, which are distinct within a block.
 
 from typing import Any
 
-from merkle_city.core.buildings import plan_building
-from merkle_city.core.geometry import Rect
+from merkle_city.core.buildings import CIVIC, CIVIC_CHANCE, plan_building
+from merkle_city.core.geometry import Rect, area
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import Block
 from merkle_city.core.river import BANK_MM, River, point_near, rect_near
@@ -34,7 +34,11 @@ TEMPLATE_WEIGHTS = {
     1: (("quads", 20), ("rows6", 20), ("rows8", 15), ("L3", 15), ("halves", 10), ("court", 20)),
 }
 PARK_CHANCE = (1, 6)
+PARK_RARITY_PER_SCALE = 4
+"""Bigger cities have fewer parks: 1 in 6, then 1 in 10, 14, ... per scale step."""
 POCKET_GARDEN = (1, 9)
+CIVIC_MIN_LOT_MM2 = 500_000_000
+"""A church, cinema or theatre needs a lot of at least 500 m²."""
 """Chance that a lot of a template with three or more lots is a small garden instead."""
 PATH_MM = 3_000
 POND_CHANCE = (1, 2)
@@ -84,10 +88,10 @@ def plan_park(block: Block, stream: Stream) -> tuple[dict[str, Any], list, list]
 
 
 def plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
-               river: River | None = None) -> dict[str, Any]:  # fmt: skip
+               river: River | None = None, scale: int = 0) -> dict[str, Any]:  # fmt: skip
     """The block's plan entry plus the plants and benches it adds to the city. Nothing is
     planted, seated or built on the river or its banks."""
-    entry, plants, benches = _plan_block(block, architecture, palette, landmark, river)
+    entry, plants, benches = _plan_block(block, architecture, palette, landmark, river, scale)
     if river:
         plants = [p for p in plants if not point_near(river, (p[0], p[1]), BANK_MM)]
         benches = [b for b in benches if not point_near(river, (b[0], b[1]), BANK_MM)]
@@ -99,7 +103,7 @@ def _wet(river: River | None, rect) -> bool:
 
 
 def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
-                river: River | None):  # fmt: skip
+                river: River | None, scale: int):  # fmt: skip
     stream = Stream(block.seed, "block")
     entry: dict[str, Any] = {
         "index": block.index,
@@ -117,19 +121,33 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
     transpose = stream.fork("transpose").chance(1, 2)
     cells = TEMPLATES[template]
     all_wet = all(_wet(river, _rect(block.rect, cell, transpose)) for cell in cells)
-    if (block.index > 0 and stream.fork("park").chance(*PARK_CHANCE)) or all_wet:
+    park_chance = (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
         park, plants, benches = plan_park(block, stream.fork("park-layout"))
         if park["pond"] and _wet(river, park["pond"]):
             park["pond"] = None
         return {**entry, "kind": "park", "park": park, "lots": []}, plants, benches
 
     colours = stream.fork("colours").shuffled(range(len(palette["walls"])))
+    # At most one civic building per block, on one of its larger lots.
+    civic_stream = stream.fork("civic")
+    civic_lot, civic_kind = None, None
+    larger = [
+        k
+        for k, cell in enumerate(cells)
+        if area(_rect(block.rect, cell, transpose)) >= CIVIC_MIN_LOT_MM2
+        and _rect(block.rect, cell, transpose) != block.rect
+    ]
+    if larger and civic_stream.chance(*CIVIC_CHANCE):
+        civic_lot = civic_stream.choice(larger)
+        civic_kind = CIVIC[civic_stream.weighted_index([w for _, w in CIVIC])][0]
     gardens = stream.fork("gardens")
     lots, plants, benches = [], [], []
     for k, cell in enumerate(cells):
         rect = _rect(block.rect, cell, transpose)
         lot_id = f"b{block.index}_l{k}"
         pocket = len(cells) >= 3 and gardens.chance(*POCKET_GARDEN) and k < len(cells) - 1
+        pocket = pocket and k != civic_lot
         if _wet(river, rect):
             # A riverside lot: lawn and trees down to the bank.
             lots.append({"id": lot_id, "use": "garden", "rect": list(rect)})
@@ -143,7 +161,16 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
             continue
         colour = colours[k % len(colours)]
         building = plan_building(
-            rect, lot_id, block.rect, block.ring, colour, architecture, palette, stream
+            rect,
+            lot_id,
+            block.rect,
+            block.ring,
+            colour,
+            architecture,
+            palette,
+            stream,
+            scale,
+            civic_kind if k == civic_lot else None,
         )
         lots.append({"id": lot_id, "use": "build", "rect": list(rect), "building": building})
     if template == "court":
