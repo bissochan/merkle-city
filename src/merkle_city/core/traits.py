@@ -13,7 +13,7 @@ from merkle_city.core.rng import Stream
 TIME_OF_DAY = (("day", 55), ("sunset", 18), ("dawn", 12), ("night", 15))
 SEASON = (("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15))
 ARCHITECTURE = (("modern", 35), ("classic", 40), ("mixed", 25))
-TERRAIN = (("inland", 40), ("canal", 35), ("seafront", 25))
+TERRAIN = (("inland", 30), ("river", 35), ("canal", 15), ("seafront", 20))
 FOG_CHANCE = (1, 6)
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,

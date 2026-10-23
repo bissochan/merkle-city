@@ -8,6 +8,7 @@ import pytest
 from dotenv import load_dotenv
 
 from merkle_city.blender.runner import BlenderError, check_version, find_blender, run_build
+from merkle_city.core.landmarks import MAJOR, MINOR
 from merkle_city.core.merkle import leaf_hash
 from merkle_city.core.plan import build_plan, plan_hash
 
@@ -42,12 +43,16 @@ def build_twice(blender, tmp_path, leaf_count: int, start: int = 0):
     return plan, outputs
 
 
-def test_canal_city_builds_and_its_glb_is_deterministic(blender, tmp_path):
-    # 9 leaves from index 3: a nine-block canal city with bridges at its crossings.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=3)
-    assert plan["water"]["kind"] == "canal"
+@pytest.mark.parametrize(("start", "kind"), [(0, "canal"), (3, "river")])
+def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, kind):
+    # Nine leaves from 0: a canal city; from 3: a three-bend river carved out of the
+    # ground with a boolean, which must stay bit-identical too.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=start)
+    assert plan["water"]["kind"] == kind
     glb = (first / "city.glb").read_bytes()
     assert b'"streets"' in glb and b'"block_8_' in glb and b'"plant_00000"' in glb
+    if kind == "river":
+        assert b'"river"' in glb and b'"bridges"' in glb
     assert glb == (second / "city.glb").read_bytes()
 
 
@@ -84,34 +89,45 @@ def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
     assert b'"overlay"' not in draco  # the overlay text lives only in the render and .blend
 
 
-@pytest.mark.parametrize("kind", ["fountain", "ferris_wheel", "chapel", "clock_tower"])
-def test_every_landmark_kind_and_season_builds(blender, tmp_path, kind):
-    # The builder owns landmark shapes: put each kind on the centre block of a seafront
-    # city with a lighthouse, in winter so snow and bare-tree colours are exercised too.
-    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(9)])
+MAJOR_KINDS = [kind for kind, _ in MAJOR]
+
+
+@pytest.mark.parametrize("group", range(3))
+def test_every_landmark_kind_and_season_builds(blender, tmp_path, group):
+    # The builder owns landmark shapes. Put four major kinds on four blocks of a seafront
+    # city, the four countryside kinds in its corners and a lighthouse on its pier, in
+    # winter so snow and bare-tree colours are exercised too.
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(1, 10)])
     assert plan["water"]["kind"] == "sea"
     plan["traits"]["season"] = "winter"
     plan["lighting"]["lamps_on"] = True
-    plan["blocks"][0] = {**plan["blocks"][0], "kind": "landmark", "lots": []}
-    side = plan["water"]["side"]
-    pier = {
-        "north": [-3_000, 128_000, 3_000, 164_000],
-        "south": [-3_000, -164_000, 3_000, -128_000],
-        "east": [128_000, -3_000, 164_000, 3_000],
-        "west": [-164_000, -3_000, -128_000, 3_000],
-    }
-    plan["landmarks"] = [
-        {"id": "lm_0", "kind": kind, "block": 0, "rect": plan["blocks"][0]["rect"],
-         "height": 30_000},
-        {"id": "lm_1", "kind": "lighthouse", "block": None, "rect": pier[side], "side": side,
-         "height": 18_000},
-    ]  # fmt: skip
+    kinds = MAJOR_KINDS[group * 4 : group * 4 + 4]
+    landmarks = []
+    for index, kind in enumerate(kinds):
+        block = plan["blocks"][index]
+        plan["blocks"][index] = {**block, "kind": "landmark", "lots": []}
+        landmarks.append({"id": f"lm_b{index}", "kind": kind, "block": index,
+                          "rect": block["rect"], "height": 30_000})  # fmt: skip
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    corners = [(x0 + 4_000, y0 + 4_000), (x1 - 18_000, y0 + 4_000), (x0 + 4_000, y1 - 18_000),
+               (x1 - 18_000, y1 - 18_000)]  # fmt: skip
+    for k, ((x, y), kind) in enumerate(zip(corners, [kind for kind, _ in MINOR], strict=True)):
+        landmarks.append({"id": f"lm_c{k}", "kind": kind, "block": None,
+                          "rect": [x, y, x + 14_000, y + 14_000], "height": 20_000})  # fmt: skip
+    # Nine leaves from 1 give a seafront with a lighthouse on its pier.
+    landmarks.append(next(lm for lm in plan["landmarks"] if lm["kind"] == "lighthouse"))
+    plan["landmarks"] = landmarks
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(json.dumps(plan), "utf-8")
     run_build(blender, plan_path, tmp_path / "out", engine=ENGINE, resolution=32,
               plan_hash="")  # fmt: skip
     glb = (tmp_path / "out" / "city.glb").read_bytes()
-    assert b'"block_0_landmark"' in glb and b'"lm_1_lighthouse"' in glb
+    for lm in landmarks:
+        if lm["block"] is not None:
+            name = f"block_{lm['block']}_landmark"
+        else:
+            name = f"{lm['id']}_{lm['kind']}"
+        assert f'"{name}"'.encode() in glb, name
 
 
 def test_build_failure_is_reported(blender, tmp_path):

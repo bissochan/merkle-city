@@ -1,4 +1,5 @@
-"""Water from the terrain seed: a canal along one street line, a seafront, or none.
+"""Water from the terrain seed: a winding river, a canal along one street line, a
+seafront, or none.
 
 Water depends only on the first leaf and uses absolute coordinates, so
 appending data never moves it. A canal replaces the street corridors of one
@@ -11,6 +12,7 @@ from dataclasses import dataclass
 
 from merkle_city.core.geometry import Rect
 from merkle_city.core.layout import HALF, PITCH_MM, STREET_MM
+from merkle_city.core.river import River, plan_river
 from merkle_city.core.rng import Stream
 
 WORLD_HALF_MM = 1_000_000
@@ -27,7 +29,7 @@ SIDES = ("north", "east", "south", "west")
 @dataclass(frozen=True)
 class Water:
     kind: str
-    """`none`, `canal` or `sea`."""
+    """`none`, `river`, `canal` or `sea`."""
     line: tuple[str, int] | None = None
     """Canal only: the corridor line, `("h", j)` between rows j and j+1, or `("v", i)`."""
     side: str = ""
@@ -35,11 +37,14 @@ class Water:
     rects: tuple[Rect, ...] = ()
     """Water, in absolute coordinates, clipped to the world extent."""
     promenade: Rect | None = None
+    river: River | None = None
 
 
 def plan_water(terrain: str, terrain_seed: bytes) -> Water:
     stream = Stream(terrain_seed, "water")
     w = WORLD_HALF_MM
+    if terrain == "river":
+        return Water("river", river=plan_river(terrain_seed))
     if terrain == "canal":
         line = (stream.fork("axis").choice(("h", "v")), stream.fork("line").choice((-1, 0)))
         low = line[1] * PITCH_MM + HALF + QUAY_MM

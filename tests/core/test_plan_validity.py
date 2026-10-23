@@ -1,10 +1,12 @@
 """Whole plans from random datasets must pass the validator (project brief, U4)."""
 
+from collections import Counter
 from hashlib import sha256
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from merkle_city.core.landmarks import MAJOR, MINOR
 from merkle_city.core.plan import build_plan
 from merkle_city.core.validate import validate_plan
 
@@ -19,11 +21,16 @@ def test_random_plans_are_valid(salt, count):
     assert validate_plan(build_plan(dataset(salt, count))) == []
 
 
-def test_every_water_kind_and_landmark_is_exercised():
-    plans = [build_plan(dataset(bytes([i]), 9)) for i in range(60)]
-    assert {p["water"]["kind"] for p in plans} == {"none", "canal", "sea"}
-    kinds = {lm["kind"] for p in plans for lm in p["landmarks"]}
-    assert kinds == {"fountain", "ferris_wheel", "chapel", "clock_tower", "lighthouse"}
+def test_every_city_has_a_landmark_and_every_kind_appears():
+    kinds: Counter = Counter()
+    water = set()
+    for i in range(300):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), (1, 2, 3, 5, 9)[i % 5]))
+        assert plan["landmarks"], i
+        kinds.update(lm["kind"] for lm in plan["landmarks"])
+        water.add(plan["water"]["kind"])
+    assert water == {"none", "river", "canal", "sea"}
+    assert set(kinds) == {k for k, _ in MAJOR} | {k for k, _ in MINOR} | {"lighthouse"}
 
 
 STYLE = ("roof", "parapet", "cornice", "string_course", "windows", "trim", "awning",
@@ -49,9 +56,12 @@ def test_appending_keeps_water_and_complete_blocks(salt, count):
     assert before["water"] == after["water"]
     if before["group_size"] != after["group_size"]:
         return  # regrouping at 9 · 2^k leaves is documented, not stable
-    # Block 0 can turn into a landmark (chosen by the root); the others keep their structure.
-    kept = [structure(b) for b in before["blocks"][1:] if b["complete"]]
-    assert [structure(b) for b in after["blocks"][1 : len(kept) + 1]] == kept
+    # The major landmark follows the root, so its block may change; the others keep
+    # their structure.
+    landmark_blocks = {lm["block"] for p in (before, after) for lm in p["landmarks"]}
+    kept = [b for b in before["blocks"] if b["complete"] and b["index"] not in landmark_blocks]
+    by_index = {b["index"]: b for b in after["blocks"]}
+    assert [structure(by_index[b["index"]]) for b in kept] == [structure(b) for b in kept]
 
 
 def test_validator_reports_problems():
@@ -59,3 +69,5 @@ def test_validator_reports_problems():
     lot = next(lot for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build")
     lot["building"]["tiers"][0]["rect"][0] -= 50_000
     assert any("leaves its lot" in problem for problem in validate_plan(plan))
+    plan["landmarks"] = []
+    assert "the city has no landmark" in validate_plan(plan)

@@ -1,4 +1,4 @@
-# City plan format (plan_version 7, planner/7)
+# City plan format (plan_version 8, planner/8)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -38,16 +38,30 @@ A city is a small diorama of 1 to 9 blocks (`isolati`) on a 3 × 3 grid.
 
 - `streets[]`: a corridor on every side of every block, `st_v_i_j` between
   columns i and i+1 for row j (running along y) or `st_h_i_j` between rows j and
-  j+1 for column i (running along x); negative indices are written `m1`. `kind` is
-  `street`, or `canal` on the canal line. `trees` marks boulevards.
+  j+1 for column i (running along x); negative indices are written `m1`.
+  `bridges` lists `[start, end]` spans (absolute mm along the corridor) where it
+  crosses the river.
 - `intersections[]`: the squares where corridors meet, `x_i_j`; `bridge` is
-  true on the canal line.
-- Boulevards: each whole grid line is tree-lined with a chance of 2 in 5 drawn
-  from the terrain seed, with one species per line; canal quays are always
-  tree-lined. Street trees stand in both sidewalks every 8 m; lamps stand
-  between them on alternating sides.
-- The builder draws sidewalks with curbs, a dashed yellow centre line and
-  zebra crossings at both ends of every carriageway.
+  true on the canal line or where the river passes.
+- Not every corridor is a street, so the city is not a checkerboard. Kinds come
+  from the terrain seed and the corridor's grid position:
+  - the outer ring (corridors beside one occupied block) is always driveable:
+    `street` 80, `lane` 20;
+  - corridors between two blocks: `street` 45, `pedestrian` 25, `lane` 15,
+    `garden` 15 (a linear park that joins the two blocks into a superblock);
+  - a whole grid line is a `boulevard` (tree-lined median) with a chance of 1 in 6;
+  - the canal line is a `canal`.
+- `grid.profiles[kind]` is each kind's cross-section as `[surface, width]`
+  strips, 16 m in total: `street` sidewalk 3.5 / road 9 / sidewalk 3.5;
+  `boulevard` sidewalk 3 / road 3.5 / median 3 / road 3.5 / sidewalk 3; `lane`
+  sidewalk 3 / verge 2 / road 6 / verge 2 / sidewalk 3; `pedestrian` paving 16;
+  `garden` lawn 6.5 / paving 3 / lawn 6.5; `canal` quay 3 / water 10 / quay 3.
+- Trees line boulevards (both sidewalks and the median), lanes (verges),
+  pedestrian ways and canal quays every 8 m, one species per line; gardens are
+  planted freely. Lamps stand between trees on alternating sides. Pedestrian
+  ways and gardens get benches; only driveable kinds get traffic.
+- The builder draws curbs, zebra crossings at both ends of every carriageway, a
+  dashed centre line (yellow on streets, white on lanes) and paving joints.
 
 ## Water
 
@@ -55,6 +69,17 @@ From the terrain seed (`traits.terrain`), in absolute coordinates, so appending
 data never moves it:
 
 - `inland`: no water.
+- `river`: a natural river 10–16 m wide with 0–5 bends (`water.river`: `flow`
+  axis, `width`, `bends`, `bank`, `points`). Control points run across ±150 m
+  along the flow; each bend swings the course 25–45 m to alternate sides of its
+  axis. The course is smoothed with three rounds of integer Chaikin subdivision,
+  so plan and builder share the same polyline, and all distance tests are exact
+  integer arithmetic. Nothing is built, planted or parked within the water plus
+  a 3 m bank: such lots become riverside gardens, a block entirely by the water
+  becomes a park, and vehicles keep 8 m away. The builder carves the channel
+  out of the ground with a boolean (Blender runs single-threaded so the result
+  is deterministic), lays the water and reeds, and draws a deck, parapets and a
+  stone vault over every bridge span.
 - `canal`: one grid line next to the centre block (`line`, `["h", j]` or
   `["v", i]` with i, j in {-1, 0}) becomes a canal: its corridors are 3 m quays
   either side of 10 m of water, and its intersections are stone bridges. The
@@ -77,7 +102,7 @@ from `root`, so any data change changes the mood; terrain comes from
 | `fog` | true 1 in 6 (not rendered yet) | root |
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
-| `terrain` | inland 40, canal 35, seafront 25 | terrain_seed |
+| `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
 in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a
@@ -152,13 +177,23 @@ lit = x mod 1000 < lit_permille[type]
 
 ## Landmarks
 
-From the root, so they change with the data:
+From the root, so they change with the data. **Every city has at least one.**
 
-- With at least 3 blocks, a landmark fills the centre block in 3 cities out of 4:
-  `fountain` (30), `ferris_wheel` (20), `chapel` (25) or `clock_tower` (25), with
-  four plaza trees and four benches.
+- Major (on a block): with at least 3 blocks, in 3 cities out of 4, the first
+  block clear of the river (the centre one when it is dry) becomes one of
+  `fountain` 12, `tv_tower` 12, `ferris_wheel` 10, `chapel` 10, `clock_tower` 10,
+  `triumphal_arch` 10, `cathedral` 10, `obelisk` 8, `statue` 8, `theatre` 8,
+  `museum` 8, `stadium` 6. Plaza kinds get four corner trees and four benches;
+  `chapel`, `cathedral`, `theatre` and `stadium` stand on a lawn.
+- Minor (in the countryside, on a free square of the meadow clear of the river):
+  0–2 of `radio_mast` 30, `windmill` 30, `water_tower` 25, `observatory` 15.
 - In seafront cities, a `lighthouse` stands at the end of a pier from the
   promenade (2 in 5); its `rect` is the pier.
+- If nothing else was placed, a minor landmark is forced; if even that finds no
+  room, the first block carries a major one.
+
+`landmarks[]`: `id`, `kind`, `block` (index, or null outside the blocks), `rect`,
+`height`, and `side` for the lighthouse.
 
 ## Plants, benches, lamps and vehicles
 
@@ -183,16 +218,19 @@ the site, which grows with the city.
 
 `site` is the diorama slab: the smallest square around the street grid with a
 22 m countryside border, widened on a seafront to show the promenade and 30 m
-of sea. Streets, intersections and blocks, `site.water`, `site.promenade` and
+of sea, and for a river so that it crosses the slab from edge to edge with 15 m
+of countryside beyond its outermost bend. Streets, intersections and blocks, `site.water`, `site.promenade` and
 `site.fill` (countryside) tile the slab exactly.
 
 ## Validation
 
 `core/validate.py` checks a whole plan: the ground pieces tile the site; the
-street network (streets and intersections, bridges included) is connected;
-built lots tile their block, face a street and hold their building; vehicles
-stay on carriageways without overlapping; lamps stand on sidewalks or quays;
-plants stand on the site, clear of buildings, water and carriageways.
-Property tests run it on random datasets, and check that appending a leaf
-keeps the water and every complete block other than the centre (which may
-become a landmark), apart from the style fields that follow the root.
+driveable network (streets, lanes and boulevards, with the intersections they
+reach) is connected; the city has a landmark; built lots tile their block, face
+a corridor, stay off the river and its bank, and hold their building;
+countryside landmarks stand on the meadow, clear of the river; vehicles stay on
+carriageways, out of the river and without overlapping; lamps stand beside the
+carriageway; plants stand on the site, clear of buildings, water, the river and
+carriageways. Property tests run it on random datasets, and check that
+appending a leaf keeps the water and every complete block that is not a major
+landmark's block in either plan, apart from the style fields that follow the root.

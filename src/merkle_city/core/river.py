@@ -1,0 +1,144 @@
+"""A natural river with up to five bends, in integer millimetres.
+
+The course comes from the terrain seed in absolute coordinates, so appending
+data never moves it. Control points run along the flow axis across a fixed
+span; each bend changes the cross offset. The course is smoothed with integer
+Chaikin subdivision, so the plan and the builder share the exact same polyline.
+All distance tests are exact integer arithmetic.
+"""
+
+from dataclasses import dataclass
+
+from merkle_city.core.geometry import Rect
+from merkle_city.core.rng import Stream
+
+SPAN_MM = 150_000
+"""The course runs from -SPAN to +SPAN along its flow axis, just past the largest site's
+edge, so its bends fall inside the visible slab."""
+WIDTH_MM = (10_000, 16_000)
+BENDS = (0, 5)
+FIRST_OFFSET_MM = (-40_000, 40_000)
+MEANDER_MM = (25_000, 45_000)
+"""How far each bend swings the river off its axis."""
+MAX_OFFSET_MM = 70_000
+SMOOTHING = 3
+BANK_MM = 3_000
+"""Grass bank on either side of the water that nothing may be built on."""
+
+
+@dataclass(frozen=True)
+class River:
+    flow: str
+    """`x` or `y`: the axis the river runs along."""
+    width: int
+    bends: int
+    points: tuple[tuple[int, int], ...]
+    """Smoothed centre line."""
+
+    @property
+    def half(self) -> int:
+        return self.width // 2
+
+
+def _chaikin(points: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out = [points[0]]
+    for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
+        out.append(((3 * x0 + x1) // 4, (3 * y0 + y1) // 4))
+        out.append(((x0 + 3 * x1) // 4, (y0 + 3 * y1) // 4))
+    out.append(points[-1])
+    return out
+
+
+def plan_river(terrain_seed: bytes) -> River:
+    stream = Stream(terrain_seed, "river")
+    flow = stream.fork("flow").choice(("x", "y"))
+    width = stream.fork("width").between(*WIDTH_MM)
+    bends = stream.fork("bends").between(*BENDS)
+    shape = stream.fork("shape")
+    axis = shape.between(*FIRST_OFFSET_MM)
+    direction = 1 if shape.chance(1, 2) else -1
+    # Each bend is a meander swinging to alternate sides of the river's axis.
+    offsets = [axis]
+    for _ in range(bends):
+        swing = shape.between(*MEANDER_MM)
+        offsets.append(max(-MAX_OFFSET_MM, min(MAX_OFFSET_MM, axis + direction * swing)))
+        direction = -direction
+    offsets.append(axis)
+    count = len(offsets)
+    along = [-SPAN_MM + 2 * SPAN_MM * k // (count - 1) for k in range(count)]
+    points = [(a, o) if flow == "x" else (o, a) for a, o in zip(along, offsets, strict=True)]
+    for _ in range(SMOOTHING):
+        points = _chaikin(points)
+    return River(flow, width, bends, tuple(points))
+
+
+def _segment_point_within(a, b, p, radius: int) -> bool:
+    """Exactly: is point p closer than `radius` to segment a-b?"""
+    ax, ay = a
+    bx, by = b
+    px, py = p
+    dx, dy = bx - ax, by - ay
+    length2 = dx * dx + dy * dy
+    dot = (px - ax) * dx + (py - ay) * dy
+    r2 = radius * radius
+    if length2 == 0 or dot <= 0:
+        return (px - ax) ** 2 + (py - ay) ** 2 < r2
+    if dot >= length2:
+        return (px - bx) ** 2 + (py - by) ** 2 < r2
+    cross = (px - ax) * dy - (py - ay) * dx
+    return cross * cross < r2 * length2
+
+
+def _segments_cross(a, b, c, d) -> bool:
+    def orient(p, q, r):
+        value = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        return (value > 0) - (value < 0)
+
+    return orient(a, b, c) * orient(a, b, d) < 0 and orient(c, d, a) * orient(c, d, b) < 0
+
+
+def point_near(river: River, point: tuple[int, int], margin: int = 0) -> bool:
+    radius = river.half + margin
+    return any(
+        _segment_point_within(a, b, point, radius)
+        for a, b in zip(river.points, river.points[1:], strict=False)
+    )
+
+
+def rect_near(river: River, rect: Rect, margin: int = 0) -> bool:
+    """Exactly: does the water (plus `margin`) touch the rectangle?"""
+    x0, y0, x1, y1 = rect
+    radius = river.half + margin
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    edges = list(zip(corners, corners[1:] + corners[:1], strict=True))
+    for a, b in zip(river.points, river.points[1:], strict=False):
+        if x0 <= a[0] <= x1 and y0 <= a[1] <= y1:
+            return True
+        if any(_segments_cross(a, b, c, d) for c, d in edges):
+            return True
+        if any(_segment_point_within(a, b, c, radius) for c in corners):
+            return True
+        if any(_segment_point_within(c, d, p, radius) for c, d in edges for p in (a, b)):
+            return True
+    return False
+
+
+def crossings(river: River, rect: Rect, axis: str, margin: int, step: int = 500) -> list[list[int]]:
+    """Intervals `[start, end]` (mm, absolute along `axis`) where the corridor `rect`'s centre
+    line runs within the water plus `margin`: the spans a bridge must cover."""
+    if not rect_near(river, rect, margin):
+        return []
+    if axis == "y":
+        centre = (rect[0] + rect[2]) // 2
+        positions, place = range(rect[1], rect[3] + 1, step), lambda u: (centre, u)
+    else:
+        centre = (rect[1] + rect[3]) // 2
+        positions, place = range(rect[0], rect[2] + 1, step), lambda u: (u, centre)
+    runs: list[list[int]] = []
+    for u in positions:
+        if point_near(river, place(u), margin):
+            if runs and runs[-1][1] == u - step:
+                runs[-1][1] = u
+            else:
+                runs.append([u, u])
+    return runs

@@ -44,6 +44,18 @@ SIDEWALK = (0.60, 0.58, 0.55)
 CURB_SIDE = (0.42, 0.41, 0.40)
 LOT_PAVING = (0.66, 0.63, 0.58)
 PLAZA = (0.78, 0.70, 0.56)
+PAVING = (0.72, 0.66, 0.56)
+PAVING_JOINT = (0.60, 0.54, 0.45)
+CONCRETE = (0.72, 0.72, 0.70)
+BEACON = (1.0, 0.12, 0.08)
+BRIDGE_REACH = 4.0
+"""How far (m) a deck runs past the span where the corridor's centre line is wet."""
+CHANNEL_MARGIN = 1.0
+"""Extra width (m) of the carved channel on each side of the river's water."""
+RIVER_BED = -2.2
+REED_STEP = 4
+REED_BY_SEASON = {"spring": (0.32, 0.55, 0.16), "summer": (0.30, 0.48, 0.14),
+                  "autumn": (0.62, 0.50, 0.20), "winter": (0.60, 0.55, 0.42)}  # fmt: skip
 PLAZA_RING = (0.62, 0.52, 0.40)
 LINE_YELLOW = (0.95, 0.68, 0.05)
 LINE_WHITE = (0.88, 0.88, 0.86)
@@ -542,199 +554,647 @@ def slab_depth(plan) -> float:
     return (x1 - x0) * SLAB_DEPTH_SHARE
 
 
-def street(bm, layer, entry, grid, intersections) -> None:
-    """Carriageway with markings and crosswalks between two sidewalks, or a canal between quays."""
-    x0, y0, x1, y1 = rect_m(entry["rect"])
-    along_y = entry["axis"] == "y"
-    edge = (grid["quay"] if entry["kind"] == "canal" else grid["sidewalk"]) * MM
+SURFACES = {
+    "sidewalk": (CURB, CURB_SIDE, SIDEWALK),
+    "road": (0.0, ASPHALT, ASPHALT),
+    "paving": (CURB, CURB_SIDE, PAVING),
+    "quay": (CURB, STONE, QUAY),
+    "water": (WATER_LEVEL, WATER, WATER),
+}
+"""surface -> (top height, side colour, top colour); grass surfaces use the season."""
+DRIVEABLE = ("street", "boulevard", "lane")
 
-    def strip(u0, u1, v0, v1, z0, z1, side, top, material=BASE):
-        """A rectangle in corridor terms: u along, v across from the low edge."""
-        if along_y:
-            add_box(bm, layer, (x0 + v0, y0 + u0, x0 + v1, y0 + u1), z0, z1, side, top, material)
+
+class Corridor:
+    """A corridor in its own terms: u along it from its low end, v across from its low edge."""
+
+    def __init__(self, bm, layer, entry) -> None:
+        self.bm, self.layer, self.entry = bm, layer, entry
+        self.x0, self.y0, self.x1, self.y1 = rect_m(entry["rect"])
+        self.along_y = entry["axis"] == "y"
+        self.length = (self.y1 - self.y0) if self.along_y else (self.x1 - self.x0)
+        self.width = (self.x1 - self.x0) if self.along_y else (self.y1 - self.y0)
+
+    def rect(self, u0, u1, v0, v1):
+        if self.along_y:
+            return (self.x0 + v0, self.y0 + u0, self.x0 + v1, self.y0 + u1)
+        return (self.x0 + u0, self.y0 + v0, self.x0 + u1, self.y0 + v1)
+
+    def box(self, u0, u1, v0, v1, z0, z1, side, top, material=BASE):
+        add_box(self.bm, self.layer, self.rect(u0, u1, v0, v1), z0, z1, side, top, material)
+
+    def point(self, u, v):
+        return (self.x0 + v, self.y0 + u) if self.along_y else (self.x0 + u, self.y0 + v)
+
+
+def street(bm, layer, entry, profiles, grass) -> None:
+    """Strips of the corridor's cross-section, then markings: zebra crossings at both ends
+    of every carriageway, a dashed centre line on streets, paving joints on walkways."""
+    c = Corridor(bm, layer, entry)
+    v = 0.0
+    roads = []
+    for surface, width_mm in profiles[entry["kind"]]:
+        w = width_mm * MM
+        if surface in ("median", "verge", "lawn"):
+            c.box(0, c.length, v, v + w, GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
         else:
-            add_box(bm, layer, (x0 + u0, y0 + v0, x0 + u1, y0 + v1), z0, z1, side, top, material)
-
-    length = (y1 - y0) if along_y else (x1 - x0)
-    width = (x1 - x0) if along_y else (y1 - y0)
-    if entry["kind"] == "canal":
-        strip(0, length, 0, edge, GROUND_BOTTOM, CURB, STONE, QUAY)
-        strip(0, length, width - edge, width, GROUND_BOTTOM, CURB, STONE, QUAY)
-        strip(0, length, edge, width - edge, GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
-        return
-    strip(0, length, 0, edge, GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
-    strip(0, length, width - edge, width, GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
-    strip(0, length, edge, width - edge, GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
-    centre = width / 2
-    # Crosswalks at both ends, then a dashed centre line between them.
+            top, side, colour = SURFACES[surface]
+            c.box(0, c.length, v, v + w, GROUND_BOTTOM, top, side, colour)
+        if surface == "road":
+            roads.append((v, v + w))
+        if surface == "paving":
+            u = 2.0
+            while u < c.length - 1.0:
+                c.box(u, u + 0.12, v + 0.2, v + w - 0.2, CURB, CURB + 0.01, PAVING_JOINT,
+                      PAVING_JOINT)  # fmt: skip
+                u += 2.0
+        v += w
     zebra = 3.2
-    for u0 in (0.4, length - 0.4 - zebra):
-        v = edge + 0.4
-        while v + 0.5 <= width - edge - 0.3:
-            strip(u0, u0 + zebra, v, v + 0.5, 0.0, MARK, LINE_WHITE, LINE_WHITE)
-            v += 1.0
-    u = zebra + 2.0
-    while u + 2.0 <= length - zebra - 2.0:
-        strip(u, u + 2.0, centre - 0.08, centre + 0.08, 0.0, MARK, LINE_YELLOW, LINE_YELLOW)
-        u += 4.0
+    for r0, r1 in roads:
+        for u0 in (0.4, c.length - 0.4 - zebra):
+            s = r0 + 0.4
+            while s + 0.5 <= r1 - 0.3:
+                c.box(u0, u0 + zebra, s, s + 0.5, 0.0, MARK, LINE_WHITE, LINE_WHITE)
+                s += 1.0
+    if entry["kind"] in ("street", "lane") and roads:
+        r0, r1 = roads[0]
+        centre = (r0 + r1) / 2
+        colour = LINE_YELLOW if entry["kind"] == "street" else LINE_WHITE
+        u = zebra + 2.0
+        while u + 2.0 <= c.length - zebra - 2.0:
+            c.box(u, u + 2.0, centre - 0.08, centre + 0.08, 0.0, MARK, colour, colour)
+            u += 4.0
 
 
-def crossing(bm, layer, entry, grid, water_line) -> None:
-    """Asphalt square with sidewalk corners, or a bridge over the canal."""
+def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
+    """A deck across the corridor between u0 and u1: a sidewalk-coloured slab with the
+    carriageway strips (`roads`, v ranges) laid on it, parapets, and a stone vault."""
+    u0, u1 = max(0.0, u0), min(c.length, u1)
+    c.box(u0, u1, 0.0, c.width, -0.7, CURB, STONE, SIDEWALK)
+    for v0, v1 in roads:
+        c.box(u0, u1, v0, v1, CURB, CURB + 0.02, ASPHALT, ASPHALT)
+    for v0, v1 in ((0.0, 0.45), (c.width - 0.45, c.width)):
+        c.box(u0, u1, v0, v1, CURB, CURB + 1.0, STONE, STONE)
+    steps = 7
+    for k in range(steps):
+        t0, t1 = k / steps, (k + 1) / steps
+        mid = (t0 + t1) / 2
+        z_low = WATER_LEVEL - 0.2 + (-0.7 - WATER_LEVEL + 0.2) * 4 * mid * (1 - mid)
+        c.box(u0 + (u1 - u0) * t0, u0 + (u1 - u0) * t1, 0.6, c.width - 0.6, z_low, -0.7,
+              STONE, STONE)  # fmt: skip
+
+
+def crossing(bm, layer, entry, grid, water) -> None:
+    """Asphalt square with sidewalk corners, or the ground under a canal bridge."""
     x0, y0, x1, y1 = rect_m(entry["rect"])
     s = grid["sidewalk"] * MM
-    if not entry["bridge"]:
+    if not entry["bridge"] or water["kind"] != "canal":
         add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
         for cx0, cy0 in ((x0, y0), (x1 - s, y0), (x0, y1 - s), (x1 - s, y1 - s)):
             add_box(bm, layer, (cx0, cy0, cx0 + s, cy0 + s), GROUND_BOTTOM, CURB, CURB_SIDE,
                     SIDEWALK)  # fmt: skip
         return
     q = grid["quay"] * MM
-    canal_along_x = water_line[0] == "h"
-    if canal_along_x:
+    if water["line"][0] == "h":
         add_box(bm, layer, (x0, y0, x1, y0 + q), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x0, y1 - q, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x0, y0 + q, x1, y1 - q), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
-        deck = (x0 + s, y0, x1 - s, y1)
-        rails = ((x0 + s, y0, x0 + s + 0.3, y1), (x1 - s - 0.3, y0, x1 - s, y1))
-        span_axis, a0, a1, b0, b1 = "y", y0 + q, y1 - q, x0 + s, x1 - s
     else:
         add_box(bm, layer, (x0, y0, x0 + q, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x1 - q, y0, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x0 + q, y0, x1 - q, y1), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
-        deck = (x0, y0 + s, x1, y1 - s)
-        rails = ((x0, y0 + s, x1, y0 + s + 0.3), (x0, y1 - s - 0.3, x1, y1 - s))
-        span_axis, a0, a1, b0, b1 = "x", x0 + q, x1 - q, y0 + s, y1 - s
-    add_box(bm, layer, deck, -0.5, 0.0, STONE, ASPHALT)
-    for rail in rails:
-        add_box(bm, layer, rail, 0.0, 1.0, STONE, STONE)
-    # A stone arch under the deck, drawn as a stepped vault on each face.
-    steps = 6
-    for k in range(steps):
-        t0, t1 = k / steps, (k + 1) / steps
-        lift = 4 * ((t0 + t1) / 2) * (1 - (t0 + t1) / 2)
-        z_low = WATER_LEVEL + (-0.5 - WATER_LEVEL) * lift
-        p0, p1 = a0 + (a1 - a0) * t0, a0 + (a1 - a0) * t1
-        rect = (b0, p0, b1, p1) if span_axis == "y" else (p0, b0, p1, b1)
-        add_box(bm, layer, rect, z_low, -0.5, STONE, STONE)
 
 
-def park(bm, layer, entry, season, lamps_on) -> None:
+def bridges(bm, layer, plan) -> None:
+    """Decks where corridors cross the river, and over wet intersections."""
+    water = plan["water"]
+    profiles = plan["grid"]["profiles"]
+    for entry in plan["streets"]:
+        c = Corridor(bm, layer, entry)
+        start = c.y0 if c.along_y else c.x0
+        roads, v = [], 0.0
+        for surface, width_mm in profiles[entry["kind"]]:
+            if surface == "road":
+                roads.append((v, v + width_mm * MM))
+            v += width_mm * MM
+        for a, b in entry["bridges"]:
+            reach = BRIDGE_REACH
+            bridge_span(bm, layer, c, a * MM - start - reach, b * MM - start + reach, roads)
+    sidewalk = plan["grid"]["sidewalk"] * MM
+    for entry in plan["intersections"]:
+        if not entry["bridge"]:
+            continue
+        c = Corridor(bm, layer, {**entry, "axis": "x"})
+        if water["kind"] == "canal":
+            c.along_y = water["line"][0] == "h"
+            c.length, c.width = c.width, c.length
+        bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
+
+
+def river_outline(river) -> tuple[list, list]:
+    """Left and right banks of the channel (m), offset along averaged normals."""
+    points = [(x * MM, y * MM) for x, y in river["points"]]
+    half = river["width"] * MM / 2 + CHANNEL_MARGIN
+    left, right = [], []
+    for k, (x, y) in enumerate(points):
+        a = points[max(0, k - 1)]
+        b = points[min(len(points) - 1, k + 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / length, dx / length
+        left.append((x + nx * half, y + ny * half))
+        right.append((x - nx * half, y - ny * half))
+    return left, right
+
+
+def river_cutter(river, materials, collection):
+    """A closed ribbon solid along the river, used to carve the channel out of the ground."""
+    left, right = river_outline(river)
+    bm, layer = new_bmesh()
+    low, high = RIVER_BED, 5.0
+    for k in range(len(left) - 1):
+        l0, l1, r0, r1 = left[k], left[k + 1], right[k], right[k + 1]
+        add_face_shared = (
+            ((*l0, high), (*r0, high), (*r1, high), (*l1, high)),
+            ((*l1, low), (*r1, low), (*r0, low), (*l0, low)),
+            ((*l0, low), (*l0, high), (*l1, high), (*l1, low)),
+            ((*r1, low), (*r1, high), (*r0, high), (*r0, low)),
+        )
+        for corners in add_face_shared:
+            add_face(bm, layer, corners, BANK)
+    for lb, rb, flip in ((left[0], right[0], False), (left[-1], right[-1], True)):
+        quad = ((*lb, low), (*rb, low), (*rb, high), (*lb, high))
+        add_face(bm, layer, quad[::-1] if flip else quad, BANK)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
+    return new_object("river_cutter", bm, materials, collection)
+
+
+def carve(objects, cutter) -> None:
+    """Subtract the cutter from each object through a boolean modifier, then bake it."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    for obj in objects:
+        modifier = obj.modifiers.new("river", "BOOLEAN")
+        modifier.operation, modifier.solver, modifier.object = "DIFFERENCE", "EXACT", cutter
+        # Ground meshes are stacks of touching and overlapping boxes, not one clean solid.
+        modifier.use_self = True
+        modifier.use_hole_tolerant = True
+        depsgraph.update()
+        baked = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+        old = obj.data
+        obj.modifiers.remove(modifier)
+        obj.data = baked
+        bpy.data.meshes.remove(old)
+        baked.name = obj.name
+
+
+def river_water(bm, layer, river, season, site) -> None:
+    """The water surface along the channel, cut at the slab's edges, and reed clumps along
+    both banks."""
+    left, right = river_outline(river)
+    x0, y0, x1, y1 = site
+
+    def clamp(p):
+        return (min(x1, max(x0, p[0])), min(y1, max(y0, p[1])))
+
+    def inside(p):
+        return x0 <= p[0] <= x1 and y0 <= p[1] <= y1
+
+    for k in range(len(left) - 1):
+        quad = (left[k], right[k], right[k + 1], left[k + 1])
+        if not any(inside(p) for p in quad):
+            continue
+        add_face(bm, layer, [(*clamp(p), WATER_LEVEL) for p in quad], WATER)
+    reed = REED_BY_SEASON[season]
+    for k in range(2, len(left) - 2, REED_STEP):
+        for bank, other in ((left[k], right[k]), (right[k], left[k])):
+            if not (x0 + 1 <= bank[0] <= x1 - 1 and y0 + 1 <= bank[1] <= y1 - 1):
+                continue
+            dx, dy = other[0] - bank[0], other[1] - bank[1]
+            length = math.hypot(dx, dy) or 1.0
+            x, y = bank[0] + dx / length * 0.7, bank[1] + dy / length * 0.7
+            for j, (ox, oy, h) in enumerate(((0, 0, 1.6), (0.35, 0.2, 1.2), (-0.3, 0.25, 1.4))):
+                add_box(bm, layer, (x + ox - 0.06, y + oy - 0.06, x + ox + 0.06, y + oy + 0.06),
+                        WATER_LEVEL, WATER_LEVEL + h + 0.1 * j, reed, reed)  # fmt: skip
+
+
+def park(bm, layer, entry, season) -> None:
     x0, y0, x1, y1 = rect_m(entry["rect"])
     grass = GRASS_BY_SEASON[season]
     add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
     for path in entry["park"]["paths"]:
-        add_box(bm, layer, rect_m(path), GRASS, GRASS + 0.03, PLAZA, PLAZA)
+        add_box(bm, layer, rect_m(path), GRASS, GRASS + 0.03, PAVING, PAVING)
     if entry["park"]["pond"]:
         pond = rect_m(entry["park"]["pond"])
         add_box(bm, layer, (pond[0] - 0.5, pond[1] - 0.5, pond[2] + 0.5, pond[3] + 0.5), GRASS,
                 GRASS + 0.15, STONE, STONE)  # fmt: skip
         add_box(bm, layer, pond, GRASS, GRASS + 0.17, WATER, WATER)
     for k, bed in enumerate(entry["park"]["beds"]):
-        r = rect_m(bed)
-        add_box(bm, layer, r, GRASS, GRASS + 0.3, (0.40, 0.26, 0.14), (0.34, 0.22, 0.12))
-        colour = FLOWERS[k % len(FLOWERS)] if season != "winter" else SNOW
-        step = 0.6
-        x = r[0] + 0.3
-        while x < r[2] - 0.3:
-            y = r[1] + 0.3
-            while y < r[3] - 0.3:
-                add_box(bm, layer, (x - 0.18, y - 0.18, x + 0.18, y + 0.18), GRASS + 0.3,
-                        GRASS + 0.5, colour, colour)  # fmt: skip
-                y += step
-            x += step
+        flower_bed(bm, layer, rect_m(bed), k, season)
 
 
-def landmark_block(bm, layer, lm, palette, season, lit) -> None:
+def flower_bed(bm, layer, r, k, season) -> None:
+    add_box(bm, layer, r, GRASS, GRASS + 0.3, (0.40, 0.26, 0.14), (0.34, 0.22, 0.12))
+    colour = FLOWERS[k % len(FLOWERS)] if season != "winter" else SNOW
+    x = r[0] + 0.3
+    while x < r[2] - 0.3:
+        y = r[1] + 0.3
+        while y < r[3] - 0.3:
+            add_box(bm, layer, (x - 0.18, y - 0.18, x + 0.18, y + 0.18), GRASS + 0.3, GRASS + 0.5,
+                    colour, colour)  # fmt: skip
+            y += 0.6
+        x += 0.6
+
+
+# ---------------------------------------------------------------------------- landmarks
+
+
+LAWN_LANDMARKS = ("chapel", "cathedral", "theatre", "stadium")
+
+
+def landmark_ground(bm, layer, lm, season) -> None:
     x0, y0, x1, y1 = rect_m(lm["rect"])
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    height = lm["height"] * MM
-    kind = lm["kind"]
-    grass = GRASS_BY_SEASON[season]
-    if kind == "chapel":
-        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
-        add_box(bm, layer, (cx - 1.5, y0, cx + 1.5, cy), GRASS, GRASS + 0.03, PLAZA, PLAZA)
-    else:
-        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, CURB, CURB_SIDE, PLAZA)
-        add_prism(bm, layer, (cx, cy), CURB, CURB + 0.03, 15.0, 15.0, 24, PLAZA_RING)
-        add_prism(bm, layer, (cx, cy), CURB + 0.03, CURB + 0.05, 13.5, 13.5, 24, PLAZA)
-    base = CURB
-    wall = oklch(palette["walls"][0])
-    accent = oklch(palette["accents"][0])
-    roof = oklch(palette["roof"])
-    trim = oklch(palette["trim"][0])
-    if kind == "fountain":
-        add_prism(bm, layer, (cx, cy), base, base + 0.7, 7.0, 7.0, 20, STONE)
-        add_prism(bm, layer, (cx, cy), base + 0.7, base + 0.72, 6.5, 6.5, 20, WATER)
-        add_prism(bm, layer, (cx, cy), base, base + height * 0.55, 0.7, 0.5, 10, STONE)
-        add_prism(bm, layer, (cx, cy), base + height * 0.55, base + height * 0.62, 0.5, 2.2, 12,
-                  STONE)  # fmt: skip
-        add_prism(bm, layer, (cx, cy), base + height * 0.62, base + height, 0.35, 0, 8,
-                  (0.70, 0.88, 0.95))  # fmt: skip
-    elif kind == "clock_tower":
-        side = 3.2
-        add_box(bm, layer, (cx - side, cy - side, cx + side, cy + side), base, base + height * 0.8,
-                wall, wall)  # fmt: skip
-        add_ring(bm, layer, (cx - side, cy - side, cx + side, cy + side), base + height * 0.62,
-                 base + height * 0.64, 0.25, trim, trim)  # fmt: skip
-        for w in walls((cx - side, cy - side, cx + side, cy + side)):
-            z = base + height * 0.70
-            w.quad(bm, layer, 0.25, 0.75, z - 1.6, z + 1.6, 0.06, (0.96, 0.95, 0.90),
-                   EMISSIVE if lit else BASE)  # fmt: skip
-            w.quad(bm, layer, 0.48, 0.52, z - 0.1, z + 1.2, 0.09, DOOR)
-            w.quad(bm, layer, 0.5, 0.68, z - 0.06, z + 0.06, 0.09, DOOR)
-        add_ring(bm, layer, (cx - side, cy - side, cx + side, cy + side), base + height * 0.8,
-                 base + height * 0.82, 0.4, trim, trim)  # fmt: skip
-        add_prism(bm, layer, (cx, cy), base + height * 0.82, base + height, side * 1.42, 0, 4,
-                  roof, rotation=math.pi / 4)  # fmt: skip
-    elif kind == "chapel":
-        nave = (cx - 6.0, cy - 2.0, cx + 6.0, cy + 14.0)
-        add_box(bm, layer, nave, GRASS, GRASS + 8.0, (0.95, 0.92, 0.84), (0.95, 0.92, 0.84))
-        for w in walls(nave):
-            if w.name in ("e", "w"):
-                for t in (0.2, 0.4, 0.6, 0.8):
-                    w.quad(bm, layer, t - 0.03, t + 0.03, GRASS + 2.5, GRASS + 6.0, 0.05,
-                           LIT_WINDOW if lit else accent, EMISSIVE if lit else BASE)  # fmt: skip
-        add_gable(bm, layer, nave, GRASS + 8.0, 5.0, roof, (0.95, 0.92, 0.84))
-        tower = (cx - 2.5, cy - 7.0, cx + 2.5, cy - 2.0)
-        add_box(bm, layer, tower, GRASS, GRASS + height * 0.72, (0.95, 0.92, 0.84),
-                (0.95, 0.92, 0.84))  # fmt: skip
-        for w in walls(tower):
-            w.quad(bm, layer, 0.3, 0.7, GRASS + height * 0.58, GRASS + height * 0.68, 0.05, DOOR)
-        add_prism(bm, layer, (cx, cy - 4.5), GRASS + height * 0.72, GRASS + height, 3.6, 0, 4,
-                  roof, rotation=math.pi / 4)  # fmt: skip
-        walls(nave)[0].quad(bm, layer, 0.4, 0.6, GRASS, GRASS + 3.2, 0.05, WOOD)
-    elif kind == "ferris_wheel":
-        radius = height / 2 - 1.5
-        hub = base + radius + 2.0
-        spread = 4.0
-        ring_colour, material = (LAMP_LIGHT, EMISSIVE) if lit else (accent, BASE)
-        segments = 20
-        angles = [2 * math.pi * k / segments for k in range(segments)]
-        points = [(cx + radius * math.cos(a), cy, hub + radius * math.sin(a)) for a in angles]
-        cabins = [oklch(c) for c in palette["walls"]]
-        for k in range(segments):
-            add_beam(bm, layer, points[k], points[(k + 1) % segments], 0.5, ring_colour, material)
-            if k % 2 == 0:
-                add_beam(bm, layer, (cx, cy, hub), points[k], 0.2, (0.9, 0.9, 0.9))
-                x, _, z = points[k]
-                colour = cabins[(k // 2) % len(cabins)]
-                add_box(bm, layer, (x - 0.9, cy - 0.9, x + 0.9, cy + 0.9), z - 2.0, z - 0.4,
-                        colour, colour)  # fmt: skip
-        for dy in (-spread, spread):
-            add_beam(bm, layer, (cx - radius * 0.45, cy + dy, base), (cx, cy + dy * 0.2, hub), 0.6,
+    if lm["kind"] in LAWN_LANDMARKS:
+        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE,
+                GRASS_BY_SEASON[season])  # fmt: skip
+        add_box(bm, layer, (cx - 2.0, y0, cx + 2.0, y1), GRASS, GRASS + 0.03, PAVING, PAVING)
+        add_box(bm, layer, (x0, cy - 2.0, x1, cy + 2.0), GRASS, GRASS + 0.03, PAVING, PAVING)
+        return
+    add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, CURB, CURB_SIDE, PLAZA)
+    add_prism(bm, layer, (cx, cy), CURB, CURB + 0.03, 15.0, 15.0, 24, PLAZA_RING)
+    add_prism(bm, layer, (cx, cy), CURB + 0.03, CURB + 0.05, 13.5, 13.5, 24, PLAZA)
+
+
+def stepped_vault(bm, layer, x0, x1, y0, y1, z_spring, z_crown, colour, steps=6) -> None:
+    """An arch over [x0, x1] at depth [y0, y1], as stacked boxes, filling down from the crown."""
+    for k in range(steps):
+        t0, t1 = k / steps, (k + 1) / steps
+        mid = (t0 + t1) / 2
+        z_low = z_spring + (z_crown - z_spring) * math.sqrt(max(0.0, 1 - (2 * mid - 1) ** 2))
+        add_box(bm, layer, (x0 + (x1 - x0) * t0, y0, x0 + (x1 - x0) * t1, y1), z_low, z_crown,
+                colour, colour)  # fmt: skip
+
+
+def lm_fountain(bm, layer, c, h, p, lit):
+    cx, cy = c
+    add_prism(bm, layer, c, CURB, CURB + 0.7, 7.0, 7.0, 20, STONE)
+    add_prism(bm, layer, c, CURB + 0.7, CURB + 0.72, 6.5, 6.5, 20, WATER)
+    add_prism(bm, layer, c, CURB, CURB + h * 0.55, 0.7, 0.5, 10, STONE)
+    add_prism(bm, layer, c, CURB + h * 0.55, CURB + h * 0.62, 0.5, 2.2, 12, STONE)
+    add_prism(bm, layer, c, CURB + h * 0.62, CURB + h, 0.35, 0, 8, (0.70, 0.88, 0.95))
+    for k in range(8):
+        a = 2 * math.pi * k / 8
+        x, y = cx + 9.5 * math.cos(a), cy + 9.5 * math.sin(a)
+        flower_bed(bm, layer, (x - 1.0, y - 1.0, x + 1.0, y + 1.0), k, p["season"])
+
+
+def lm_clock_tower(bm, layer, c, h, p, lit):
+    cx, cy = c
+    side = 3.2
+    r = (cx - side, cy - side, cx + side, cy + side)
+    add_box(bm, layer, r, CURB, CURB + h * 0.8, p["wall"], p["wall"])
+    add_ring(bm, layer, r, CURB + h * 0.62, CURB + h * 0.64, 0.25, p["trim"], p["trim"])
+    for w in walls(r):
+        z = CURB + h * 0.70
+        w.quad(bm, layer, 0.25, 0.75, z - 1.6, z + 1.6, 0.06, (0.96, 0.95, 0.90),
+               EMISSIVE if lit else BASE)  # fmt: skip
+        w.quad(bm, layer, 0.48, 0.52, z - 0.1, z + 1.2, 0.09, DOOR)
+        w.quad(bm, layer, 0.5, 0.68, z - 0.06, z + 0.06, 0.09, DOOR)
+    add_ring(bm, layer, r, CURB + h * 0.8, CURB + h * 0.82, 0.4, p["trim"], p["trim"])
+    add_prism(bm, layer, c, CURB + h * 0.82, CURB + h, side * 1.42, 0, 4, p["roof"],
+              rotation=math.pi / 4)  # fmt: skip
+
+
+def lm_chapel(bm, layer, c, h, p, lit):
+    cx, cy = c
+    white = (0.95, 0.92, 0.84)
+    nave = (cx - 6.0, cy - 2.0, cx + 6.0, cy + 14.0)
+    add_box(bm, layer, nave, GRASS, GRASS + 8.0, white, white)
+    for w in walls(nave):
+        if w.name in ("e", "w"):
+            for t in (0.2, 0.4, 0.6, 0.8):
+                w.quad(bm, layer, t - 0.03, t + 0.03, GRASS + 2.5, GRASS + 6.0, 0.05,
+                       LIT_WINDOW if lit else p["accent"], EMISSIVE if lit else BASE)  # fmt: skip
+    add_gable(bm, layer, nave, GRASS + 8.0, 5.0, p["roof"], white)
+    tower = (cx - 2.5, cy - 7.0, cx + 2.5, cy - 2.0)
+    add_box(bm, layer, tower, GRASS, GRASS + h * 0.72, white, white)
+    for w in walls(tower):
+        w.quad(bm, layer, 0.3, 0.7, GRASS + h * 0.58, GRASS + h * 0.68, 0.05, DOOR)
+    add_prism(bm, layer, (cx, cy - 4.5), GRASS + h * 0.72, GRASS + h, 3.6, 0, 4, p["roof"],
+              rotation=math.pi / 4)  # fmt: skip
+    walls(nave)[0].quad(bm, layer, 0.4, 0.6, GRASS, GRASS + 3.2, 0.05, WOOD)
+
+
+def lm_ferris_wheel(bm, layer, c, h, p, lit):
+    cx, cy = c
+    radius = h / 2 - 1.5
+    hub = CURB + radius + 2.0
+    ring_colour, material = (LAMP_LIGHT, EMISSIVE) if lit else (p["accent"], BASE)
+    segments = 20
+    points = [(cx + radius * math.cos(a), cy, hub + radius * math.sin(a))
+              for a in (2 * math.pi * k / segments for k in range(segments))]  # fmt: skip
+    for k in range(segments):
+        add_beam(bm, layer, points[k], points[(k + 1) % segments], 0.5, ring_colour, material)
+        if k % 2 == 0:
+            add_beam(bm, layer, (cx, cy, hub), points[k], 0.2, (0.9, 0.9, 0.9))
+            x, _, z = points[k]
+            colour = p["walls"][(k // 2) % len(p["walls"])]
+            add_box(bm, layer, (x - 0.9, cy - 0.9, x + 0.9, cy + 0.9), z - 2.0, z - 0.4, colour,
+                    colour)  # fmt: skip
+    for dy in (-4.0, 4.0):
+        for dx in (-radius * 0.45, radius * 0.45):
+            add_beam(bm, layer, (cx + dx, cy + dy, CURB), (cx, cy + dy * 0.2, hub), 0.6,
                      (0.9, 0.9, 0.9))  # fmt: skip
-            add_beam(bm, layer, (cx + radius * 0.45, cy + dy, base), (cx, cy + dy * 0.2, hub), 0.6,
-                     (0.9, 0.9, 0.9))  # fmt: skip
-        add_box(bm, layer, (cx - 4.0, cy - 2.5, cx + 4.0, cy + 2.5), base, base + 0.4, wall, wall)
+    add_box(bm, layer, (cx - 4.0, cy - 2.5, cx + 4.0, cy + 2.5), CURB, CURB + 0.4, p["wall"],
+            p["wall"])  # fmt: skip
+
+
+def lm_tv_tower(bm, layer, c, h, p, lit):
+    add_prism(bm, layer, c, CURB, CURB + 4.0, 7.0, 3.0, 12, CONCRETE)
+    add_prism(bm, layer, c, CURB + 4.0, CURB + h * 0.62, 2.2, 1.4, 12, CONCRETE)
+    add_prism(bm, layer, c, CURB + h * 0.62, CURB + h * 0.66, 1.4, 6.0, 12, p["accent"])
+    add_prism(bm, layer, c, CURB + h * 0.66, CURB + h * 0.71, 6.0, 6.0, 12,
+              LIT_WINDOW if lit else CURTAIN_GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+    add_prism(bm, layer, c, CURB + h * 0.71, CURB + h * 0.74, 6.0, 2.0, 12, p["accent"])
+    add_prism(bm, layer, c, CURB + h * 0.74, CURB + h * 0.98, 0.6, 0.2, 8, (0.92, 0.92, 0.92))
+    add_prism(bm, layer, c, CURB + h * 0.98, CURB + h, 0.35, 0.35, 8, BEACON, EMISSIVE)
+
+
+def lm_triumphal_arch(bm, layer, c, h, p, lit):
+    cx, cy = c
+    w, d, opening = 20.0, 8.0, 7.0
+    spring = h * 0.42
+    crown = h * 0.62
+    pier = (w - opening) / 2
+    for x0 in (cx - w / 2, cx + opening / 2):
+        add_box(bm, layer, (x0, cy - d / 2, x0 + pier, cy + d / 2), CURB, CURB + crown, STONE,
+                STONE)  # fmt: skip
+    stepped_vault(bm, layer, cx - opening / 2, cx + opening / 2, cy - d / 2, cy + d / 2,
+                  CURB + spring, CURB + crown, STONE)  # fmt: skip
+    attic = (cx - w / 2, cy - d / 2, cx + w / 2, cy + d / 2)
+    add_box(bm, layer, attic, CURB + crown, CURB + h, STONE, STONE)
+    add_ring(bm, layer, attic, CURB + crown - 0.4, CURB + crown, 0.3, p["trim"], p["trim"])
+    add_ring(bm, layer, attic, CURB + h - 0.5, CURB + h, 0.35, p["trim"], p["trim"])
+    for side in (cy - d / 2, cy + d / 2):
+        out = -0.05 if side < cy else 0.05
+        y = side + out
+        add_face(bm, layer, ((cx - 5.0, y, CURB + crown + 1.0), (cx + 5.0, y, CURB + crown + 1.0),
+                             (cx + 5.0, y, CURB + h - 1.2), (cx - 5.0, y, CURB + h - 1.2))[::1 if
+                 side > cy else -1], p["accent"])  # fmt: skip
+
+
+def lm_obelisk(bm, layer, c, h, p, lit):
+    add_prism(bm, layer, c, CURB, CURB + 0.6, 9.0, 9.0, 20, STONE)
+    add_prism(bm, layer, c, CURB + 0.6, CURB + 0.62, 8.4, 8.4, 20, WATER)
+    add_prism(bm, layer, c, CURB, CURB + 1.6, 2.6, 2.6, 4, STONE, rotation=math.pi / 4)
+    add_prism(bm, layer, c, CURB + 1.6, CURB + h * 0.9, 1.6, 1.0, 4, (0.86, 0.80, 0.66),
+              rotation=math.pi / 4)  # fmt: skip
+    add_prism(bm, layer, c, CURB + h * 0.9, CURB + h, 1.0, 0, 4, (0.95, 0.78, 0.30),
+              rotation=math.pi / 4)  # fmt: skip
+
+
+def lm_statue(bm, layer, c, h, p, lit):
+    cx, cy = c
+    bronze = (0.26, 0.48, 0.40)
+    add_box(bm, layer, (cx - 3.0, cy - 3.0, cx + 3.0, cy + 3.0), CURB, CURB + 1.0, STONE, STONE)
+    add_box(bm, layer, (cx - 2.0, cy - 2.0, cx + 2.0, cy + 2.0), CURB + 1.0, CURB + h * 0.42,
+            STONE, STONE)  # fmt: skip
+    base = CURB + h * 0.42
+    add_prism(bm, layer, c, base, base + h * 0.38, 1.1, 0.7, 8, bronze)
+    add_prism(bm, layer, c, base + h * 0.38, base + h * 0.47, 0.55, 0.5, 8, bronze)
+    add_beam(bm, layer, (cx + 0.5, cy, base + h * 0.33), (cx + 0.9, cy, base + h * 0.55), 0.35,
+             bronze)  # fmt: skip
+    add_prism(bm, layer, (cx + 0.9, cy), base + h * 0.55, base + h * 0.58, 0.25, 0.4, 6,
+              LAMP_LIGHT if lit else (0.95, 0.78, 0.30), EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def lm_cathedral(bm, layer, c, h, p, lit):
+    cx, cy = c
+    cream = (0.92, 0.88, 0.78)
+    copper = (0.30, 0.56, 0.48)
+    nave = (cx - 7.0, cy - 15.0, cx + 7.0, cy + 15.0)
+    add_box(bm, layer, nave, GRASS, GRASS + h * 0.38, cream, cream)
+    add_gable(bm, layer, nave, GRASS + h * 0.38, 5.0, p["roof"], cream)
+    transept = (cx - 14.0, cy - 4.0, cx + 14.0, cy + 4.0)
+    add_box(bm, layer, transept, GRASS, GRASS + h * 0.38, cream, cream)
+    add_gable(bm, layer, transept, GRASS + h * 0.38, 4.0, p["roof"], cream)
+    for w in walls(nave):
+        if w.name in ("e", "w"):
+            for t in (0.12, 0.25, 0.75, 0.88):
+                w.quad(bm, layer, t - 0.02, t + 0.02, GRASS + 3.0, GRASS + h * 0.3, 0.05,
+                       LIT_WINDOW if lit else p["accent"], EMISSIVE if lit else BASE)  # fmt: skip
+    drum = GRASS + h * 0.45
+    add_prism(bm, layer, c, GRASS + h * 0.38, drum, 5.5, 5.5, 12, cream)
+    radius, rise = 5.8, h * 0.4
+    for k in range(5):
+        a0, a1 = math.pi / 2 * k / 5, math.pi / 2 * (k + 1) / 5
+        add_prism(bm, layer, c, drum + rise * math.sin(a0), drum + rise * math.sin(a1),
+                  radius * math.cos(a0), radius * math.cos(a1), 12, copper, cap=k == 4)  # fmt: skip
+    add_prism(bm, layer, c, drum + rise - 0.3, GRASS + h, 0.9, 0, 8, (0.95, 0.80, 0.30))
+    for tx in (cx - 5.0, cx + 5.0):
+        tower = (tx - 2.0, cy - 17.0, tx + 2.0, cy - 13.0)
+        add_box(bm, layer, tower, GRASS, GRASS + h * 0.6, cream, cream)
+        add_prism(bm, layer, (tx, cy - 15.0), GRASS + h * 0.6, GRASS + h * 0.78, 2.9, 0, 4,
+                  copper, rotation=math.pi / 4)  # fmt: skip
+    front = walls(nave)[0]
+    front.quad(bm, layer, 0.4, 0.6, GRASS, GRASS + 4.0, 0.05, WOOD)
+    front.quad(bm, layer, 0.38, 0.62, GRASS + h * 0.22, GRASS + h * 0.33, 0.05,
+               LIT_WINDOW if lit else p["accent"], EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def lm_theatre(bm, layer, c, h, p, lit):
+    cx, cy = c
+    cream = (0.94, 0.90, 0.80)
+    hall = (cx - 14.0, cy - 6.0, cx + 14.0, cy + 12.0)
+    add_box(bm, layer, hall, GRASS, GRASS + h * 0.8, p["wall"], p["roof"])
+    add_ring(bm, layer, hall, GRASS + h * 0.8 - 0.6, GRASS + h * 0.8, 0.4, cream, cream)
+    portico = (cx - 10.0, cy - 12.0, cx + 10.0, cy - 6.0)
+    add_box(bm, layer, (portico[0] - 1, portico[1] - 2.0, portico[2] + 1, portico[3]), GRASS,
+            GRASS + 0.8, STONE, STONE)  # fmt: skip
+    for k in range(6):
+        x = portico[0] + 1.6 + k * (portico[2] - portico[0] - 3.2) / 5
+        add_prism(bm, layer, (x, portico[1] + 1.0), GRASS + 0.8, GRASS + h * 0.68, 0.6, 0.55, 10,
+                  cream)  # fmt: skip
+    add_box(bm, layer, portico, GRASS + h * 0.68, GRASS + h * 0.76, cream, cream)
+    y = portico[1] - 0.05
+    add_face(bm, layer, ((portico[0], y, GRASS + h * 0.76), (portico[2], y, GRASS + h * 0.76),
+                         (cx, y, GRASS + h)), cream)  # fmt: skip
+    add_face(bm, layer, ((portico[0], y, GRASS + h * 0.76), (cx, y, GRASS + h),
+                         (cx, portico[3], GRASS + h), (portico[0], portico[3], GRASS + h * 0.76)),
+             p["roof"])  # fmt: skip
+    right = (portico[2], portico[3], GRASS + h * 0.76)
+    add_face(bm, layer, (right, (cx, portico[3], GRASS + h), (cx, y, GRASS + h),
+                         (portico[2], y, GRASS + h * 0.76)), p["roof"])  # fmt: skip
+    front = walls(hall)[0]
+    for t in (0.3, 0.5, 0.7):
+        front.quad(bm, layer, t - 0.04, t + 0.04, GRASS + 0.8, GRASS + 4.0, 0.05,
+                   LIT_WINDOW if lit else DOOR, EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def lm_museum(bm, layer, c, h, p, lit):
+    cx, cy = c
+    hall = (cx - 17.0, cy - 11.0, cx + 17.0, cy + 11.0)
+    add_box(bm, layer, hall, CURB, CURB + h * 0.42, STONE, (0.82, 0.80, 0.76))
+    add_ring(bm, layer, hall, CURB + h * 0.42 - 0.5, CURB + h * 0.42, 0.35, p["trim"], p["trim"])
+    for w in walls(hall):
+        w.quad(bm, layer, 0.08, 0.92, CURB + 1.0, CURB + h * 0.32, 0.05,
+               LIT_WINDOW if lit else CURTAIN_GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+    base, radius, rise = CURB + h * 0.42, 8.0, h * 0.58
+    for k in range(6):
+        a0, a1 = math.pi / 2 * k / 6, math.pi / 2 * (k + 1) / 6
+        add_prism(bm, layer, c, base + rise * math.sin(a0), base + rise * math.sin(a1),
+                  radius * math.cos(a0), radius * math.cos(a1), 16,
+                  LIT_WINDOW if lit else CURTAIN_GLASS, EMISSIVE if lit else BASE,
+                  cap=k == 5)  # fmt: skip
+    add_box(bm, layer, (cx - 4.0, cy - 14.0, cx + 4.0, cy - 11.0), CURB + 3.2, CURB + 3.5,
+            p["accent"], p["accent"])  # fmt: skip
+
+
+def lm_stadium(bm, layer, c, h, p, lit):
+    cx, cy = c
+    rx, ry, inner, segments = 21.0, 16.0, 0.62, 24
+
+    def at(angle, share, z):
+        return (cx + rx * share * math.cos(angle), cy + ry * share * math.sin(angle), z)
+
+    for k in range(segments):
+        a0, a1 = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
+        seats = p["walls"][k % 3]
+        add_face(bm, layer, (at(a0, 1, GRASS), at(a1, 1, GRASS), at(a1, 1, GRASS + h),
+                             at(a0, 1, GRASS + h)), CONCRETE)  # fmt: skip
+        add_face(bm, layer, (at(a0, inner, GRASS + 1.5), at(a1, inner, GRASS + 1.5),
+                             at(a1, 1, GRASS + h), at(a0, 1, GRASS + h)), seats)  # fmt: skip
+    pitch = [at(2 * math.pi * k / segments, inner, GRASS + 0.05) for k in range(segments)]
+    add_face(bm, layer, pitch, (0.18, 0.52, 0.16))
+    add_box(bm, layer, (cx - 0.1, cy - ry * inner, cx + 0.1, cy + ry * inner), GRASS + 0.05,
+            GRASS + 0.07, LINE_WHITE, LINE_WHITE)  # fmt: skip
+    for a in (math.pi / 4, 3 * math.pi / 4, 5 * math.pi / 4, 7 * math.pi / 4):
+        x, y, _ = at(a, 1.05, 0)
+        add_box(bm, layer, (x - 0.2, y - 0.2, x + 0.2, y + 0.2), GRASS, GRASS + h + 6.0, STEEL,
+                STEEL)  # fmt: skip
+        add_box(bm, layer, (x - 1.2, y - 0.3, x + 1.2, y + 0.3), GRASS + h + 6.0, GRASS + h + 7.2,
+                LAMP_LIGHT if lit else STEEL, LAMP_LIGHT if lit else STEEL,
+                EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def lm_radio_mast(bm, layer, c, h, p, lit):
+    """A red-and-white lattice mast on guy wires, with aircraft warning lights."""
+    cx, cy = c
+    add_box(bm, layer, (cx - 3.0, cy - 3.0, cx + 3.0, cy + 3.0), 0.1, 0.3, CONCRETE, CONCRETE)
+    base_half, top_half = 1.6, 0.35
+    sections = 10
+    corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    for k in range(sections):
+        z0, z1 = 0.3 + h * k / sections, 0.3 + h * (k + 1) / sections
+        r0 = base_half + (top_half - base_half) * k / sections
+        r1 = base_half + (top_half - base_half) * (k + 1) / sections
+        colour = BEACON if k % 2 == 0 else (0.95, 0.95, 0.95)
+        for (ax, ay), (bx, by) in zip(corners, corners[1:] + corners[:1], strict=True):
+            add_beam(bm, layer, (cx + ax * r0, cy + ay * r0, z0), (cx + ax * r1, cy + ay * r1, z1),
+                     0.18, colour)  # fmt: skip
+            add_beam(bm, layer, (cx + ax * r0, cy + ay * r0, z0), (cx + bx * r1, cy + by * r1, z1),
+                     0.08, colour)  # fmt: skip
+    for z in (0.3 + h * 0.5, 0.3 + h):
+        add_prism(bm, layer, c, z, z + 0.6, 0.45, 0.45, 8, BEACON, EMISSIVE)
+    for ax, ay in corners:
+        add_beam(bm, layer, (cx, cy, 0.3 + h * 0.7), (cx + ax * 8.0, cy + ay * 8.0, 0.1), 0.05,
+                 (0.55, 0.55, 0.55))  # fmt: skip
+
+
+def lm_windmill(bm, layer, c, h, p, lit):
+    cx, cy = c
+    white = (0.95, 0.93, 0.88)
+    tower = h * 0.66
+    add_prism(bm, layer, c, 0.1, tower, 3.4, 2.3, 8, white)
+    add_prism(bm, layer, c, tower, tower + 2.4, 2.6, 0.4, 8, p["roof"])
+    walls((cx - 1.0, cy - 3.3, cx + 1.0, cy - 3.0))[0].quad(bm, layer, 0.0, 1.0, 0.1, 2.3, 0.02,
+                                                             WOOD)  # fmt: skip
+    hub = (cx, cy - 2.9, tower + 0.6)
+    for k in range(4):
+        a = math.pi / 4 + k * math.pi / 2
+        tip = (cx + 7.5 * math.cos(a), cy - 3.0, tower + 0.6 + 7.5 * math.sin(a))
+        add_beam(bm, layer, hub, tip, 0.25, WOOD)
+        mid = (hub[0] + (tip[0] - hub[0]) * 0.25, hub[2] + (tip[2] - hub[2]) * 0.25)
+        nx, nz = -math.sin(a) * 0.9, math.cos(a) * 0.9
+        y = cy - 3.05
+        sail = (
+            (mid[0], y, mid[1]),
+            (tip[0], y, tip[2]),
+            (tip[0] + nx, y, tip[2] + nz),
+            (mid[0] + nx, y, mid[1] + nz),
+        )
+        add_face(bm, layer, sail, (0.90, 0.86, 0.76))
+
+
+def lm_water_tower(bm, layer, c, h, p, lit):
+    cx, cy = c
+    tank_z = h * 0.62
+    radius = 4.2
+    legs = [(cx + 3.0 * math.cos(a), cy + 3.0 * math.sin(a))
+            for a in (2 * math.pi * k / 6 for k in range(6))]  # fmt: skip
+    for k, (x, y) in enumerate(legs):
+        add_beam(bm, layer, (x * 1.0 + (x - cx) * 0.3, y + (y - cy) * 0.3, 0.1), (x, y, tank_z),
+                 0.35, STEEL)  # fmt: skip
+        nx, ny = legs[(k + 1) % 6]
+        add_beam(bm, layer, (x, y, tank_z * 0.5), (nx, ny, tank_z * 0.5), 0.18, STEEL)
+    centre_z = tank_z + radius
+    for k in range(8):
+        a0, a1 = -math.pi / 2 + math.pi * k / 8, -math.pi / 2 + math.pi * (k + 1) / 8
+        colour = (0.95, 0.95, 0.95) if k in (3, 4) else p["accent"]
+        add_prism(bm, layer, c, centre_z + radius * math.sin(a0), centre_z + radius * math.sin(a1),
+                  max(0.05, radius * math.cos(a0)), max(0.05, radius * math.cos(a1)), 14, colour,
+                  cap=k == 7)  # fmt: skip
+    add_prism(bm, layer, c, centre_z + radius - 0.1, h, 0.25, 0.25, 6, BEACON, EMISSIVE)
+
+
+def lm_observatory(bm, layer, c, h, p, lit):
+    cx, cy = c
+    white = (0.94, 0.94, 0.92)
+    wall_h = h * 0.5
+    add_prism(bm, layer, c, 0.1, wall_h, 6.0, 6.0, 16, white)
+    radius, rise = 6.2, h * 0.5
+    for k in range(5):
+        a0, a1 = math.pi / 2 * k / 5, math.pi / 2 * (k + 1) / 5
+        add_prism(bm, layer, c, wall_h + rise * math.sin(a0), wall_h + rise * math.sin(a1),
+                  radius * math.cos(a0), radius * math.cos(a1), 16, (0.80, 0.82, 0.86),
+                  cap=k == 4)  # fmt: skip
+    add_box(bm, layer, (cx - 0.7, cy - radius - 0.05, cx + 0.7, cy - radius + 0.6), wall_h,
+            wall_h + rise * 0.9, DOOR, DOOR)  # fmt: skip
+    annex = (cx - 9.0, cy - 3.0, cx - 5.5, cy + 3.0)
+    add_box(bm, layer, annex, 0.1, 3.5, p["wall"], p["roof"])
+    add_box(bm, layer, (cx - 7.5, cy - 7.5, cx + 7.5, cy + 7.5), 0.1, 0.2, PAVING, PAVING)
+
+
+LANDMARK_SHAPES = {
+    "fountain": lm_fountain, "clock_tower": lm_clock_tower, "chapel": lm_chapel,
+    "ferris_wheel": lm_ferris_wheel, "tv_tower": lm_tv_tower,
+    "triumphal_arch": lm_triumphal_arch, "obelisk": lm_obelisk, "statue": lm_statue,
+    "cathedral": lm_cathedral, "theatre": lm_theatre, "museum": lm_museum,
+    "stadium": lm_stadium, "radio_mast": lm_radio_mast, "windmill": lm_windmill,
+    "water_tower": lm_water_tower, "observatory": lm_observatory,
+}  # fmt: skip
+
+
+def landmark(bm, layer, lm, palette, season, lit) -> None:
+    x0, y0, x1, y1 = rect_m(lm["rect"])
+    paint = {
+        "wall": oklch(palette["walls"][0]),
+        "walls": [oklch(w) for w in palette["walls"]],
+        "accent": oklch(palette["accents"][0]),
+        "roof": oklch(palette["roof"]),
+        "trim": oklch(palette["trim"][0]),
+        "season": season,
+    }
+    LANDMARK_SHAPES[lm["kind"]](bm, layer, ((x0 + x1) / 2, (y0 + y1) / 2), lm["height"] * MM,
+                                paint, lit)  # fmt: skip
 
 
 def lighthouse(bm, layer, lm, lit) -> None:
     x0, y0, x1, y1 = rect_m(lm["rect"])
     add_box(bm, layer, (x0, y0, x1, y1), WATER_LEVEL - 0.2, CURB, DECK, DECK)
-    side = lm["side"]
-    end = {"north": ((x0 + x1) / 2, y1 - 3.0), "south": ((x0 + x1) / 2, y0 + 3.0),
-           "east": (x1 - 3.0, (y0 + y1) / 2), "west": (x0 + 3.0, (y0 + y1) / 2)}[side]  # fmt: skip
+    mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+    end = {"north": (mx, y1 - 3.0), "south": (mx, y0 + 3.0), "east": (x1 - 3.0, my),
+           "west": (x0 + 3.0, my)}[lm["side"]]  # fmt: skip
     height = lm["height"] * MM
     shaft = height * 0.78
     bands = 5
@@ -750,8 +1210,12 @@ def lighthouse(bm, layer, lm, lit) -> None:
     add_prism(bm, layer, end, CURB + height * 0.92, CURB + height, 1.7, 0, 10, (0.80, 0.10, 0.08))
 
 
-def build_ground(plan, materials, collection) -> None:
-    """Slab strata, meadow, water, promenade, streets, intersections and blocks."""
+# ------------------------------------------------------------------------------- ground
+
+
+def build_ground(plan, materials, collection) -> list:
+    """Slab strata, countryside, water, promenade, streets and intersections; returns the
+    objects the river must carve."""
     season = plan["traits"]["season"]
     grass = GRASS_BY_SEASON[season]
     site = rect_m(plan["site"]["rect"])
@@ -761,50 +1225,81 @@ def build_ground(plan, materials, collection) -> None:
     for share, colour in STRATA:
         add_box(bm, layer, site, top - depth * share, top, colour, colour)
         top -= depth * share
+    strata = new_object("site_strata", bm, materials, collection)
+    bm, layer = new_bmesh()
     for piece in plan["site"]["fill"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.1, BANK, grass)
     for piece in plan["site"]["water"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
     for piece in plan["site"]["promenade"]:
-        r = rect_m(piece)
-        add_box(bm, layer, r, GROUND_BOTTOM, CURB, STONE, PLAZA)
-    new_object("site", bm, materials, collection)
+        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, CURB, STONE, PLAZA)
+    land = new_object("site", bm, materials, collection)
 
     bm, layer = new_bmesh()
     for entry in plan["streets"]:
-        street(bm, layer, entry, plan["grid"], plan["intersections"])
+        street(bm, layer, entry, plan["grid"]["profiles"], grass)
     for entry in plan["intersections"]:
-        crossing(bm, layer, entry, plan["grid"], plan["water"]["line"])
-    new_object("streets", bm, materials, collection)
+        crossing(bm, layer, entry, plan["grid"], plan["water"])
+    streets = new_object("streets", bm, materials, collection)
+    del strata
+    return [land, streets]
 
 
-def build_blocks(plan, materials, collection) -> None:
+def build_blocks(plan, materials, collection) -> list:
+    """Blocks as a ground object (carved by a river) and a buildings object each."""
     palette = plan["traits"]["palette"]
     season = plan["traits"]["season"]
+    grass = GRASS_BY_SEASON[season]
     lit = plan["lighting"]["lamps_on"]
-    landmarks = {lm["block"]: lm for lm in plan["landmarks"] if lm["block"] is not None}
+    by_block = {lm["block"]: lm for lm in plan["landmarks"] if lm["block"] is not None}
+    grounds = []
     for entry in plan["blocks"]:
+        ground, ground_layer = new_bmesh()
         bm, layer = new_bmesh()
         rect = rect_m(entry["rect"])
         if entry["kind"] == "park":
-            park(bm, layer, entry, season, lit)
+            park(ground, ground_layer, entry, season)
         elif entry["kind"] == "landmark":
-            landmark_block(bm, layer, landmarks[entry["index"]], palette, season, lit)
+            lm = by_block[entry["index"]]
+            landmark_ground(ground, ground_layer, lm, season)
+            landmark(bm, layer, lm, palette, season, lit)
         else:
-            add_box(bm, layer, rect, GROUND_BOTTOM, CURB, CURB_SIDE, LOT_PAVING)
+            add_box(ground, ground_layer, rect, GROUND_BOTTOM, CURB, CURB_SIDE, LOT_PAVING)
             for lot in entry["lots"]:
                 if lot["use"] == "garden":
-                    add_box(bm, layer, rect_m(lot["rect"], 0.3), CURB, GRASS, CURB_SIDE,
-                            GRASS_BY_SEASON[season])  # fmt: skip
+                    add_box(ground, ground_layer, rect_m(lot["rect"], 0.3), CURB, GRASS,
+                            CURB_SIDE, grass)  # fmt: skip
                 else:
                     add_building(bm, layer, lot, lot["building"], palette, CURB, plan["lighting"],
-                                 GRASS_BY_SEASON[season])  # fmt: skip
-        new_object(f"block_{entry['index']}_{entry['kind']}", bm, materials, collection)
+                                 grass)  # fmt: skip
+        name = f"block_{entry['index']}_{entry['kind']}"
+        grounds.append(new_object(f"{name}_ground", ground, materials, collection))
+        new_object(name, bm, materials, collection)
     for lm in plan["landmarks"]:
+        if lm["block"] is not None:
+            continue
+        bm, layer = new_bmesh()
         if lm["kind"] == "lighthouse":
-            bm, layer = new_bmesh()
             lighthouse(bm, layer, lm, lit)
-            new_object(f"{lm['id']}_lighthouse", bm, materials, collection)
+        else:
+            landmark(bm, layer, lm, palette, season, lit)
+        new_object(f"{lm['id']}_{lm['kind']}", bm, materials, collection)
+    return grounds
+
+
+def build_water(plan, materials, collection, carved) -> None:
+    """Carve the river's channel, then add its water and reeds, and every bridge deck."""
+    river = plan["water"]["river"]
+    if river:
+        cutter = river_cutter(river, materials, collection)
+        carve(carved, cutter)
+        bpy.data.objects.remove(cutter)
+        bm, layer = new_bmesh()
+        river_water(bm, layer, river, plan["traits"]["season"], rect_m(plan["site"]["rect"]))
+        new_object("river", bm, materials, collection)
+    bm, layer = new_bmesh()
+    bridges(bm, layer, plan)
+    new_object("bridges", bm, materials, collection)
 
 
 # --------------------------------------------------------------------------------- props
@@ -1161,8 +1656,9 @@ def main(argv: list[str]) -> None:
     materials = (vertex_colour_material("city_base"),
                  vertex_colour_material("city_lit", LIT_STRENGTH))  # fmt: skip
     collection = bpy.context.scene.collection
-    build_ground(plan, materials, collection)
-    build_blocks(plan, materials, collection)
+    carved = build_ground(plan, materials, collection)
+    carved += build_blocks(plan, materials, collection)
+    build_water(plan, materials, collection, carved)
     build_props(plan, materials, collection)
     setup_scene(plan, args.engine, args.resolution)
     if args.plan_hash:

@@ -7,6 +7,9 @@ from typing import Any
 
 from merkle_city.core.geometry import Rect, area, contains, overlaps, touches
 from merkle_city.core.props import vehicle_footprint
+from merkle_city.core.river import River, point_near, rect_near
+
+DRIVEABLE = ("street", "boulevard", "lane")
 
 
 def _rects(items) -> list[Rect]:
@@ -32,20 +35,36 @@ def _connected(nodes: list[Rect]) -> bool:
     return len({find(i) for i in range(len(nodes))}) == 1
 
 
-def _carriageway(entry: dict[str, Any], sidewalk: int) -> Rect:
+def strips(entry: dict[str, Any], profiles: dict[str, list]) -> list[tuple[str, Rect]]:
+    """The corridor's cross-section as (surface, rect) strips."""
     x0, y0, x1, y1 = entry["rect"]
-    if entry["axis"] == "y":
-        return (x0 + sidewalk, y0, x1 - sidewalk, y1)
-    return (x0, y0 + sidewalk, x1, y1 - sidewalk)
+    result = []
+    offset = 0
+    for surface, width in profiles[entry["kind"]]:
+        if entry["axis"] == "y":
+            result.append((surface, (x0 + offset, y0, x0 + offset + width, y1)))
+        else:
+            result.append((surface, (x0, y0 + offset, x1, y0 + offset + width)))
+        offset += width
+    return result
+
+
+def _river(plan: dict[str, Any]) -> River | None:
+    r = plan["water"]["river"]
+    if not r:
+        return None
+    return River(r["flow"], r["width"], r["bends"], tuple(tuple(p) for p in r["points"]))
 
 
 def validate_plan(plan: dict[str, Any]) -> list[str]:
     problems: list[str] = []
-    grid = plan["grid"]
+    profiles = plan["grid"]["profiles"]
     streets = [tuple(s["rect"]) for s in plan["streets"]]
     crossings = [tuple(x["rect"]) for x in plan["intersections"]]
     blocks = [tuple(b["rect"]) for b in plan["blocks"]]
     site = tuple(plan["site"]["rect"])
+    river = _river(plan)
+    bank = plan["water"]["river"]["bank"] if river else 0
 
     # Streets, intersections, blocks, outside water, promenade and meadow tile the slab.
     tiles = streets + crossings + blocks
@@ -58,11 +77,14 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     ):
         problems.append("the ground pieces do not tile the site")
 
-    roads = [r for s, r in zip(plan["streets"], streets, strict=True) if s["kind"] == "street"]
-    if not _connected(roads + crossings):
+    roads = [tuple(s["rect"]) for s in plan["streets"] if s["kind"] in DRIVEABLE]
+    junctions = [c for c in crossings if any(touches(c, r) for r in roads)]
+    if not _connected(roads + junctions):
         problems.append("the street network is not connected")
 
     landmark_blocks = {lm["block"] for lm in plan["landmarks"] if lm["block"] is not None}
+    if not plan["landmarks"]:
+        problems.append("the city has no landmark")
     solid: list[Rect] = []
     for block in plan["blocks"]:
         rect = tuple(block["rect"])
@@ -78,33 +100,53 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
             if lot["use"] != "build":
                 continue
             if not lot["building"]["fronts"]:
-                problems.append(f"{lot['id']} faces no street")
+                problems.append(f"{lot['id']} faces no corridor")
+            if river and rect_near(river, lot_rect, bank):
+                problems.append(f"{lot['id']} is built on the river or its bank")
             for tier in lot["building"]["tiers"]:
                 tier_rect = tuple(tier["rect"])
                 solid.append(tier_rect)
                 if not contains(lot_rect, tier_rect):
                     problems.append(f"{lot['id']} building leaves its lot")
+    for landmark in plan["landmarks"]:
+        rect = tuple(landmark["rect"])
+        if landmark["block"] is None and landmark["kind"] != "lighthouse":
+            if not any(contains(tuple(f), rect) for f in plan["site"]["fill"]):
+                problems.append(f"{landmark['id']} is not on the countryside")
+            if river and rect_near(river, rect, bank):
+                problems.append(f"{landmark['id']} stands in the river")
+            solid.append(rect)  # a block landmark's plaza keeps its own trees
 
-    drive = [_carriageway(s, grid["sidewalk"]) for s in plan["streets"] if s["kind"] == "street"]
-    footprints = [vehicle_footprint(v) for v in plan["vehicles"]["items"]]
-    for footprint in footprints:
+    cross_sections = [strips(s, profiles) for s in plan["streets"]]
+    drive = [r for cs in cross_sections for surface, r in cs if surface == "road"]
+    for vehicle in plan["vehicles"]["items"]:
+        footprint = vehicle_footprint(vehicle)
         if not any(contains(road, footprint) for road in drive):
             problems.append(f"vehicle at {footprint} is off the carriageway")
+        elif river and point_near(river, (vehicle[0], vehicle[1])):
+            problems.append(f"vehicle at {footprint} is in the river")
+    footprints = sorted(vehicle_footprint(v) for v in plan["vehicles"]["items"])
     for i, a in enumerate(footprints):
-        if any(overlaps(a, b) for b in footprints[i + 1 :]):
-            problems.append(f"vehicles overlap at {a}")
+        for b in footprints[i + 1 :]:
+            if b[0] >= a[2]:
+                break
+            if overlaps(a, b):
+                problems.append(f"vehicles overlap at {a}")
 
     corridors = streets + crossings
     for x, y, _ in plan["lamps"]:
         point = (x, y, x, y)
         if not any(contains(c, point) for c in corridors) or any(contains(d, point) for d in drive):
-            problems.append(f"lamp at {x}, {y} is not on a sidewalk or quay")
+            problems.append(f"lamp at {x}, {y} is not beside the carriageway")
 
     water = _rects(plan["site"]["water"])
+    blocked = solid + water + drive
     for x, y, *_ in plan["plants"]["items"]:
         point = (x, y, x, y)
         if not contains(site, point):
             problems.append(f"plant at {x}, {y} is off the site")
-        elif any(overlaps(r, (x - 1, y - 1, x + 1, y + 1)) for r in solid + water + drive):
+        elif any(overlaps(r, (x - 1, y - 1, x + 1, y + 1)) for r in blocked):
             problems.append(f"plant at {x}, {y} stands in a building, water or a carriageway")
+        elif river and point_near(river, (x, y)):
+            problems.append(f"plant at {x}, {y} stands in the river")
     return problems

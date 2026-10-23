@@ -6,9 +6,11 @@ The same input always produces the same city; similar datasets produce similar c
 Status: early development. Each city is a colourful low-poly diorama of 1 to 9
 blocks: rowhouses, walkups, apartments, offices and shops, each in its own colour
 from a curated palette, with shop fronts and striped awnings, balconies, cornices
-and rooftop tanks; boulevards and parks; a canal with bridges or a seafront with a
-lighthouse; a fountain, ferris wheel, chapel or clock tower; seasonal trees, street
-lights and traffic; lit windows at dusk and night.
+and rooftop tanks; a street network that mixes streets, lanes, boulevards,
+pedestrian ways and linear gardens; parks; a winding river, a canal or a seafront,
+with bridges; at least one recognisable landmark (from a TV tower, triumphal arch or
+domed cathedral in the centre to a windmill or radio mast in the countryside);
+seasonal trees, street lights and traffic; lit windows at dusk and night.
 
 ## Usage
 

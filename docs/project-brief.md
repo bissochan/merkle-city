@@ -126,3 +126,10 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Landmark: al massimo uno, sull'isolato centrale (fontana, ruota panoramica, chiesetta, torre dell'orologio), più il faro.
 - Luce morbida: EEVEE con ray tracing e fast GI, sole a 5°, sfondo neutro chiaro; render 4:3.
 - Tenuta tutta l'infrastruttura (merkle, PRNG, validatore, CLI, CI, determinismo); nessuna compatibilità con i piani precedenti.
+
+## Strade, fiumi e landmark (planner/8) — decisioni confermate
+
+- Rete stradale non a scacchiera, dalla prima foglia (stabile quando si aggiungono dati): l'anello esterno è sempre carrabile (strade, stradine), i corridoi tra isolati possono essere vie pedonali o giardini lineari (super-isolati), intere linee possono essere viali con spartitraffico alberato.
+- Fiume naturale con al massimo 5 curve (anse alternate), largo 10–16 m, scavato nel terreno; i lotti sull'acqua diventano giardini, isolati interamente bagnati diventano parchi, ponti dove le strade lo attraversano. Il canale resta come variante rara.
+- Catalogo di landmark ampliato: 12 grandi sull'isolato (fontana, torre TV, ruota panoramica, chiesetta, torre dell'orologio, arco di trionfo, cattedrale, obelisco, statua, teatro, museo, stadio) e 4 in campagna (traliccio radio, mulino, serbatoio d'acqua, osservatorio), più il faro. Dalla root, **almeno uno per città**.
+- Blender gira con un solo thread: lo scavo booleano del fiume altrimenti produce mesh diverse a ogni esecuzione e il glb non sarebbe deterministico.

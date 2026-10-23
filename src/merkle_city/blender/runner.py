@@ -75,6 +75,10 @@ def run_build(
         "--background",
         "--factory-startup",
         "--disable-autoexec",
+        # One thread: the boolean that carves rivers splits faces differently from run to
+        # run when it works in parallel, which would break the glb's determinism.
+        "--threads",
+        "1",
         "--python-exit-code",
         "1",
         "--python",

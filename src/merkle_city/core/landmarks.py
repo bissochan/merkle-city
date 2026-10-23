@@ -1,56 +1,135 @@
-"""Landmarks: at most one per city, chosen by the root, filling the centre block
-(a fountain square, a ferris wheel, a chapel or a clock tower), plus a
-lighthouse on a pier in some seafront cities.
+"""Landmarks: recognisable buildings chosen by the root, at least one per city.
 
-They follow the root like the rest of the city's identity, so changing the data
-can change them. The builder owns the shapes; the plan gives the kind, the
-area and the height, and lists the plaza's trees and benches.
+- One major landmark may fill a dry block (the centre block when it can):
+  a fountain square, a ferris wheel, a chapel, a clock tower, a TV tower, a
+  triumphal arch, an obelisk, a statue, a domed cathedral, a theatre, a glass
+  dome museum or a small stadium.
+- Minor landmarks stand in the countryside around the city: a radio mast, a
+  windmill, a water tower or an observatory; a seafront may add a lighthouse
+  at the end of a pier.
+
+Every city gets at least one. They follow the root like the rest of the city's
+identity, so changing the data can change them. The builder owns the shapes;
+the plan gives the kind, the area and the height.
 """
 
 from typing import Any
 
+from merkle_city.core.geometry import Rect, overlaps
 from merkle_city.core.greenery import tree
 from merkle_city.core.layout import Block
+from merkle_city.core.river import BANK_MM, rect_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import Water, pier
 
-KINDS = (("fountain", 30), ("ferris_wheel", 20), ("chapel", 25), ("clock_tower", 25))
+MAJOR = (
+    ("fountain", 12), ("ferris_wheel", 10), ("chapel", 10), ("clock_tower", 10),
+    ("tv_tower", 12), ("triumphal_arch", 10), ("obelisk", 8), ("statue", 8),
+    ("cathedral", 10), ("theatre", 8), ("museum", 8), ("stadium", 6),
+)  # fmt: skip
+MINOR = (("radio_mast", 30), ("windmill", 30), ("water_tower", 25), ("observatory", 15))
 HEIGHT_MM = {
-    "fountain": (5_000, 7_000),
-    "ferris_wheel": (32_000, 42_000),
-    "chapel": (22_000, 30_000),
-    "clock_tower": (26_000, 36_000),
-    "lighthouse": (16_000, 22_000),
-}
-CHANCE = (3, 4)
+    "fountain": (5_000, 7_000), "ferris_wheel": (32_000, 42_000), "chapel": (22_000, 30_000),
+    "clock_tower": (26_000, 36_000), "tv_tower": (70_000, 95_000),
+    "triumphal_arch": (18_000, 24_000), "obelisk": (22_000, 30_000), "statue": (10_000, 14_000),
+    "cathedral": (28_000, 36_000), "theatre": (14_000, 18_000), "museum": (14_000, 20_000),
+    "stadium": (10_000, 14_000), "lighthouse": (16_000, 22_000),
+    "radio_mast": (40_000, 60_000), "windmill": (14_000, 18_000),
+    "water_tower": (18_000, 24_000), "observatory": (10_000, 13_000),
+}  # fmt: skip
+MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
+                 "observatory": 14_000}  # fmt: skip
+MAJOR_CHANCE = (3, 4)
 MIN_BLOCKS = 3
-"""A block landmark needs at least this many blocks, so it never is the whole city."""
+"""A block landmark needs at least this many blocks, unless it is the only landmark."""
 LIGHTHOUSE_CHANCE = (2, 5)
+MINOR_COUNT = (0, 2)
+MARGIN_MM = 4_000
 PLAZA_TREE_INSET_MM = 4_000
+WITH_PLAZA = ("fountain", "ferris_wheel", "clock_tower", "tv_tower", "triumphal_arch",
+              "obelisk", "statue", "museum")  # fmt: skip
 
 
-def plan_landmarks(root: bytes, blocks: list[Block], water: Water) -> tuple[list[dict], list, list]:
-    """Landmarks, and the trees and benches around a block landmark."""
+def _pick(stream: Stream, table) -> str:
+    return table[stream.weighted_index([w for _, w in table])][0]
+
+
+def choose_major(root: bytes, blocks: list[Block], water: Water) -> dict[str, Any] | None:
+    """The major landmark and its block, decided before blocks are planned."""
+    stream = Stream(root, "landmarks")
+    dry = [b for b in blocks if not (water.river and rect_near(water.river, b.rect, BANK_MM))]
+    if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*MAJOR_CHANCE):
+        return None
+    return _major(stream, dry[0])
+
+
+def _major(stream: Stream, block: Block) -> dict[str, Any]:
+    kind = _pick(stream.fork("major-kind"), MAJOR)
+    return {"id": "lm_major", "kind": kind, "block": block.index, "rect": list(block.rect),
+            "height": stream.fork("major-height").between(*HEIGHT_MM[kind])}  # fmt: skip
+
+
+def plaza_dressing(landmark: dict[str, Any], stream: Stream) -> tuple[list, list]:
+    """Trees at the plaza corners and benches facing the centre, for plaza landmarks."""
+    if landmark["kind"] not in WITH_PLAZA:
+        return [], []
+    x0, y0, x1, y1 = landmark["rect"]
+    i = PLAZA_TREE_INSET_MM
+    corners = ((x0 + i, y0 + i), (x1 - i, y0 + i), (x0 + i, y1 - i), (x1 - i, y1 - i))
+    plants = [tree(stream.fork(f"plaza-tree{k}"), x, y) for k, (x, y) in enumerate(corners)]
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    benches = [[cx, y0 + 9_000, 90], [cx, y1 - 9_000, 270], [x0 + 9_000, cy, 0],
+               [x1 - 9_000, cy, 180]]  # fmt: skip
+    return plants, benches
+
+
+def _spot(fill: list[list[int]], size: int, taken: list[Rect], water: Water, stream: Stream):
+    """A free square of `size` in the countryside, clear of water and other landmarks."""
+    need = size + 2 * MARGIN_MM
+    pieces = [p for p in fill if p[2] - p[0] >= need and p[3] - p[1] >= need]
+    for attempt, piece in enumerate(stream.shuffled(pieces) * 3):
+        s = stream.fork(f"spot{attempt}")
+        x = s.between(piece[0] + MARGIN_MM, piece[2] - MARGIN_MM - size)
+        y = s.between(piece[1] + MARGIN_MM, piece[3] - MARGIN_MM - size)
+        rect = (x, y, x + size, y + size)
+        grown = (x - MARGIN_MM, y - MARGIN_MM, x + size + MARGIN_MM, y + size + MARGIN_MM)
+        if any(overlaps(grown, t) for t in taken):
+            continue
+        if water.river and rect_near(water.river, rect, BANK_MM + MARGIN_MM):
+            continue
+        if any(overlaps(rect, w) for w in water.rects):
+            continue
+        return rect
+    return None
+
+
+def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bool) -> list[dict]:
+    """Countryside landmarks and the lighthouse; at least one when there is no major one."""
     stream = Stream(root, "landmarks")
     landmarks: list[dict[str, Any]] = []
-    plants, benches = [], []
-    if len(blocks) >= MIN_BLOCKS and stream.fork("present").chance(*CHANCE):
-        kind = KINDS[stream.fork("kind").weighted_index([w for _, w in KINDS])][0]
-        centre = blocks[0]
-        landmarks.append({"id": "lm_0", "kind": kind, "block": 0, "rect": list(centre.rect),
-                          "height": stream.fork("height").between(*HEIGHT_MM[kind])})  # fmt: skip
-        x0, y0, x1, y1 = centre.rect
-        i = PLAZA_TREE_INSET_MM
-        for k, (x, y) in enumerate(((x0 + i, y0 + i), (x1 - i, y0 + i), (x0 + i, y1 - i),
-                                    (x1 - i, y1 - i))):  # fmt: skip
-            plants.append(tree(stream.fork(f"tree{k}"), x, y))
-        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-        benches += [[cx, y0 + 9_000, 90], [cx, y1 - 9_000, 270], [x0 + 9_000, cy, 0],
-                    [x1 - 9_000, cy, 180]]  # fmt: skip
+    taken: list[Rect] = []
     if water.kind == "sea" and stream.fork("lighthouse").chance(*LIGHTHOUSE_CHANCE):
         p = pier(water)
-        landmarks.append({"id": f"lm_{len(landmarks)}", "kind": "lighthouse", "block": None,
+        landmarks.append({"id": "lm_lighthouse", "kind": "lighthouse", "block": None,
                           "rect": list(p), "side": water.side,
                           "height": stream.fork("lighthouse-height").between(
                               *HEIGHT_MM["lighthouse"])})  # fmt: skip
-    return landmarks, plants, benches
+    count = stream.fork("minor-count").between(*MINOR_COUNT)
+    if not has_major and not landmarks:
+        count = max(count, 1)
+    kinds = stream.fork("minor-kinds")
+    for k in range(count):
+        kind = _pick(kinds, MINOR)
+        rect = _spot(fill, MINOR_SIZE_MM[kind], taken, water, stream.fork(f"minor{k}"))
+        if rect is None:
+            continue
+        taken.append(rect)
+        height = stream.fork(f"minor{k}-height").between(*HEIGHT_MM[kind])
+        landmarks.append({"id": f"lm_minor{k}", "kind": kind, "block": None, "rect": list(rect),
+                          "height": height})  # fmt: skip
+    return landmarks
+
+
+def fallback_major(root: bytes, blocks: list[Block]) -> dict[str, Any]:
+    """When nothing else could be placed, the first block carries a major landmark."""
+    return _major(Stream(root, "landmarks-fallback"), blocks[0])

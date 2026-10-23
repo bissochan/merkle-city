@@ -12,7 +12,7 @@ from typing import Any
 from merkle_city.core.blocks import plan_block
 from merkle_city.core.geometry import Rect, intersection, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
-from merkle_city.core.landmarks import plan_landmarks
+from merkle_city.core.landmarks import choose_major, choose_minor, fallback_major, plaza_dressing
 from merkle_city.core.layout import (
     BLOCK_MM,
     PITCH_MM,
@@ -23,14 +23,15 @@ from merkle_city.core.layout import (
 )
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.props import catalogue
+from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
-from merkle_city.core.streets import plan_streets
+from merkle_city.core.streets import PROFILES, plan_streets
 from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 
-PLAN_VERSION = 7
+PLAN_VERSION = 8
 """Schema of the JSON document."""
-ALGORITHM = "planner/7"
+ALGORITHM = "planner/8"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 22_000
 """Countryside around the outer streets on the diorama slab."""
@@ -39,6 +40,8 @@ SEA_VIEW_MM = 30_000
 MEADOW_SPACING_MM = 7_000
 MEADOW_KEEP = (1, 3)
 MEADOW_BUSHES = (1, 2)
+RIVER_VIEW_MM = 15_000
+"""Countryside kept beyond the river's outermost bend when the slab is widened for it."""
 
 LIT_PERMILLE = {
     "day": {"rowhouse": 0, "walkup": 0, "apartment": 0, "office": 0, "shop": 0},
@@ -54,9 +57,10 @@ def lighting(time_of_day: str) -> dict[str, Any]:
     return {"lit_permille": dict(LIT_PERMILLE[time_of_day]), "lamps_on": time_of_day != "day"}
 
 
-def _site(ground: list[Rect], water: Water, terrain_seed: bytes) -> dict[str, Any]:
+def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
     """The diorama slab: the smallest square around the streets plus a countryside border,
-    widened on a seafront to show the promenade and some sea.
+    widened on a seafront to show the promenade and some sea, and for a river so that
+    it crosses the slab from edge to edge.
 
     Streets, intersections and blocks (`ground`), `water`, `promenade` and `fill`
     tile the slab exactly; canal water inside the street corridors belongs to them.
@@ -66,6 +70,26 @@ def _site(ground: list[Rect], water: Water, terrain_seed: bytes) -> dict[str, An
     y0 = min(r[1] for r in ground) - b
     x1 = max(r[2] for r in ground) + b
     y1 = max(r[3] for r in ground) + b
+    if water.river:
+        # Widen across the flow so the river crosses the slab from edge to edge.
+        river = water.river
+        margin = river.half + RIVER_VIEW_MM
+        for _ in range(2):
+            low, high = (x0, x1) if river.flow == "x" else (y0, y1)
+            cross = [p[1] if river.flow == "x" else p[0] for p in river.points
+                     if low <= (p[0] if river.flow == "x" else p[1]) <= high]  # fmt: skip
+            if river.flow == "x":
+                y0, y1 = min(y0, min(cross) - margin), max(y1, max(cross) + margin)
+            else:
+                x0, x1 = min(x0, min(cross) - margin), max(x1, max(cross) + margin)
+            side = max(x1 - x0, y1 - y0)
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            x0, y0, x1, y1 = (
+                cx - side // 2,
+                cy - side // 2,
+                cx - side // 2 + side,
+                cy - side // 2 + side,
+            )
     reach = SEA_START_MM + SEA_VIEW_MM
     if water.side == "north":
         y1 = max(y1, reach)
@@ -83,23 +107,23 @@ def _site(ground: list[Rect], water: Water, terrain_seed: bytes) -> dict[str, An
     if water.promenade and (c := intersection(rect, water.promenade)):
         promenade = subtract_all(c, ground)
     fill = subtract_all(rect, ground + wet + promenade)
-    meadow = Stream(terrain_seed, "meadow")
-    plants = [
-        plant
-        for piece in fill
-        for plant in scatter(
-            piece,
-            MEADOW_SPACING_MM,
-            MEADOW_KEEP,
-            1_500,
-            meadow.fork(f"{piece[0]},{piece[1]}"),
-            [],
-            MEADOW_BUSHES,
-        )  # fmt: skip
-    ]
-    site = {"rect": list(rect), "water": [list(p) for p in wet],
+    return {"rect": list(rect), "water": [list(p) for p in wet],
             "promenade": [list(p) for p in promenade], "fill": [list(p) for p in fill]}  # fmt: skip
-    return site, plants
+
+
+def _meadow(fill, landmarks, water: Water, terrain_seed: bytes) -> list[list[int]]:
+    """Countryside trees and bushes, clear of landmarks and the river's banks."""
+    meadow = Stream(terrain_seed, "meadow")
+    m = 3_000
+    avoid = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in (lm["rect"] for lm in landmarks)]
+    plants = []
+    for piece in fill:
+        stream = meadow.fork(f"{piece[0]},{piece[1]}")
+        for plant in scatter(piece, MEADOW_SPACING_MM, MEADOW_KEEP, 1_500, stream, avoid,
+                             MEADOW_BUSHES):  # fmt: skip
+            if not (water.river and point_near(water.river, (plant[0], plant[1]), BANK_MM)):
+                plants.append(plant)
+    return plants
 
 
 def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
@@ -109,26 +133,36 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     traits = city_traits(root, terrain_seed)
     water = plan_water(traits["terrain"], terrain_seed)
     city = blocks(leaves)
-    landmarks, plants, benches = plan_landmarks(root, city, water)
-    landmark_blocks = {lm["block"] for lm in landmarks}
+
+    streets = plan_streets([b.cell for b in city], {b.cell: b.ring for b in city}, water,
+                           terrain_seed)  # fmt: skip
+    plants, benches = list(streets["plants"]), list(streets["benches"])
+    ground = [tuple(s["rect"]) for s in streets["streets"]]
+    ground += [tuple(x["rect"]) for x in streets["intersections"]]
+    ground += [b.rect for b in city]
+    site = _site(ground, water)
+
+    # Landmarks: a major one on a block, countryside ones, and always at least one.
+    major = choose_major(root, city, water)
+    landmarks = choose_minor(root, site["fill"], water, major is not None)
+    if major is None and not landmarks:
+        major = fallback_major(root, city)
+    if major:
+        landmarks.insert(0, major)
+        dressing_plants, dressing_benches = plaza_dressing(major, Stream(root, "plaza"))
+        plants += dressing_plants
+        benches += dressing_benches
 
     entries = []
     for block in city:
+        is_landmark = major is not None and block.index == major["block"]
         entry, block_plants, block_benches = plan_block(
-            block, traits["architecture"], traits["palette"], block.index in landmark_blocks
+            block, traits["architecture"], traits["palette"], is_landmark, water.river
         )
         entries.append(entry)
         plants += block_plants
         benches += block_benches
-
-    streets = plan_streets([b.cell for b in city], {b.cell: b.ring for b in city}, water,
-                           terrain_seed)  # fmt: skip
-    plants += streets["trees"]
-    ground = [tuple(s["rect"]) for s in streets["streets"]]
-    ground += [tuple(x["rect"]) for x in streets["intersections"]]
-    ground += [b.rect for b in city]
-    site, meadow = _site(ground, water, terrain_seed)
-    plants += meadow
+    plants += _meadow(site["fill"], landmarks, water, terrain_seed)
 
     return {
         "plan_version": PLAN_VERSION,
@@ -146,12 +180,22 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
             "pitch": PITCH_MM,
             "quay": QUAY_MM,
             "promenade": PROMENADE_MM,
+            "profiles": PROFILES,
         },  # fmt: skip
         "water": {
             "kind": water.kind,
             "line": list(water.line) if water.line else None,
             "side": water.side,
             "rects": [list(r) for r in water.rects],
+            "river": {
+                "flow": water.river.flow,
+                "width": water.river.width,
+                "bends": water.river.bends,
+                "bank": BANK_MM,
+                "points": [list(p) for p in water.river.points],
+            }
+            if water.river
+            else None,
         },
         "site": site,
         "lighting": lighting(traits["time_of_day"]),

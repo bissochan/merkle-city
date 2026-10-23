@@ -12,6 +12,7 @@ from merkle_city.core.buildings import plan_building
 from merkle_city.core.geometry import Rect
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import Block
+from merkle_city.core.river import BANK_MM, River, point_near, rect_near
 from merkle_city.core.rng import Stream
 
 UNIT_MM = 4_000
@@ -82,9 +83,23 @@ def plan_park(block: Block, stream: Stream) -> tuple[dict[str, Any], list, list]
     return park, plants, benches
 
 
-def plan_block(block: Block, architecture: str, palette: dict[str, Any],
-               landmark: bool) -> dict[str, Any]:  # fmt: skip
-    """The block's plan entry plus the plants and benches it adds to the city."""
+def plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
+               river: River | None = None) -> dict[str, Any]:  # fmt: skip
+    """The block's plan entry plus the plants and benches it adds to the city. Nothing is
+    planted, seated or built on the river or its banks."""
+    entry, plants, benches = _plan_block(block, architecture, palette, landmark, river)
+    if river:
+        plants = [p for p in plants if not point_near(river, (p[0], p[1]), BANK_MM)]
+        benches = [b for b in benches if not point_near(river, (b[0], b[1]), BANK_MM)]
+    return entry, plants, benches
+
+
+def _wet(river: River | None, rect) -> bool:
+    return bool(river) and rect_near(river, tuple(rect), BANK_MM)
+
+
+def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
+                river: River | None):  # fmt: skip
     stream = Stream(block.seed, "block")
     entry: dict[str, Any] = {
         "index": block.index,
@@ -97,21 +112,31 @@ def plan_block(block: Block, architecture: str, palette: dict[str, Any],
     }
     if landmark:
         return {**entry, "kind": "landmark", "lots": []}, [], []
-    if block.index > 0 and stream.fork("park").chance(*PARK_CHANCE):
-        park, plants, benches = plan_park(block, stream.fork("park-layout"))
-        return {**entry, "kind": "park", "park": park, "lots": []}, plants, benches
-
     weights = TEMPLATE_WEIGHTS[min(block.ring, 1)]
     template = weights[stream.fork("template").weighted_index([w for _, w in weights])][0]
     transpose = stream.fork("transpose").chance(1, 2)
+    cells = TEMPLATES[template]
+    all_wet = all(_wet(river, _rect(block.rect, cell, transpose)) for cell in cells)
+    if (block.index > 0 and stream.fork("park").chance(*PARK_CHANCE)) or all_wet:
+        park, plants, benches = plan_park(block, stream.fork("park-layout"))
+        if park["pond"] and _wet(river, park["pond"]):
+            park["pond"] = None
+        return {**entry, "kind": "park", "park": park, "lots": []}, plants, benches
+
     colours = stream.fork("colours").shuffled(range(len(palette["walls"])))
     gardens = stream.fork("gardens")
     lots, plants, benches = [], [], []
-    cells = TEMPLATES[template]
     for k, cell in enumerate(cells):
         rect = _rect(block.rect, cell, transpose)
         lot_id = f"b{block.index}_l{k}"
-        if len(cells) >= 3 and gardens.chance(*POCKET_GARDEN) and k < len(cells) - 1:
+        pocket = len(cells) >= 3 and gardens.chance(*POCKET_GARDEN) and k < len(cells) - 1
+        if _wet(river, rect):
+            # A riverside lot: lawn and trees down to the bank.
+            lots.append({"id": lot_id, "use": "garden", "rect": list(rect)})
+            plants += scatter(rect, 5_500, (1, 2), 1_500, gardens.fork(f"river/{lot_id}"), [],
+                              (1, 2))  # fmt: skip
+            continue
+        if pocket:
             lots.append({"id": lot_id, "use": "garden", "rect": list(rect)})
             plants += scatter(rect, 5_000, (1, 2), 1_800, gardens.fork(lot_id), [], (2, 3))
             benches.append(_bench((rect[0] + rect[2]) // 2, rect[1] + 1_500, 90))
