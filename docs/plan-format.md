@@ -99,7 +99,7 @@ from `root`, so any data change changes the mood; terrain comes from
 |---|---|---|
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
-| `fog` | true 1 in 6 (not rendered yet) | root |
+| `fog` | true 1 in 6 | root |
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
 | `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
@@ -221,6 +221,25 @@ the site, which grows with the city.
 of sea, and for a river so that it crosses the slab from edge to edge with 15 m
 of countryside beyond its outermost bend. Streets, intersections and blocks, `site.water`, `site.promenade` and
 `site.fill` (countryside) tile the slab exactly.
+
+## Rendering
+
+The render, not the glb, adds a miniature look the plan does not describe:
+
+- tilt-shift: the orthographic camera has a narrow depth of field focused on the
+  centre of the slab, scaled with the frame, so its near and far edges blur;
+- the film is transparent and the compositor paints the backdrop gradient of the
+  time of day behind it, with stars at night;
+- after dusk, bloom on lit windows, signs, street lights and beacons;
+- `fog`: a light haze over the slab, thicker towards its far side (mist pass);
+- low-poly clouds beside and behind the slab and, except at night, a small flock
+  of birds. Their positions are not random: the n-th number the builder needs is
+  `mix32(seed, n) / 2^32`, the hash used for lit windows, with `seed` the first
+  32 bits of the root, so the same plan always gets the same sky;
+- the `Standard` view transform with the `Medium High Contrast` look.
+
+Clouds, birds and the overlay are added after the glb export, and street lights (real spot
+lights) are not exported.
 
 ## Validation
 

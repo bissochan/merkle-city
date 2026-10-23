@@ -122,12 +122,32 @@ AMBIENT = {
 }
 """World light (colour, strength); the backdrop the camera sees is SKY."""
 SKY = {
-    "day": ((0.80, 0.84, 0.90), (0.95, 0.96, 0.97)),
+    "day": ((0.46, 0.62, 0.84), (0.90, 0.93, 0.96)),
     "dawn": ((0.86, 0.74, 0.72), (0.97, 0.90, 0.86)),
     "sunset": ((0.86, 0.60, 0.48), (0.98, 0.84, 0.70)),
-    "night": ((0.03, 0.04, 0.09), (0.10, 0.12, 0.22)),
+    "night": ((0.006, 0.009, 0.03), (0.05, 0.06, 0.13)),
 }
-"""Backdrop gradient (top, bottom)."""
+"""Backdrop gradient (top, bottom), painted by the compositor behind the transparent render."""
+FOG = {
+    "day": (0.84, 0.87, 0.91),
+    "dawn": (0.90, 0.80, 0.78),
+    "sunset": (0.92, 0.72, 0.60),
+    "night": (0.10, 0.12, 0.22),
+}
+FOG_STRENGTH = (0.06, 0.30)
+"""Haze over the whole slab and added towards its far end, when the city has the `fog` trait."""
+DOF_FSTOP = 2.4
+"""Tilt-shift: depth of field focused on the slab's centre, for a REFERENCE_SCALE frame."""
+REFERENCE_SCALE = 380.0
+GLARE = {"day": None, "dawn": 1.4, "sunset": 1.4, "night": 0.9}
+"""Bloom threshold on lit windows, signs, lamps and beacons; no bloom by day."""
+STARS = 0.035
+"""Share of the night sky's Voronoi cells that hold a visible star."""
+CLOUD = {"day": (0.97, 0.97, 0.98), "dawn": (0.98, 0.88, 0.86), "sunset": (0.99, 0.82, 0.74),
+         "night": (0.42, 0.46, 0.62)}  # fmt: skip
+BIRD = (0.16, 0.16, 0.18)
+VIEW_TRANSFORM, VIEW_LOOK, EXPOSURE = "Standard", "Medium High Contrast", -0.2
+"""A little more contrast than the plain sRGB transform, keeping the palette saturated."""
 OVERLAY_INK = {"day": 0.10, "dawn": 0.10, "sunset": 0.10, "night": 0.75}
 ENGINES = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH", "CYCLES": "CYCLES"}
 FALLBACK = {"EEVEE": "WORKBENCH", "WORKBENCH": "CYCLES"}
@@ -158,15 +178,35 @@ def oklch(colour) -> tuple[float, float, float]:
     return tuple(min(1.0, max(0.0, channel)) for channel in rgb)
 
 
-def window_is_lit(lit_seed: int, index: int, permille: int) -> bool:
-    """murmur3 fmix32 of (lit_seed + index * 0x9E3779B1) mod 2^32, compared per mille."""
-    x = (lit_seed + index * 0x9E3779B1) & 0xFFFFFFFF
+def mix32(seed: int, index: int) -> int:
+    """murmur3 fmix32 of (seed + index * 0x9E3779B1) mod 2^32."""
+    x = (seed + index * 0x9E3779B1) & 0xFFFFFFFF
     x ^= x >> 16
     x = (x * 0x85EBCA6B) & 0xFFFFFFFF
     x ^= x >> 13
     x = (x * 0xC2B2AE35) & 0xFFFFFFFF
     x ^= x >> 16
-    return x % 1000 < permille
+    return x
+
+
+def window_is_lit(lit_seed: int, index: int, permille: int) -> bool:
+    return mix32(lit_seed, index) % 1000 < permille
+
+
+class Dice:
+    """Deterministic numbers for render-only scenery (clouds, birds) from a plan seed:
+    the n-th draw is mix32(seed, n) / 2^32. Not randomness: the same plan gives the same sky."""
+
+    def __init__(self, seed: int) -> None:
+        self.seed, self.index = seed, 0
+
+    def unit(self) -> float:
+        value = mix32(self.seed, self.index) / 2**32
+        self.index += 1
+        return value
+
+    def between(self, low: float, high: float) -> float:
+        return low + (high - low) * self.unit()
 
 
 # ---------------------------------------------------------------------------- primitives
@@ -1501,9 +1541,17 @@ def tallest_point(plan) -> float:
     return max(heights, default=10.0)
 
 
-def fit_camera(plan, camera, rotation: Euler) -> float:
+class Framing:
+    """Where the orthographic camera looks: its scale, and the depth (m from the camera) of
+    the slab's centre and of its farthest point."""
+
+    def __init__(self, scale: float, focus: float, far: float) -> None:
+        self.scale, self.focus, self.far = scale, focus, far
+
+
+def fit_camera(plan, camera, rotation: Euler) -> Framing:
     """Aim the orthographic camera at the whole slab, buildings and strata included,
-    and return the ortho scale that frames it in a 4:3 frame with a small margin."""
+    framing it in a 4:3 frame with a small margin."""
     x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
     low = GROUND_BOTTOM - slab_depth(plan)
     high = tallest_point(plan)
@@ -1514,36 +1562,168 @@ def fit_camera(plan, camera, rotation: Euler) -> float:
     centre = Vector(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(zs) + 100.0))
     camera.rotation_euler = rotation
     camera.location = basis @ centre
-    camera.data.clip_end = (max(zs) - min(zs)) + 200.0
-    return max(max(xs) - min(xs), (max(ys) - min(ys)) / ASPECT) * 1.08
+    camera.data.clip_end = (max(zs) - min(zs)) + 400.0
+    middle = basis.transposed() @ Vector(((x0 + x1) / 2, (y0 + y1) / 2, 0.0))
+    scale = max(max(xs) - min(xs), (max(ys) - min(ys)) / ASPECT) * 1.08
+    return Framing(scale, centre.z - middle.z, centre.z - min(zs))
 
 
 def set_background(scene, time_of_day: str) -> None:
-    """Lighting from a flat sky; camera rays see a soft vertical gradient."""
-    top, bottom = SKY[time_of_day]
+    """Lighting from a flat sky. The camera sees nothing of it: the film is transparent
+    and the compositor paints the backdrop (see `compositor`)."""
     world = bpy.data.worlds.get("World") or bpy.data.worlds.new("World")
     scene.world = world
-    tree = node_tree(world)
-    nodes, links = tree.nodes, tree.links
     ambient, strength = AMBIENT[time_of_day]
-    lighting = nodes["Background"]
+    lighting = node_tree(world).nodes["Background"]
     lighting.inputs["Color"].default_value = (*ambient, 1.0)
     lighting.inputs["Strength"].default_value = strength
-    coords = nodes.new("ShaderNodeTexCoord")
+
+
+def by_id(sockets, identifier: str):
+    """A node socket by identifier: Mix nodes repeat names such as "A" for each data type."""
+    return next(socket for socket in sockets if socket.identifier == identifier)
+
+
+def compositor(scene, plan, framing: Framing) -> None:
+    """Backdrop gradient (with stars at night) behind the transparent render, haze on the
+    far side of the slab for foggy cities, and bloom on lights after dusk."""
+    time_of_day = plan["traits"]["time_of_day"]
+    fog = plan["traits"]["fog"]
+    if fog:
+        scene.view_layers[0].use_pass_mist = True
+        mist = scene.world.mist_settings
+        reach = framing.far - framing.focus
+        mist.start, mist.depth, mist.falloff = framing.focus - reach * 0.2, reach * 1.2, "LINEAR"
+    tree = bpy.data.node_groups.new("compositor", "CompositorNodeTree")
+    scene.compositing_node_group = tree
+    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    nodes, links = tree.nodes, tree.links
+
+    def node(kind: str, **inputs):
+        new = nodes.new(kind)
+        for name, value in inputs.items():
+            new.inputs[name].default_value = value
+        return new
+
+    def maths(operation: str, *operands):
+        new = nodes.new("ShaderNodeMath")
+        new.operation = operation
+        for socket, value in zip(new.inputs, operands, strict=False):
+            if isinstance(value, float):
+                socket.default_value = value
+            else:
+                links.new(value, socket)
+        return new.outputs[0]
+
+    render = nodes.new("CompositorNodeRLayers")
+    coords = nodes.new("CompositorNodeImageCoordinates")
+    links.new(render.outputs["Image"], coords.inputs["Image"])
     split = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(coords.outputs["Normalized"], split.inputs["Vector"])
+    top, bottom = SKY[time_of_day]
     ramp = nodes.new("ShaderNodeValToRGB")
     ramp.color_ramp.elements[0].color = (*bottom, 1.0)
     ramp.color_ramp.elements[1].color = (*top, 1.0)
-    backdrop = nodes.new("ShaderNodeBackground")
-    path = nodes.new("ShaderNodeLightPath")
-    mix = nodes.new("ShaderNodeMixShader")
-    links.new(coords.outputs["Window"], split.inputs["Vector"])
     links.new(split.outputs["Y"], ramp.inputs["Fac"])
-    links.new(ramp.outputs["Color"], backdrop.inputs["Color"])
-    links.new(path.outputs["Is Camera Ray"], mix.inputs["Fac"])
-    links.new(lighting.outputs["Background"], mix.inputs[1])
-    links.new(backdrop.outputs["Background"], mix.inputs[2])
-    links.new(mix.outputs["Shader"], nodes["World Output"].inputs["Surface"])
+    sky = ramp.outputs["Color"]
+    if time_of_day == "night":
+        # Stars: a few Voronoi cells, picked by their random colour, hold a small dot.
+        cells = node("ShaderNodeTexVoronoi", Scale=90.0)
+        cells.voronoi_dimensions = "2D"
+        links.new(coords.outputs["Uniform"], cells.inputs["Vector"])
+        tint = nodes.new("ShaderNodeSeparateXYZ")
+        links.new(cells.outputs["Color"], tint.inputs["Vector"])
+        dot = node("ShaderNodeMapRange", **{"From Max": 0.07, "To Min": 1.0, "To Max": 0.0})
+        links.new(cells.outputs["Distance"], dot.inputs["Value"])
+        star = maths("MULTIPLY", dot.outputs["Result"],
+                     maths("LESS_THAN", tint.outputs["X"], STARS))  # fmt: skip
+        star = maths("MULTIPLY", star, maths("MULTIPLY_ADD", tint.outputs["Y"], 2.5, 0.5))
+        star = maths("MULTIPLY", star, split.outputs["Y"])
+        add = nodes.new("ShaderNodeMix")
+        add.data_type, add.blend_type = "RGBA", "ADD"
+        by_id(add.inputs, "Factor_Float").default_value = 1.0
+        links.new(sky, by_id(add.inputs, "A_Color"))
+        links.new(star, by_id(add.inputs, "B_Color"))
+        sky = by_id(add.outputs, "Result_Color")
+    over = nodes.new("CompositorNodeAlphaOver")
+    links.new(sky, over.inputs["Background"])
+    links.new(render.outputs["Image"], over.inputs["Foreground"])
+    image = over.outputs["Image"]
+    if fog and "Mist" in render.outputs:
+        blend = nodes.new("ShaderNodeMix")
+        blend.data_type = "RGBA"
+        by_id(blend.inputs, "B_Color").default_value = (*FOG[time_of_day], 1.0)
+        haze = maths("MULTIPLY_ADD", render.outputs["Mist"], FOG_STRENGTH[1], FOG_STRENGTH[0])
+        haze = maths("MULTIPLY", haze, render.outputs["Alpha"])
+        links.new(haze, by_id(blend.inputs, "Factor_Float"))
+        links.new(image, by_id(blend.inputs, "A_Color"))
+        image = by_id(blend.outputs, "Result_Color")
+    threshold = GLARE[time_of_day]
+    if threshold is not None and plan["lighting"]["lamps_on"]:
+        glare = node("CompositorNodeGlare", Type="Bloom", Quality="High", Threshold=threshold,
+                     Strength=1.0, Size=0.7)  # fmt: skip
+        links.new(image, glare.inputs["Image"])
+        image = glare.outputs["Image"]
+    output = nodes.new("NodeGroupOutput")
+    links.new(image, output.inputs[0])
+
+
+def add_sky(plan, materials) -> None:
+    """Low-poly clouds around the far side of the slab, and a small flock of birds except at
+    night. Render only: added after the glb export. Positions come from the root (`Dice`)."""
+    scene = bpy.context.scene
+    time_of_day = plan["traits"]["time_of_day"]
+    dice = Dice(int(plan["root"][:8], 16))
+    x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
+    cx, cy, side = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0
+    look = scene.camera.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
+    away = Vector((look.x, look.y)).normalized()
+    high = tallest_point(plan)
+    sky = bpy.data.collections.new("sky")
+    scene.collection.children.link(sky)
+    bm, layer = new_bmesh()
+    colour = CLOUD[time_of_day]
+    wanted, placed = (3 if time_of_day == "night" else 5), 0
+    for _ in range(40):
+        angle = dice.between(0, 2 * math.pi)
+        direction = Vector((math.cos(angle), math.sin(angle)))
+        if direction.dot(away) < -0.3:
+            continue  # in front of the city, a cloud would hide the streets
+        radius = side * dice.between(0.55, 0.75)
+        x, y = cx + direction.x * radius, cy + direction.y * radius
+        z = dice.between(0.5, 0.9) * high + 12.0
+        size = dice.between(6.0, 10.0) * side / 300
+        # A big puff in the middle and smaller ones around it, flat at the bottom.
+        for k in range(4 + int(dice.unit() * 3)):
+            turn, reach = dice.between(0, 2 * math.pi), (0.0 if k == 0 else dice.between(0.7, 1.3))
+            r = size * (1.0 if k == 0 else dice.between(0.5, 0.8))
+            px, py = x + math.cos(turn) * reach * size, y + math.sin(turn) * reach * size
+            add_blob(bm, layer, (px, py), z - r * 0.25, z + r * 0.95, r, 7, colour)
+        placed += 1
+        if placed == wanted:
+            break
+    new_object("clouds", bm, materials, sky).visible_shadow = False
+    if time_of_day == "night":
+        return
+    bm, layer = new_bmesh()
+    span = 2.4 * side / 300
+    reach = side * dice.between(0.05, 0.25)
+    bx = cx + away.x * reach + dice.between(-0.15, 0.15) * side
+    by = cy + away.y * reach + dice.between(-0.15, 0.15) * side
+    bz = high * 0.7 + 14.0
+    heading = math.atan2(away.y, away.x) + dice.between(-1.2, 1.2)
+    fx, fy = math.cos(heading), math.sin(heading)
+    for _ in range(5 + int(dice.unit() * 4)):
+        x = bx + dice.between(-1, 1) * span * 6
+        y = by + dice.between(-1, 1) * span * 6
+        z = bz + dice.between(-1, 1) * span * 3
+        flap = dice.between(0.15, 0.6) * span
+        for wing in (-1, 1):
+            wx, wy = -fy * wing * span, fx * wing * span
+            add_face(bm, layer, ((x + fx * span * 0.3, y + fy * span * 0.3, z),
+                                 (x - fx * span * 0.2, y - fy * span * 0.2, z),
+                                 (x + wx, y + wy, z + flap)), BIRD)  # fmt: skip
+    new_object("birds", bm, materials, sky).visible_shadow = False
 
 
 def use_engine(scene, engine: str) -> None:
@@ -1558,7 +1738,7 @@ def use_engine(scene, engine: str) -> None:
         scene.eevee.use_fast_gi = True
 
 
-def setup_scene(plan, engine: str, resolution: int) -> None:
+def setup_scene(plan, engine: str, resolution: int) -> Framing:
     scene = bpy.context.scene
     time_of_day = plan["traits"]["time_of_day"]
     set_background(scene, time_of_day)
@@ -1573,9 +1753,12 @@ def setup_scene(plan, engine: str, resolution: int) -> None:
     camera_data = bpy.data.cameras.new("camera")
     camera_data.type = "ORTHO"
     camera = bpy.data.objects.new("camera", camera_data)
-    camera_data.ortho_scale = fit_camera(
-        plan, camera, Euler((math.radians(58), 0, math.radians(45)))
-    )
+    framing = fit_camera(plan, camera, Euler((math.radians(58), 0, math.radians(45))))
+    camera_data.ortho_scale = framing.scale
+    # Tilt-shift: a narrow depth of field on the slab's centre blurs its near and far edges.
+    camera_data.dof.use_dof = True
+    camera_data.dof.focus_distance = framing.focus
+    camera_data.dof.aperture_fstop = DOF_FSTOP * framing.scale / REFERENCE_SCALE
     scene.collection.objects.link(camera)
     scene.camera = camera
 
@@ -1583,14 +1766,21 @@ def setup_scene(plan, engine: str, resolution: int) -> None:
     scene.render.resolution_x = resolution
     scene.render.resolution_y = round(resolution * ASPECT)
     scene.render.image_settings.file_format = "PNG"
-    scene.view_settings.view_transform = "Standard"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.film_transparent = True
+    scene.view_settings.view_transform = VIEW_TRANSFORM
+    scene.view_settings.look, scene.view_settings.exposure = VIEW_LOOK, EXPOSURE
     scene.display.shading.color_type = "VERTEX"
     scene["merkle_root"] = plan["root"]
+    compositor(scene, plan, framing)
+    return framing
 
 
-def add_overlay(plan) -> None:
+def add_overlay(plan, framing: Framing) -> None:
     """Root and size in small monospace type at the bottom left of the frame. Added after
-    the glb export, so it appears only in the render and the .blend."""
+    the glb export, so it appears only in the render and the .blend. It stands at the focus
+    distance, where the depth of field keeps it sharp; that corner of the frame shows
+    only sky, so nothing hides it."""
     scene = bpy.context.scene
     camera = scene.camera
     width = camera.data.ortho_scale
@@ -1615,7 +1805,8 @@ def add_overlay(plan) -> None:
     text.parent = camera
     margin = width * 0.03
     text.matrix_parent_inverse = Matrix.Identity(4)
-    text.location = (-width / 2 + margin, -height / 2 + margin + curve.size * 1.3, -1.0)
+    text.location = (-width / 2 + margin, -height / 2 + margin + curve.size * 1.3,
+                     -framing.focus)  # fmt: skip
     scene.collection.objects.link(text)
 
 
@@ -1660,7 +1851,7 @@ def main(argv: list[str]) -> None:
     carved += build_blocks(plan, materials, collection)
     build_water(plan, materials, collection, carved)
     build_props(plan, materials, collection)
-    setup_scene(plan, args.engine, args.resolution)
+    framing = setup_scene(plan, args.engine, args.resolution)
     if args.plan_hash:
         bpy.context.scene["plan_hash"] = args.plan_hash
     started = timing("geometry", started)
@@ -1680,8 +1871,9 @@ def main(argv: list[str]) -> None:
         export_draco_color_quantization=8,
     )
     started = timing("export_glb", started)
+    add_sky(plan, materials)
     if not args.no_overlay:
-        add_overlay(plan)
+        add_overlay(plan, framing)
     bpy.ops.wm.save_as_mainfile(filepath=str(args.out / "city.blend"), check_existing=False)
     started = timing("save_blend", started)
     used = render(args.out / "city.png", args.engine)

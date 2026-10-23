@@ -86,7 +86,8 @@ def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
     assert b"KHR_draco_mesh_compression" in draco
     assert b"KHR_draco_mesh_compression" not in plain
     assert len(draco) * 3 < len(plain)
-    assert b'"overlay"' not in draco  # the overlay text lives only in the render and .blend
+    # The overlay text, clouds and birds live only in the render and the .blend.
+    assert b'"overlay"' not in draco and b'"clouds"' not in draco and b'"birds"' not in draco
 
 
 MAJOR_KINDS = [kind for kind, _ in MAJOR]
