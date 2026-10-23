@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any
 
+from merkle_city.core.district import build_district
 from merkle_city.core.layout import (
     AVENUE_WIDTH_MM,
     NEIGHBOURHOOD_SIZE_MM,
@@ -16,24 +17,27 @@ from merkle_city.core.layout import (
     neighbourhoods,
 )
 from merkle_city.core.merkle import merkle_root
+from merkle_city.core.traits import city_traits
 
-PLAN_VERSION = 1
+PLAN_VERSION = 2
 """Schema of the JSON document."""
-ALGORITHM = "planner/1"
+ALGORITHM = "planner/2"
 """Bump whenever the same leaves would produce a different plan."""
 
 
 def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     """Plan for already-hashed leaves in dataset order."""
     blocks = neighbourhoods(leaves)
+    root = merkle_root(leaves)
     return {
         "plan_version": PLAN_VERSION,
         "algorithm": ALGORITHM,
         "units": "mm",
-        "root": merkle_root(leaves).hex(),
+        "root": root.hex(),
         "leaf_count": len(leaves),
         "block_size": block_size(len(leaves)),
         "terrain_seed": leaves[0].hex(),
+        "traits": city_traits(root, leaves[0]),
         "neighbourhood_size": NEIGHBOURHOOD_SIZE_MM,
         "avenue_width": AVENUE_WIDTH_MM,
         "bounds": {
@@ -50,6 +54,7 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
                 "ring": n.ring,
                 "min": list(n.min_mm),
                 "max": list(n.max_mm),
+                **build_district(n),
             }
             for n in blocks
         ],

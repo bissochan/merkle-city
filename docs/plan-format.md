@@ -1,4 +1,4 @@
-# City plan format (plan_version 1, planner/1)
+# City plan format (plan_version 2, planner/2)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -31,6 +31,51 @@ the canonical form.
 - Cells are `neighbourhood_size` square, centred on `cell × (neighbourhood_size + avenue_width)`,
   so neighbouring cells are separated by one avenue.
 
+## Traits
+
+City-wide traits drawn from weighted tables (weights in `core/traits.py`).
+Atmosphere comes from `root`, so any data change changes the mood; terrain
+comes from `terrain_seed`, so appending data keeps the land.
+
+| trait | values (weight) | seeded by |
+|---|---|---|
+| `time_of_day` | day 50, sunset 20, dawn 15, night 15 | root |
+| `season` | spring 30, summer 30, autumn 25, winter 15 | root |
+| `fog` | true 1 in 5 | root |
+| `architecture` | modern 40, classic 35, mixed 25 | root |
+| `palette.scheme` | analogous 40, complementary 30, triadic 20, monochrome 10 | root |
+| `terrain` | inland 40, river 35, coast 25 | terrain_seed |
+
+`palette.oklch` maps the roles `wall_a`, `wall_b`, `wall_c`, `roof`, `accent`,
+`ground` to `[L, C, H]`: lightness and chroma in thousandths of OKLCH, hue in degrees.
+Water geometry for `river` and `coast` is not planned yet.
+
+## Districts
+
+Each neighbourhood is filled from its own seed:
+
+- `zone` by ring: 0 centre, 1 mixed, 2–3 residential, 4+ green.
+- `regularity` 0–100: how far street cuts may move from the middle of a block.
+- Streets: the cell is cut recursively across its longer side until blocks are
+  at most 80 × 160 m; blocks are never thinner than 30 m. Cuts are 12 m
+  `street`s; from depth 2 in centre and mixed zones they are 6 m pedestrian
+  `lane`s. Every cut spans its whole parent, so streets end on another street
+  or an avenue and the network is connected.
+- Lots: a block is split into one strip (short side under 40 m) or two strips
+  along its long side, each cut into lots of zone-dependent width (centre
+  25–40 m, mixed 18–30 m, residential 14–22 m, green 30–60 m). Every lot faces
+  the block edge, which is a street, a lane or an avenue.
+- `use`: `build` in built zones and `field` in the green belt, with a 1 in 10
+  per-lot exception (`park` in built zones, `build` in the green belt).
+  Neighbourhoods in rings 0–1 turn the block nearest their centre into one
+  `plaza`; every 4th neighbourhood (`index % 4 == 3`) turns its largest
+  remaining block into one `park`.
+- Ids are stable and double as Blender object names: `qNN_sNN` (street),
+  `qNN_bNN` (block), `qNN_bNN_lNN` (lot).
+
+Tests check that streets and blocks tile the cell exactly, that every block
+side borders a road, and that lots tile their block and face its edge.
+
 ## Fields
 
 | field | meaning |
@@ -46,4 +91,9 @@ the canonical form.
 | `neighbourhoods[].complete` | false only for a short trailing block |
 | `neighbourhoods[].seed` | block subtree root (hex) |
 | `neighbourhoods[].cell`, `ring` | spiral cell and its ring |
+| `traits` | see "Traits" |
 | `neighbourhoods[].min`, `max` | cell extent in mm |
+| `neighbourhoods[].zone`, `regularity` | see "Districts" |
+| `neighbourhoods[].streets[]` | `id`, `kind` (`street` or `lane`), `rect` `[x0, y0, x1, y1]` |
+| `neighbourhoods[].blocks[]` | `id`, `rect` |
+| `neighbourhoods[].lots[]` | `id`, `block` id, `use`, `rect` |
