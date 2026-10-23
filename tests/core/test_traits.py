@@ -2,7 +2,7 @@ from collections import Counter
 from hashlib import sha256
 
 from merkle_city.core.blocks import TEMPLATES
-from merkle_city.core.traits import PALETTES, TIME_OF_DAY, city_traits
+from merkle_city.core.traits import PALETTES, TIME_OF_DAY, VIEW, city_traits
 
 
 def seed(i: int) -> bytes:
@@ -41,3 +41,8 @@ def test_palettes_are_integer_oklch_with_enough_distinct_walls():
 def test_every_palette_is_reachable():
     names = {city_traits(seed(i), seed(0))["palette"]["name"] for i in range(300)}
     assert names == set(PALETTES)
+
+
+def test_every_view_is_reachable():
+    views = {city_traits(seed(i), seed(0))["view"] for i in range(200)}
+    assert views == {name for name, _ in VIEW}

@@ -133,3 +133,24 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Fiume naturale con al massimo 5 curve (anse alternate), largo 10–16 m, scavato nel terreno; i lotti sull'acqua diventano giardini, isolati interamente bagnati diventano parchi, ponti dove le strade lo attraversano. Il canale resta come variante rara.
 - Catalogo di landmark ampliato: 12 grandi sull'isolato (fontana, torre TV, ruota panoramica, chiesetta, torre dell'orologio, arco di trionfo, cattedrale, obelisco, statua, teatro, museo, stadio) e 4 in campagna (traliccio radio, mulino, serbatoio d'acqua, osservatorio), più il faro. Dalla root, **almeno uno per città**.
 - Blender gira con un solo thread: lo scavo booleano del fiume altrimenti produce mesh diverse a ogni esecuzione e il glb non sarebbe deterministico.
+
+## Migliorie visive (planner/9–12)
+
+- Resa "miniatura", solo nel render: profondità di campo stretta sul centro della zolla
+  (tilt-shift, anche in ortografica), bloom notturno dal compositor, foschia per il tratto
+  `fog` (mist pass), nuvole lowpoly e uccelli posizionati in modo deterministico dalla
+  root, cielo stellato di notte, look `Medium High Contrast` sul transform `Standard`
+  (AgX desatura troppo la palette). Film trasparente: lo sfondo lo dipinge il compositor.
+- Vita in strada e sull'acqua (planner/9): semafori, fermate bus, idranti, dehors davanti
+  ai negozi nel colore dell'insegna, chioschi, fioriere, biciclette; moli, barche a remi,
+  barche a vela, traghetto, anatre; schiuma lungo le rive e acqua lucida (terzo
+  materiale). Niente persone. Ingombri a cerchi interi, controllati dal validatore.
+- Terreno (planner/10): colline morbide sul bordo di campagna (30 m), città, acqua e
+  landmark in piano; griglia di altezze intere nel piano; argini del fiume inclinati
+  (taglio booleano a trapezio); il taglio della zolla segue il rilievo con gli strati.
+- Edifici (planner/11): piante a L/U con ali più basse, torri d'angolo con cupoletta,
+  mansarde e tetti a padiglione, terrazze, pannelli solari, serre, orti, facciate
+  bicolori e murales. La volumetria dipende solo dal seme dell'isolato, lo stile dalla
+  root.
+- Inquadratura (planner/12): camera adattata alla geometria reale (margine 4 %) e
+  vista dalla root tra quattro angoli (tratto `view`).

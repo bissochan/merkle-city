@@ -1,4 +1,4 @@
-# City plan format (plan_version 11, planner/11)
+# City plan format (plan_version 12, planner/12)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -107,6 +107,7 @@ from `root`, so any data change changes the mood; terrain comes from
 | `fog` | true 1 in 6 | root |
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
+| `view` | southeast, southwest, northwest, northeast, 25 each | root |
 | `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
@@ -327,6 +328,12 @@ hills above them, flatter the deeper they lie, down to a flat bottom.
 
 ## Rendering
 
+The camera is orthographic, tilted 58° from the vertical and turned to look
+from the corner of the slab that `view` names; the sun turns with it, so every
+view is lit alike. The frame fits the slab's rim over the hills, its bottom
+corners and the tops of every building volume (plus 5 m for roofs) and landmark,
+with a 4 % margin, so little sky is left above the city.
+
 The render, not the glb, adds a miniature look the plan does not describe:
 
 - tilt-shift: the orthographic camera has a narrow depth of field focused on the
@@ -335,8 +342,9 @@ The render, not the glb, adds a miniature look the plan does not describe:
   time of day behind it, with stars at night;
 - after dusk, bloom on lit windows, signs, street lights and beacons;
 - `fog`: a light haze over the slab, thicker towards its far side (mist pass);
-- low-poly clouds beside and behind the slab and, except at night, a small flock
-  of birds. Their positions are not random: the n-th number the builder needs is
+- low-poly clouds in the upper corners of the frame, far behind the slab and
+  clear of its silhouette, and, except at night, a small flock of birds above
+  the city. Their positions are not random: the n-th number the builder needs is
   `mix32(seed, n) / 2^32`, the hash used for lit windows, with `seed` the first
   32 bits of the root, so the same plan always gets the same sky;
 - the `Standard` view transform with the `Medium High Contrast` look;

@@ -15,17 +15,17 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # (count, first leaf index) -> plan hash. Nine leaves from 0, 1, 3 and 5 give a canal,
 # a seafront, a three-bend river and an inland city.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "2166d447bbb6ca34e42f04ee6bd3a284b382fd921928d577a21a1ec50f38decd",
-    (9, 0): "b4ec943464df30e593d529190c8230afa71eb8ee35aeba946b053d0124d364f4",
-    (9, 1): "09f65161e66bf5fd651d70331db7405f30c1d620eda208f464d357e6a3681a53",
-    (9, 3): "0d303a6c8e247839000cf577fd5d81fe78687e0d3bad43c0ef950be6960b2504",
-    (9, 5): "fdf3bbba62e7b1a165cc813803dd3d5af49f7b99aeeda28fbac0f8336b93eaed",
+    (1, 0): "67e8f0db580724a39e5ab569400420141656252d03638192ec5a7e69912c5af7",
+    (9, 0): "a2ca365ea030189ea184ba14cec39988a5bdf295b299fe860f389146744b8d0f",
+    (9, 1): "02eec909f78fd47863008843ad99814f35d99b8cdbe086fff32bf71fdff6d58c",
+    (9, 3): "77a872a66442490d7be98b0872ff307c4280407682f171e385947ca46174d34c",
+    (9, 5): "59a9cc67fd8260a87acd707fe3bb6d3291637e454b328fd974a57f5f2e565b2f",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (11, "planner/11")
+    assert (PLAN_VERSION, ALGORITHM) == (12, "planner/12")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 

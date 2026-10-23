@@ -15,6 +15,8 @@ SEASON = (("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15))
 ARCHITECTURE = (("modern", 35), ("classic", 40), ("mixed", 25))
 TERRAIN = (("inland", 30), ("river", 35), ("canal", 15), ("seafront", 20))
 FOG_CHANCE = (1, 6)
+VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
+"""The corner of the slab the camera looks from."""
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,
 # balconies), roof, trim (window frames, cornices: light then dark).
@@ -84,5 +86,6 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
         "fog": atmosphere.fork("fog").chance(*FOG_CHANCE),
         "architecture": _pick(atmosphere.fork("architecture"), ARCHITECTURE),
         "palette": palette(_pick(atmosphere.fork("palette"), PALETTE_WEIGHTS)),
+        "view": _pick(atmosphere.fork("view"), VIEW),
         "terrain": _pick(Stream(terrain_seed, "terrain"), TERRAIN),
     }

@@ -163,6 +163,12 @@ FALLBACK = {"EEVEE": "WORKBENCH", "WORKBENCH": "CYCLES"}
 CYCLES_SAMPLES = 16
 ASPECT = 3 / 4
 """Render height over width."""
+CAMERA_TILT = 58
+VIEW_YAW = {"southeast": 45, "northeast": 135, "northwest": 225, "southwest": 315}
+"""Camera heading (degrees about z) for each `view` trait: the corner it looks from."""
+FRAME_MARGIN = 1.04
+ROOF_ALLOWANCE = 5.0
+"""Height (m) above a volume's top that roofs, caps and props may reach."""
 
 
 def timing(phase: str, started: float) -> float:
@@ -2129,14 +2135,28 @@ def clear_scene() -> None:
             collection.remove(item)
 
 
-def tallest_point(plan) -> float:
-    heights = [lm["height"] * MM + CURB for lm in plan["landmarks"]]
+def frame_points(plan) -> list[Vector]:
+    """Points the frame must hold: the slab's top rim over the hills and its bottom
+    corners, and the top corners of every building volume and landmark."""
+    relief = Relief(plan)
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    bottom = GROUND_BOTTOM - slab_depth(plan)
+    points = [Vector((x * MM, y * MM, bottom)) for x in (x0, x1) for y in (y0, y1)]
+    step = relief.step
+    rim = [(x, y) for x in range(x0, x1 + 1, step) for y in (y0, y1)]
+    rim += [(x, y) for y in range(y0, y1 + 1, step) for x in (x0, x1)]
+    points += [Vector((x * MM, y * MM, 0.1 + relief.at(x, y))) for x, y in rim]
     for entry in plan["blocks"]:
         for lot in entry["lots"]:
-            if lot["use"] == "build":
-                b = lot["building"]
-                heights.append(b["tiers"][-1]["z"][1] * MM + CURB + 6.0)
-    return max(heights, default=10.0)
+            for tier in lot["building"]["tiers"] if lot["use"] == "build" else ():
+                rx0, ry0, rx1, ry1 = rect_m(tier["rect"])
+                z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
+                points += [Vector((x, y, z)) for x in (rx0, rx1) for y in (ry0, ry1)]
+    for lm in plan["landmarks"]:
+        lx0, ly0, lx1, ly1 = rect_m(lm["rect"])
+        z = CURB + lm["height"] * MM
+        points += [Vector((x, y, z)) for x in (lx0, lx1) for y in (ly0, ly1)]
+    return points
 
 
 class Framing:
@@ -2148,21 +2168,18 @@ class Framing:
 
 
 def fit_camera(plan, camera, rotation: Euler) -> Framing:
-    """Aim the orthographic camera at the whole slab, buildings and strata included,
-    framing it in a 4:3 frame with a small margin."""
+    """Aim the orthographic camera at the slab, its hills, buildings and strata, framing
+    them in a 4:3 frame with a narrow margin."""
     x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
-    low = GROUND_BOTTOM - slab_depth(plan)
-    high = tallest_point(plan)
-    corners = [Vector((x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (low, high)]
     basis = rotation.to_matrix()
-    local = [basis.transposed() @ corner for corner in corners]
+    local = [basis.transposed() @ point for point in frame_points(plan)]
     xs, ys, zs = ([point[i] for point in local] for i in range(3))
     centre = Vector(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, max(zs) + 100.0))
     camera.rotation_euler = rotation
     camera.location = basis @ centre
     camera.data.clip_end = (max(zs) - min(zs)) + 400.0
     middle = basis.transposed() @ Vector(((x0 + x1) / 2, (y0 + y1) / 2, 0.0))
-    scale = max(max(xs) - min(xs), (max(ys) - min(ys)) / ASPECT) * 1.08
+    scale = max(max(xs) - min(xs), (max(ys) - min(ys)) / ASPECT) * FRAME_MARGIN
     return Framing(scale, centre.z - middle.z, centre.z - min(zs))
 
 
@@ -2266,55 +2283,68 @@ def compositor(scene, plan, framing: Framing) -> None:
     links.new(image, output.inputs[0])
 
 
-def add_sky(plan, materials) -> None:
-    """Low-poly clouds around the far side of the slab, and a small flock of birds except at
-    night. Render only: added after the glb export. Positions come from the root (`Dice`)."""
+def add_sky(plan, materials, framing: Framing) -> None:
+    """Low-poly clouds in the upper corners of the frame, far behind the slab, and a small
+    flock of birds above the city except at night. Placed in the camera's frame, so they
+    suit any view. Render only: added after the glb export. Positions come from the root
+    through `Dice`."""
     scene = bpy.context.scene
     time_of_day = plan["traits"]["time_of_day"]
     dice = Dice(int(plan["root"][:8], 16))
-    x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
-    cx, cy, side = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0
-    look = scene.camera.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))
-    away = Vector((look.x, look.y)).normalized()
-    high = tallest_point(plan)
+    camera = scene.camera.matrix_world
+    scale = framing.scale
+
+    def at(u: float, v: float, depth: float) -> Vector:
+        return camera @ Vector(((u - 0.5) * scale, (v - 0.5) * scale * ASPECT, -depth))
+
+    # The slab and city as seen on screen: clouds stay clear of them, since the blur of
+    # anything far bleeds over what stands in front of it.
+    inverse = camera.inverted()
+    seen = [inverse @ point for point in frame_points(plan)]
+    seen = [(p.x / scale + 0.5, p.y / (scale * ASPECT) + 0.5) for p in seen]
+
+    def clear(u: float, v: float, reach: float) -> bool:
+        return all(pv < v - reach * 1.4 - 0.03 for pu, pv in seen if abs(pu - u) < reach + 0.04)
+
     sky = bpy.data.collections.new("sky")
     scene.collection.children.link(sky)
     bm, layer = new_bmesh()
     colour = CLOUD[time_of_day]
-    wanted, placed = (3 if time_of_day == "night" else 5), 0
-    for _ in range(40):
-        angle = dice.between(0, 2 * math.pi)
-        direction = Vector((math.cos(angle), math.sin(angle)))
-        if direction.dot(away) < -0.3:
-            continue  # in front of the city, a cloud would hide the streets
-        radius = side * dice.between(0.55, 0.75)
-        x, y = cx + direction.x * radius, cy + direction.y * radius
-        z = dice.between(0.5, 0.9) * high + 12.0
-        size = dice.between(6.0, 10.0) * side / 300
+    placed: list[tuple[float, float]] = []
+    wanted = 3 if time_of_day == "night" else 5
+    for _ in range(80):
+        left = len(placed) % 2 == 0
+        u = dice.between(0.04, 0.32) if left else dice.between(0.68, 0.96)
+        v = dice.between(0.6, 0.94)
+        size = scale * dice.between(0.022, 0.036)
+        reach = 2.2 * size / scale
+        if not clear(u, v, reach) or v + reach * 1.4 > 0.99 or not reach < u < 1 - reach:
+            continue
+        if any(abs(u - pu) < 0.14 and abs(v - pv) < 0.1 for pu, pv in placed):
+            continue
+        placed.append((u, v))
+        centre = at(u, v, framing.far + 20.0)
         # A big puff in the middle and smaller ones around it, flat at the bottom.
         for k in range(4 + int(dice.unit() * 3)):
             turn, reach = dice.between(0, 2 * math.pi), (0.0 if k == 0 else dice.between(0.7, 1.3))
             r = size * (1.0 if k == 0 else dice.between(0.5, 0.8))
-            px, py = x + math.cos(turn) * reach * size, y + math.sin(turn) * reach * size
-            add_blob(bm, layer, (px, py), z - r * 0.25, z + r * 0.95, r, 7, colour)
-        placed += 1
-        if placed == wanted:
+            px = centre.x + math.cos(turn) * reach * size
+            py = centre.y + math.sin(turn) * reach * size
+            add_blob(bm, layer, (px, py), centre.z - r * 0.25, centre.z + r * 0.95, r, 7, colour)
+        if len(placed) == wanted:
             break
     new_object("clouds", bm, materials, sky).visible_shadow = False
     if time_of_day == "night":
         return
     bm, layer = new_bmesh()
-    span = 2.4 * side / 300
-    reach = side * dice.between(0.05, 0.25)
-    bx = cx + away.x * reach + dice.between(-0.15, 0.15) * side
-    by = cy + away.y * reach + dice.between(-0.15, 0.15) * side
-    bz = high * 0.7 + 14.0
-    heading = math.atan2(away.y, away.x) + dice.between(-1.2, 1.2)
+    span = scale * 0.0055
+    flock = at(dice.between(0.3, 0.7), dice.between(0.74, 0.9), framing.focus - 0.1 * scale)
+    heading = dice.between(0, 2 * math.pi)
     fx, fy = math.cos(heading), math.sin(heading)
     for _ in range(5 + int(dice.unit() * 4)):
-        x = bx + dice.between(-1, 1) * span * 6
-        y = by + dice.between(-1, 1) * span * 6
-        z = bz + dice.between(-1, 1) * span * 3
+        x = flock.x + dice.between(-1, 1) * span * 7
+        y = flock.y + dice.between(-1, 1) * span * 7
+        z = flock.z + dice.between(-1, 1) * span * 3
         flap = dice.between(0.15, 0.6) * span
         for wing in (-1, 1):
             wx, wy = -fy * wing * span, fx * wing * span
@@ -2345,13 +2375,15 @@ def setup_scene(plan, engine: str, resolution: int) -> Framing:
     sun_data = bpy.data.lights.new("sun", "SUN")
     sun_data.color, sun_data.energy, sun_data.angle = colour, strength, math.radians(5)
     sun = bpy.data.objects.new("sun", sun_data)
-    sun.rotation_euler = Euler((math.radians(90 - elevation), 0, math.radians(-35)))
+    # The sun turns with the view, so every view is lit alike.
+    yaw = VIEW_YAW[plan["traits"]["view"]]
+    sun.rotation_euler = Euler((math.radians(90 - elevation), 0, math.radians(yaw - 80)))
     scene.collection.objects.link(sun)
 
     camera_data = bpy.data.cameras.new("camera")
     camera_data.type = "ORTHO"
     camera = bpy.data.objects.new("camera", camera_data)
-    framing = fit_camera(plan, camera, Euler((math.radians(58), 0, math.radians(45))))
+    framing = fit_camera(plan, camera, Euler((math.radians(CAMERA_TILT), 0, math.radians(yaw))))
     camera_data.ortho_scale = framing.scale
     # Tilt-shift: a narrow depth of field on the slab's centre blurs its near and far edges.
     camera_data.dof.use_dof = True
@@ -2471,7 +2503,7 @@ def main(argv: list[str]) -> None:
         export_draco_color_quantization=8,
     )
     started = timing("export_glb", started)
-    add_sky(plan, materials)
+    add_sky(plan, materials, framing)
     if not args.no_overlay:
         add_overlay(plan, framing)
     bpy.ops.wm.save_as_mainfile(filepath=str(args.out / "city.blend"), check_existing=False)

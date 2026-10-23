@@ -32,9 +32,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 11
+PLAN_VERSION = 12
 """Schema of the JSON document."""
-ALGORITHM = "planner/11"
+ALGORITHM = "planner/12"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""

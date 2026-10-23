@@ -11,6 +11,15 @@ pedestrian ways and linear gardens; parks; a winding river, a canal or a seafron
 with bridges; at least one recognisable landmark (from a TV tower, triumphal arch or
 domed cathedral in the centre to a windmill or radio mast in the countryside);
 seasonal trees, street lights and traffic; lit windows at dusk and night.
+Buildings come as bars, L and U plans with lower wings, corner towers with domes,
+mansard and hip roofs, roof terraces, solar panels, greenhouses and vegetable
+beds, two-tone facades and murals. Streets have traffic lights, bus stops,
+café tables in front of shops, kiosks, planters, bicycles and hydrants; the water
+has jetties, rowboats, sailboats, a ferry and ducks. Soft hills rise around the
+flat city, the river runs between sloping banks, and the slab's cut shows the
+layers under the hills. The render is a miniature: tilt-shift depth of field,
+bloom after dusk, haze in foggy cities, low-poly clouds and birds, stars at
+night, and one of four views chosen by the root.
 
 ## Usage
 
