@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The wrapper refuses any other major.minor; the release is pinned with its checksum below.
+  BLENDER_VERSION: "5.2"
+  BLENDER_RELEASE: "5.2.3"
+
+jobs:
+  core:
+    name: Core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Core tests
+        run: uv run pytest -m "not blender"
+
+  blender:
+    name: Blender (${{ matrix.os }})
+    needs: core
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            archive: blender-5.2.3-linux-x64.tar.xz
+            sha256: 78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec
+            binary: blender-5.2.3-linux-x64/blender
+          - os: windows-2025
+            archive: blender-5.2.3-windows-x64.zip
+            sha256: 723f08a4401502561eb763cdeacf8745b31e5f3f154d287d3830d97cf75dc2fb
+            binary: blender-5.2.3-windows-x64/blender.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      # Runners have no GPU: render with Cycles on the CPU.
+      MERKLE_CITY_TEST_ENGINE: CYCLES
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install Blender's shared libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 \
+            libsm6 libice6 libgl1 libegl1
+
+      - name: Cache Blender
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/blender
+          key: blender-${{ env.BLENDER_RELEASE }}-${{ runner.os }}
+
+      - name: Download and verify Blender
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+          SHA256: ${{ matrix.sha256 }}
+          TARGET: ${{ runner.tool_cache }}/blender
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ARCHIVE" \
+            "https://download.blender.org/release/Blender${BLENDER_VERSION}/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check --strict
+          mkdir -p "$TARGET"
+          case "$ARCHIVE" in
+            *.tar.xz) tar -xJf "$RUNNER_TEMP/$ARCHIVE" -C "$TARGET" ;;
+            *.zip) 7z x -y -bd "-o$TARGET" "$RUNNER_TEMP/$ARCHIVE" > /dev/null ;;
+          esac
+
+      - name: Point the wrapper at Blender
+        env:
+          BINARY: ${{ runner.tool_cache }}/blender/${{ matrix.binary }}
+        run: |
+          echo "BLENDER_PATH=$BINARY" >> "$GITHUB_ENV"
+          "$BINARY" --factory-startup --version | head -n 1
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Blender tests
+        run: uv run pytest -m blender -rs
+
+      - name: Build the reference city
+        run: |
+          uv run merkle-city build tests/fixtures/ci_city.txt --out ci-out \
+            --engine CYCLES --resolution 256 --no-overlay
+          uv run python scripts/ci_hashes.py ci-out "hashes-${{ runner.os }}.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: city-${{ runner.os }}
+          path: |
+            ci-out/city.png
+            hashes-${{ runner.os }}.json
+          retention-days: 14
+
+  compare:
+    name: Compare across systems
+    needs: blender
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: city-*
+          merge-multiple: true
+      - name: Compare plan and glb hashes
+        # The plan must be identical everywhere; an identical glb is measured, not promised.
+        run: python3 scripts/ci_hashes.py --compare hashes-Linux.json hashes-Windows.json

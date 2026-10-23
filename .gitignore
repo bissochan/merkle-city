@@ -47,6 +47,9 @@ data/*
 !data/.gitkeep
 out/*
 !out/.gitkeep
+# Reference build written by the CI workflow (also when reproduced locally)
+ci-out/
+hashes-*.json
 
 # ===== Logs =====
 *.log
