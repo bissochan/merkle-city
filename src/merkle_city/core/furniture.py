@@ -161,7 +161,7 @@ def plan_furniture(
             building = lot.get("building")
             if not building or building["ground"] != "shop":
                 continue
-            fp = building["tiers"][0]["rect"]
+            fp = building["footprint"]
             for front in building["fronts"]:
                 s = Stream(bytes.fromhex(block["seed"]), "dehors").fork(f"{lot['id']}/{front}")
                 if not s.chance(*DEHORS):

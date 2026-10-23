@@ -34,7 +34,8 @@ def test_every_city_has_a_landmark_and_every_kind_appears():
 
 
 STYLE = ("roof", "parapet", "cornice", "string_course", "windows", "trim", "awning",
-         "balconies", "roof_props")  # fmt: skip
+         "balconies", "roof_props", "roof_use", "tower_cap", "facade", "colour2",
+         "mural")  # fmt: skip
 """Building fields that follow the root's architecture trait and may change on append."""
 
 

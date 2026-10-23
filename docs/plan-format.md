@@ -1,4 +1,4 @@
-# City plan format (plan_version 10, planner/10)
+# City plan format (plan_version 11, planner/11)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -149,14 +149,45 @@ Types are weighted by lot area (small < 450 m², large ≥ 1000 m²). Lot sides
 that face another lot are inset 0.6 m. Fields:
 
 - `fronts`: lot sides on the block edge (`s`, `e`, `n`, `w`), which face a street.
-- `tiers`: offices of 9+ floors may step back once (12–20 % per side).
+- `footprint`: the lot minus its setbacks; every volume stands inside it.
+- `plan` and `tiers`, the building's volumes `{rect, z, floors, part}`:
+  - `bar` (35 %): one `body`; offices of 9+ floors may step back once
+    (12–20 % per side) with a `setback` stacked on it;
+  - `L` (40 %) or `U` (25 %), for walkups, apartments and offices whose footprint
+    is at least 18 m each way and has a side that faces no street: a `body` bar
+    42–56 % deep along the street and one or two `wing`s 30–40 % wide back
+    towards that side, up to two floors lower, around a yard. An L's wing takes
+    a street side when there is one, so corner buildings wrap their corner;
+  - a corner `tower` (walkups and apartments on a street corner, 1 in 3): a
+    6–7.5 m square one or two floors above the body's roof, flush with both
+    street fronts.
+
+  Bodies and setbacks are listed bottom-up, then wings, then the tower; `floors`
+  counts the body and its setback. Massing comes from the block seed only.
 - `colour` (index into `palette.walls`), `accent`, `trim` (0 light, 1 dark).
 - `windows`: `single`, `pair`, `band` (ribbon with mullions) or `curtain` (glass wall).
 - `cornice`, `string_course`, `balconies` (on fronts), `parapet`: booleans.
 - `ground`: `shop` (glass front, `awning` `striped` or `plain`, a sign),
   `lobby` (door with canopy) or `door` (rowhouses).
-- `roof`: `flat`, `gable` (rowhouses) or `garden` (planted roof);
-  `roof_props`: `[kind, x, y]` with kinds `ac`, `tank`, `antenna`, `skylight`.
+- `roof`: `flat`, `gable` (rowhouses), `garden` (planted roof), `mansard` (a
+  slate storey with dormers) or `hip`. Walkups and apartments draw it by
+  architecture: classic mansard 40, hip 20, garden 10, flat 30; mixed 15, 15, 20,
+  50; modern garden 25, flat 75. Wings repeat the body's roof (a garden becomes
+  flat).
+- `roof_props`: `[kind, x, y]` with kinds `ac`, `tank`, `antenna`, `skylight`, on
+  the top of the body or setback, clear of the tower and the roof use.
+- `roof_use`: on half of a flat roof, `{kind, rect}` with kinds `terrace`
+  (umbrellas on a deck), `solar` (rows of panels), `greenhouse` or `vegetables`
+  (raised beds), weighted by architecture; or null.
+- `tower_cap`: the tower's top by architecture: classic `dome`, mixed `pyramid`,
+  modern `flat` (a glass lid); null without a tower.
+- `facade`: `plain` 78, `two_tone` 14 (the two lowest floors of ground-standing
+  volumes in `colour2`, another wall colour) or `mural` 8: the body's wall on
+  `mural.side`, a side that faces no street, has no windows but a painted panel
+  up to 14 m wide (a light field, three bands and a disc in the two
+  `mural.accents`).
+- Style fields (roof, roof props and use, tower cap, facade, ornament, windows)
+  follow the root's architecture; massing never does.
 - `bay`, `lit_seed`: see "Windows and lighting".
 
 ## Windows and lighting
@@ -170,7 +201,7 @@ The builder fits `round(length / bay)` bays per wall. Windows are numbered from
 0 per building: tier by tier from the ground, walls south, east, north, west,
 floors bottom-up, bays along the wall (a `pair` bay counts two windows, a
 `band` floor one, a `curtain` cell one; shop and door ground floors on a front
-count none). Window `k` is lit when
+count none, and so does a mural wall). Window `k` is lit when
 
 ```
 x = (lit_seed + k * 0x9E3779B1) mod 2^32

@@ -32,16 +32,57 @@ def test_building_is_valid(seed, lot, ring, architecture):
     low, high = centre_floors if ring == 0 else floors
     assert low <= b["floors"] <= high
     assert b["fronts"] == front_sides(lot, BLOCK)
-    assert sum(t["floors"] for t in b["tiers"]) == b["floors"]
-    assert b["tiers"][-1]["z"][1] == b["floors"] * floor_height
-    for lower, upper in zip(b["tiers"], b["tiers"][1:], strict=False):
+    stack = [t for t in b["tiers"] if t["part"] in ("body", "setback")]
+    assert sum(t["floors"] for t in stack) == b["floors"]
+    assert stack[-1]["z"][1] == b["floors"] * floor_height
+    for lower, upper in zip(stack, stack[1:], strict=False):
         assert lower["z"][1] == upper["z"][0] and contains(lower["rect"], upper["rect"])
     assert all(contains(lot, tuple(t["rect"])) for t in b["tiers"])
-    top = tuple(b["tiers"][-1]["rect"])
+    assert all(contains(tuple(b["footprint"]), tuple(t["rect"])) for t in b["tiers"])
+    top = tuple(stack[-1]["rect"])
+    for wing in (t for t in b["tiers"] if t["part"] == "wing"):
+        assert wing["z"][0] == 0 and 2 <= wing["floors"] <= b["floors"]
+        assert b["plan"] in ("L", "U")
+    for tower in (t for t in b["tiers"] if t["part"] == "tower"):
+        assert contains(top, tuple(tower["rect"])) and tower["z"][0] == stack[-1]["z"][1]
+        assert b["tower_cap"] in ("dome", "pyramid", "flat")
     assert all(contains(top, (x, y, x, y)) for _, x, y in b["roof_props"])
+    if b["roof_use"]:
+        assert b["roof"] == "flat" and contains(top, tuple(b["roof_use"]["rect"]))
     assert (b["roof"] == "gable") <= (b["type"] == "rowhouse")
+    assert (b["roof"] in ("mansard", "hip")) <= (b["type"] in ("walkup", "apartment"))
     assert b["roof_props"] == [] or b["roof"] == "flat"
+    assert (b["colour2"] is not None) == (b["facade"] == "two_tone") and b["colour2"] != 3
+    if b["mural"]:
+        assert b["mural"]["side"] not in b["fronts"]
     assert 0 <= b["accent"] < len(PALETTE["accents"]) and b["trim"] in (0, 1)
+
+
+def test_every_massing_and_roof_appears():
+    seen = set()
+    stream = Stream(bytes(32), "block")
+    for i in range(400):
+        lot = ((0, 0, 24_000, 24_000), (0, 0, 48_000, 24_000))[i % 2]
+        b = plan_building(lot, f"b0_l{i}", BLOCK, i % 2, 0, ("classic", "modern")[i // 2 % 2],
+                          PALETTE, stream)  # fmt: skip
+        seen |= {b["plan"], b["roof"], b["facade"], b["tower_cap"],
+                 b["roof_use"] and b["roof_use"]["kind"]}  # fmt: skip
+    assert {
+        "bar",
+        "L",
+        "U",
+        "mansard",
+        "hip",
+        "flat",
+        "garden",
+        "two_tone",
+        "mural",
+        "dome",
+        "terrace",
+        "solar",
+        "greenhouse",
+        "vegetables",
+    } <= seen
 
 
 def test_wall_colours_are_distinct_within_a_block():

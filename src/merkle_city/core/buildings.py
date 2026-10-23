@@ -9,7 +9,7 @@ given by the block, which keeps colours distinct within a block.
 
 from typing import Any
 
-from merkle_city.core.geometry import Rect, area, height, width
+from merkle_city.core.geometry import Rect, area, height, overlaps, width
 from merkle_city.core.rng import Stream
 
 # type -> (floors, ring-0 floors, floor height, front setback, window bay) in mm
@@ -53,7 +53,33 @@ CLASSIC_BONUS = {"classic": 20, "mixed": 0, "modern": -20}
 """Added to cornice and string-course chances by the architecture trait."""
 GABLE = {"classic": 90, "mixed": 70, "modern": 40}
 """Rowhouse gable-roof chance in percent by architecture."""
-ROOF_GARDEN = 20
+ROOFS = {
+    "classic": (("mansard", 40), ("hip", 20), ("garden", 10), ("flat", 30)),
+    "mixed": (("mansard", 15), ("hip", 15), ("garden", 20), ("flat", 50)),
+    "modern": (("garden", 25), ("flat", 75)),
+}
+"""Walkup and apartment roofs by architecture."""
+ROOF_USES = {
+    "classic": (("none", 50), ("terrace", 25), ("vegetables", 15), ("greenhouse", 10)),
+    "mixed": (("none", 40), ("terrace", 20), ("solar", 15), ("vegetables", 15),
+              ("greenhouse", 10)),
+    "modern": (("none", 30), ("solar", 35), ("terrace", 20), ("greenhouse", 15)),
+}  # fmt: skip
+"""What half of a flat roof holds: umbrellas on a deck, solar panels, a greenhouse or
+raised vegetable beds."""
+ROOF_USE_INSET_MM = 1_500
+ROOF_USE_MIN_MM = 4_000
+FACADES = (("plain", 78), ("two_tone", 14), ("mural", 8))
+PLANS = (("bar", 35), ("L", 40), ("U", 25))
+WING_TYPES = ("walkup", "apartment", "office")
+WING_MIN_SIDE_MM = 18_000
+WING_DEPTH_PERMILLE = (420, 560)
+"""The street bar's depth, as a share of the footprint's depth."""
+WING_WIDTH_PERMILLE = (300, 400)
+TOWER_TYPES = ("walkup", "apartment")
+TOWER_CHANCE = (1, 3)
+TOWER_SIDE_MM = (6_000, 7_500)
+TOWER_CAPS = {"classic": "dome", "mixed": "pyramid", "modern": "flat"}
 PARAPET = 60
 DARK_TRIM = 25
 STRIPED_AWNING = 60
@@ -98,28 +124,114 @@ def _footprint(lot: Rect, fronts: list[str], front_setback: int, whole_block: bo
 def _tiers(footprint: Rect, floors: int, floor_height: int, kind: str, stream: Stream):
     count = 2 if kind == "office" and floors >= 9 and stream.chance(1, 2) else 1
     if count == 1:
-        return [{"rect": list(footprint), "z": [0, floors * floor_height], "floors": floors}]
+        return [{"rect": list(footprint), "z": [0, floors * floor_height], "floors": floors,
+                 "part": "body"}]  # fmt: skip
     lower = stream.between(floors // 2, floors - 3)
     share = stream.between(*TIER_INSET_PERMILLE)
     dx, dy = width(footprint) * share // 1000, height(footprint) * share // 1000
     top = (footprint[0] + dx, footprint[1] + dy, footprint[2] - dx, footprint[3] - dy)
     split = lower * floor_height
     return [
-        {"rect": list(footprint), "z": [0, split], "floors": lower},
-        {"rect": list(top), "z": [split, floors * floor_height], "floors": floors - lower},
-    ]
+        {"rect": list(footprint), "z": [0, split], "floors": lower, "part": "body"},
+        {"rect": list(top), "z": [split, floors * floor_height], "floors": floors - lower,
+         "part": "setback"},
+    ]  # fmt: skip
 
 
-def _roof_props(top: Rect, stream: Stream) -> list[list]:
-    """A few props on free spots of a coarse grid inside the roof."""
+def _roof_props(top: Rect, stream: Stream, keep_out: list[Rect]) -> list[list]:
+    """A few props on free spots of a coarse grid inside the roof, clear of `keep_out`."""
     i = ROOF_PROP_INSET_MM
     spots = [
         (x, y)
         for x in range(top[0] + i, top[2] - i + 1, ROOF_PROP_STEP_MM)
         for y in range(top[1] + i, top[3] - i + 1, ROOF_PROP_STEP_MM)
+        if not any(r[0] - i <= x <= r[2] + i and r[1] - i <= y <= r[3] + i for r in keep_out)
     ]
     count = min(len(spots), stream.between(*ROOF_PROP_COUNT))
     return [[_pick(stream, ROOF_PROPS), x, y] for x, y in stream.shuffled(spots)[:count]]
+
+
+def _share(stream: Stream, length: int, permille: tuple[int, int]) -> int:
+    """`length` times a drawn share, rounded down to whole decimetres."""
+    return length * stream.between(*permille) // 1000 // 100 * 100
+
+
+def _wings(footprint: Rect, fronts: list[str], kind: str, floors: int, floor_height: int,
+           stream: Stream) -> tuple[str, list[dict[str, Any]]]:  # fmt: skip
+    """An L or U plan: a bar along the street and one or two wings back towards the side
+    that faces no street, around a small yard. Returns the plan and the volumes."""
+    x0, y0, x1, y1 = footprint
+    backs = [side for side in "nsew" if side not in fronts]
+    if kind not in WING_TYPES or not backs or min(x1 - x0, y1 - y0) < WING_MIN_SIDE_MM:
+        return "bar", []
+    plan = _pick(stream.fork("plan"), PLANS)
+    if plan == "bar":
+        return plan, []
+    back = backs[0]
+    across = (y1 - y0) if back in "ns" else (x1 - x0)
+    along = (x1 - x0) if back in "ns" else (y1 - y0)
+    depth = max(MIN_SIDE_MM, _share(stream.fork("depth"), across, WING_DEPTH_PERMILLE))
+    width = max(MIN_SIDE_MM, _share(stream.fork("width"), along, WING_WIDTH_PERMILLE))
+    bar = {"n": (x0, y0, x1, y0 + depth), "s": (x0, y1 - depth, x1, y1),
+           "e": (x0, y0, x0 + depth, y1), "w": (x1 - depth, y0, x1, y1)}[back]  # fmt: skip
+    wings = {
+        "n": [("w", (x0, y0 + depth, x0 + width, y1)), ("e", (x1 - width, y0 + depth, x1, y1))],
+        "s": [("w", (x0, y0, x0 + width, y1 - depth)), ("e", (x1 - width, y0, x1, y1 - depth))],
+        "e": [("s", (x0 + depth, y0, x1, y0 + width)), ("n", (x0 + depth, y1 - width, x1, y1))],
+        "w": [("s", (x0, y0, x1 - depth, y0 + width)), ("n", (x0, y1 - width, x1 - depth, y1))],
+    }[back]
+    if plan == "L":
+        # One wing, on a street side when there is one, so corner buildings wrap the corner.
+        on_street = [w for w in wings if w[0] in fronts]
+        wings = [on_street[0] if on_street else wings[stream.fork("side").below(2)]]
+    volumes = [{"rect": list(bar), "z": [0, floors * floor_height], "floors": floors,
+                "part": "body"}]  # fmt: skip
+    for k, (_, rect) in enumerate(wings):
+        lower = max(2, floors - stream.fork(f"wing{k}").between(0, 2))
+        volumes.append({"rect": list(rect), "z": [0, lower * floor_height], "floors": lower,
+                        "part": "wing"})  # fmt: skip
+    return plan, volumes
+
+
+def _corner_tower(fronts: list[str], top: dict[str, Any], kind: str, floor_height: int,
+                  stream: Stream) -> dict[str, Any] | None:  # fmt: skip
+    """A square tower one or two floors above the roof, on a street corner of the body."""
+    corners = {("s", "w"): "sw", ("s", "e"): "se", ("n", "e"): "ne", ("n", "w"): "nw"}
+    found = [c for (a, b), c in corners.items() if a in fronts and b in fronts]
+    if kind not in TOWER_TYPES or not found or not stream.fork("tower").chance(*TOWER_CHANCE):
+        return None
+    corner = found[stream.fork("tower-corner").below(len(found))]
+    side = stream.fork("tower-size").between(*TOWER_SIDE_MM) // 100 * 100
+    x0, y0, x1, y1 = top["rect"]
+    if min(x1 - x0, y1 - y0) < 2 * side:
+        return None
+    x = x0 if "w" in corner else x1 - side
+    y = y0 if "s" in corner else y1 - side
+    extra = stream.fork("tower-floors").between(1, 2)
+    z = top["z"][1]
+    return {"rect": [x, y, x + side, y + side], "z": [z, z + extra * floor_height],
+            "floors": extra, "part": "tower"}  # fmt: skip
+
+
+def _roof_use(top: Rect, keep_out: list[Rect], architecture: str, stream: Stream):
+    """Something to do on a flat roof, on one half of it, away from a corner tower."""
+    kind = _pick(stream.fork("kind"), ROOF_USES[architecture])
+    if kind == "none":
+        return None
+    x0, y0, x1, y1 = top
+    i = ROOF_USE_INSET_MM
+    if x1 - x0 >= y1 - y0:
+        mid = (x0 + x1) // 2
+        halves = [(x0 + i, y0 + i, mid - i // 2, y1 - i), (mid + i // 2, y0 + i, x1 - i, y1 - i)]
+    else:
+        mid = (y0 + y1) // 2
+        halves = [(x0 + i, y0 + i, x1 - i, mid - i // 2), (x0 + i, mid + i // 2, x1 - i, y1 - i)]
+    free = [h for h in halves
+            if min(h[2] - h[0], h[3] - h[1]) >= ROOF_USE_MIN_MM
+            and not any(overlaps(h, k) for k in keep_out)]  # fmt: skip
+    if not free:
+        return None
+    return {"kind": kind, "rect": list(free[stream.fork("half").below(len(free))])}
 
 
 def plan_building(
@@ -136,27 +248,47 @@ def plan_building(
     floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
     fronts = front_sides(lot, block)
     footprint = _footprint(lot, fronts, setback, whole_block)
-    tiers = _tiers(footprint, floors, floor_height, kind, stream.fork("tiers"))
-    top = tuple(tiers[-1]["rect"])
+    plan, tiers = _wings(footprint, fronts, kind, floors, floor_height, stream.fork("wings"))
+    if not tiers:
+        tiers = _tiers(footprint, floors, floor_height, kind, stream.fork("tiers"))
+    stack = [t for t in tiers if t["part"] in ("body", "setback")]
+    top = tuple(stack[-1]["rect"])
+    tower = _corner_tower(fronts, stack[-1], kind, floor_height, stream)
+    if tower:
+        tiers.append(tower)
 
     cornice, string_course, balconies, shop = ORNAMENT[kind]
     bonus = CLASSIC_BONUS[architecture]
     if kind == "rowhouse":
         roof = "gable" if _percent(style.fork("roof"), GABLE[architecture]) else "flat"
-    elif kind in ("walkup", "apartment") and _percent(style.fork("roof"), ROOF_GARDEN):
-        roof = "garden"
+    elif kind in ("walkup", "apartment"):
+        roof = _pick(style.fork("roof"), ROOFS[architecture])
     else:
         roof = "flat"
     ground = "shop" if _percent(stream.fork("ground"), shop) else (
         "door" if kind == "rowhouse" else "lobby")  # fmt: skip
+    keep_out = [tuple(tower["rect"])] if tower else []
+    roof_use = None
+    if roof == "flat":
+        roof_use = _roof_use(top, keep_out, architecture, style.fork("roof-use"))
+    if roof_use:
+        keep_out.append(tuple(roof_use["rect"]))
+    facade = _pick(style.fork("facade"), FACADES)
+    walls = len(palette["walls"])
+    back_walls = [side for side in "senw" if side not in fronts]
+    if facade == "mural" and not back_walls:
+        facade = "plain"
+    accents = len(palette["accents"])
     return {
         "type": kind,
         "floors": floors,
         "floor_height": floor_height,
         "fronts": fronts,
+        "footprint": list(footprint),
+        "plan": plan,
         "tiers": tiers,
         "colour": colour,
-        "accent": stream.fork("accent").below(len(palette["accents"])),
+        "accent": stream.fork("accent").below(accents),
         "trim": 1 if _percent(style.fork("trim"), DARK_TRIM) else 0,
         "windows": _pick(style.fork("windows"), WINDOWS[kind]),
         "bay": bay,
@@ -169,6 +301,20 @@ def plan_building(
         else None,
         "roof": roof,
         "parapet": roof == "flat" and _percent(style.fork("parapet"), PARAPET),
-        "roof_props": _roof_props(top, stream.fork("roof-props")) if roof == "flat" else [],
+        "roof_props": _roof_props(top, stream.fork("roof-props"), keep_out)
+        if roof == "flat"
+        else [],
+        "roof_use": roof_use,
+        "tower_cap": TOWER_CAPS[architecture] if tower else None,
+        "facade": facade,
+        "colour2": (colour + 1 + style.fork("colour2").below(walls - 1)) % walls
+        if facade == "two_tone"
+        else None,
+        "mural": {
+            "side": style.fork("mural-side").choice(back_walls),
+            "accents": style.fork("mural-paints").shuffled(range(accents))[:2],
+        }
+        if facade == "mural"
+        else None,
         "lit_seed": stream.fork("lights").below(1 << 32),
     }

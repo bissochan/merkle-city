@@ -113,11 +113,20 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
                 problems.append(f"{lot['id']} faces no corridor")
             if river and rect_near(river, lot_rect, bank):
                 problems.append(f"{lot['id']} is built on the river or its bank")
-            for tier in lot["building"]["tiers"]:
+            building = lot["building"]
+            for tier in building["tiers"]:
                 tier_rect = tuple(tier["rect"])
                 solid.append(tier_rect)
                 if not contains(lot_rect, tier_rect):
                     problems.append(f"{lot['id']} building leaves its lot")
+            stack = [t for t in building["tiers"] if t["part"] in ("body", "setback")]
+            top = tuple(stack[-1]["rect"])
+            for tower in (t for t in building["tiers"] if t["part"] == "tower"):
+                if not contains(top, tuple(tower["rect"])) or tower["z"][0] != stack[-1]["z"][1]:
+                    problems.append(f"{lot['id']} corner tower does not stand on the roof")
+            use = building["roof_use"]
+            if use and not contains(top, tuple(use["rect"])):
+                problems.append(f"{lot['id']} roof use leaves the roof")
     for landmark in plan["landmarks"]:
         rect = tuple(landmark["rect"])
         if landmark["block"] is None and landmark["kind"] != "lighthouse":

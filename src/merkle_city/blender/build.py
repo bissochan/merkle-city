@@ -406,14 +406,15 @@ def add_window(bm, layer, wall: Wall, t0, t1, z0, z1, trim, lit: bool) -> None:
               EMISSIVE if lit else BASE)  # fmt: skip
 
 
-def facade(bm, layer, b, wall: Wall, tier, tier_index, colours, windows: Windows, base) -> None:
-    """Windows, balconies and the ground floor on one wall of one tier."""
+def facade(bm, layer, b, wall: Wall, tier, colours, windows: Windows, base, front: bool) -> None:
+    """Windows, balconies and the ground floor on one wall of one tier. `front`: the wall
+    stands on a street side of the footprint."""
     floor_h = b["floor_height"] * MM
     floors = tier["floors"]
     z_tier = base + tier["z"][0] * MM
     bays = max(1, round(wall.length / (b["bay"] * MM)))
-    front = wall.name in b["fronts"]
-    special_ground = tier_index == 0 and front and b["ground"] in ("shop", "lobby", "door")
+    on_ground = tier["z"][0] == 0
+    special_ground = on_ground and front and b["ground"] in ("shop", "lobby", "door")
     style = b["windows"]
     for floor in range(floors):
         z = z_tier + floor * floor_h
@@ -454,6 +455,28 @@ def facade(bm, layer, b, wall: Wall, tier, tier_index, colours, windows: Windows
                            z + floor_h * 0.80, colours["trim"], windows.next_is_lit())  # fmt: skip
             if b["balconies"] and front and floor > 0:
                 balcony(bm, layer, wall, centre - 0.36 / bays, centre + 0.36 / bays, z, colours)
+
+
+def mural(bm, layer, wall: Wall, z0, z1, paints) -> None:
+    """A painted panel at most MURAL_WIDTH wide in the middle of a blank wall: a light field,
+    three diagonal bands and a big disc. It stands in front of string courses."""
+    field, band, disc = paints
+    half = min(0.46, MURAL_WIDTH / 2 / wall.length)
+    a, b = 0.5 - half, 0.5 + half
+    wall.quad(bm, layer, a, b, z0, z1, 0.14, field)
+    p = wall.point
+    height = z1 - z0
+    lean = min(half, height / wall.length * 0.35)
+    for k in range(3):
+        t = a + (b - a - lean) * (0.1 + 0.3 * k)
+        add_face(bm, layer, (p(t, z0, 0.16), p(t + 0.08 * (b - a), z0, 0.16),
+                             p(t + 0.08 * (b - a) + lean, z1, 0.16), p(t + lean, z1, 0.16)),
+                 band)  # fmt: skip
+    radius = min(wall.length * (b - a) * 0.22, height * 0.22)
+    cx, cz = a + (b - a) * 0.68, z0 + height * 0.62
+    ring = [p(cx + radius * math.cos(2 * math.pi * k / 14) / wall.length,
+              cz + radius * math.sin(2 * math.pi * k / 14), 0.18) for k in range(14)]  # fmt: skip
+    add_face(bm, layer, ring, disc)
 
 
 def balcony(bm, layer, wall: Wall, t0, t1, z, colours) -> None:
@@ -523,6 +546,131 @@ def roof_prop(bm, layer, kind: str, x: float, y: float, z: float) -> None:
                 CURTAIN_GLASS)  # fmt: skip
 
 
+COPPER = (0.30, 0.56, 0.48)
+SOLAR = (0.08, 0.14, 0.32)
+GREENHOUSE = (0.74, 0.90, 0.86)
+GREENS = ((0.20, 0.50, 0.12), (0.34, 0.60, 0.16), (0.85, 0.20, 0.12))
+MURAL_WIDTH = 14.0
+WING_ROOF = {"mansard": "mansard", "hip": "hip", "gable": "gable", "garden": "flat",
+             "flat": "flat"}  # fmt: skip
+
+
+def add_hip(bm, layer, rect, z, roof, overhang: float = 0.4) -> None:
+    """Four slopes: two trapezoids along the longer sides and two triangles at the ends."""
+    x0, y0, x1, y1 = (rect[0] - overhang, rect[1] - overhang, rect[2] + overhang,
+                      rect[3] + overhang)  # fmt: skip
+    span = min(x1 - x0, y1 - y0)
+    top = z + span * 0.32
+    if x1 - x0 >= y1 - y0:
+        ym, r = (y0 + y1) / 2, span / 2
+        a, b = (x0 + r, ym, top), (x1 - r, ym, top)
+        add_face(bm, layer, ((x0, y0, z), (x1, y0, z), b, a), roof)
+        add_face(bm, layer, ((x1, y1, z), (x0, y1, z), a, b), roof)
+        add_face(bm, layer, ((x0, y1, z), (x0, y0, z), a), roof)
+        add_face(bm, layer, ((x1, y0, z), (x1, y1, z), b), roof)
+    else:
+        xm, r = (x0 + x1) / 2, span / 2
+        a, b = (xm, y0 + r, top), (xm, y1 - r, top)
+        add_face(bm, layer, ((x1, y0, z), (x1, y1, z), b, a), roof)
+        add_face(bm, layer, ((x0, y1, z), (x0, y0, z), a, b), roof)
+        add_face(bm, layer, ((x0, y0, z), (x1, y0, z), a), roof)
+        add_face(bm, layer, ((x1, y1, z), (x0, y1, z), b), roof)
+
+
+def add_mansard(bm, layer, rect, z, roof, trim, bay: float) -> None:
+    """A steep slate slope one storey high, dormers in it, and a flat top."""
+    x0, y0, x1, y1 = rect
+    inset, rise = 1.3, 2.8
+    o = 0.15
+    outer = ((x0 - o, y0 - o), (x1 + o, y0 - o), (x1 + o, y1 + o), (x0 - o, y1 + o))
+    inner = ((x0 + inset, y0 + inset), (x1 - inset, y0 + inset), (x1 - inset, y1 - inset),
+             (x0 + inset, y1 - inset))  # fmt: skip
+    for k in range(4):
+        j = (k + 1) % 4
+        add_face(bm, layer, ((*outer[k], z), (*outer[j], z), (*inner[j], z + rise),
+                             (*inner[k], z + rise)), roof)  # fmt: skip
+    add_face(bm, layer, [(*p, z + rise) for p in inner], FLAT_ROOF)
+    for wall in walls(rect):
+        count = max(1, round((wall.length - 2 * inset) / max(bay, 2.6)))
+        for i in range(count):
+            t = (inset + (wall.length - 2 * inset) * (i + 0.5) / count) / wall.length
+            half = 0.55 / wall.length
+            slab = wall.slab(t - half, t + half, -0.9, 0.1)
+            add_box(bm, layer, slab, z + 0.4, z + 1.9, trim, roof)
+            wall.quad(bm, layer, t - half * 0.6, t + half * 0.6, z + 0.65, z + 1.7, 0.12, GLASS)
+            p = wall.point
+            add_face(bm, layer, (p(t - half * 1.2, z + 1.9, 0.15), p(t + half * 1.2, z + 1.9, 0.15),
+                                 p(t, z + 2.4, 0.15)), roof)  # fmt: skip
+
+
+def add_cap(bm, layer, kind: str, rect, z, roof, trim) -> None:
+    """A corner tower's top: a copper dome on a drum, a pyramid, or a flat glass lid."""
+    x0, y0, x1, y1 = rect
+    centre, side = ((x0 + x1) / 2, (y0 + y1) / 2), x1 - x0
+    if kind == "dome":
+        add_prism(bm, layer, centre, z, z + 0.9, side * 0.42, side * 0.42, 12, trim)
+        radius, rise, base = side * 0.44, side * 0.42, z + 0.9
+        for k in range(5):
+            a0, a1 = math.pi / 2 * k / 5, math.pi / 2 * (k + 1) / 5
+            add_prism(bm, layer, centre, base + rise * math.sin(a0), base + rise * math.sin(a1),
+                      radius * math.cos(a0), radius * math.cos(a1), 12, COPPER,
+                      cap=k == 4)  # fmt: skip
+        add_prism(bm, layer, centre, base + rise - 0.1, base + rise + 1.4, 0.18, 0, 6,
+                  (0.95, 0.80, 0.30))  # fmt: skip
+    elif kind == "pyramid":
+        add_prism(bm, layer, centre, z, z + side * 0.7, side * 0.74, 0, 4, roof,
+                  rotation=math.pi / 4)  # fmt: skip
+    else:
+        add_box(bm, layer, (x0 + 0.6, y0 + 0.6, x1 - 0.6, y1 - 0.6), z, z + 0.5, CURTAIN_GLASS,
+                CURTAIN_GLASS)  # fmt: skip
+
+
+def roof_use(bm, layer, use, z, accent) -> None:
+    """Half a flat roof: a deck with umbrellas, solar panels, a greenhouse or vegetable beds."""
+    x0, y0, x1, y1 = rect_m(use["rect"])
+    kind = use["kind"]
+    if kind == "terrace":
+        add_box(bm, layer, (x0, y0, x1, y1), z, z + 0.12, DECK, WOOD)
+        step = 3.2
+        nx, ny = max(1, int((x1 - x0) / step)), max(1, int((y1 - y0) / step))
+        for i in range(nx):
+            for j in range(ny):
+                if (i + j) % 2:
+                    continue
+                cx, cy = x0 + (i + 0.5) * (x1 - x0) / nx, y0 + (j + 0.5) * (y1 - y0) / ny
+                add_prism(bm, layer, (cx, cy), z + 0.12, z + 0.8, 0.35, 0.35, 8, WHITE)
+                add_prism(bm, layer, (cx, cy), z + 0.12, z + 2.2, 0.03, 0.03, 6, WHITE)
+                add_prism(bm, layer, (cx, cy), z + 1.95, z + 2.3, 1.1, 0, 8, accent)
+    elif kind == "solar":
+        y = y0
+        while y + 1.6 <= y1:
+            add_face(bm, layer, ((x0, y, z + 0.3), (x1, y, z + 0.3), (x1, y + 1.6, z + 1.0),
+                                 (x0, y + 1.6, z + 1.0)), SOLAR)  # fmt: skip
+            add_box(bm, layer, (x0, y + 1.5, x1, y + 1.6), z, z + 1.0, STEEL, STEEL)
+            y += 2.4
+    elif kind == "greenhouse":
+        add_box(bm, layer, (x0, y0, x1, y1), z, z + 2.0, GREENHOUSE, GREENHOUSE)
+        add_gable(bm, layer, (x0, y0, x1, y1), z + 2.0, 1.2, GREENHOUSE, GREENHOUSE, 0.05)
+        for wall in walls((x0, y0, x1, y1)):
+            for k in range(1, max(2, round(wall.length / 1.5))):
+                t = k / max(2, round(wall.length / 1.5))
+                wall.quad(bm, layer, t - 0.03 / wall.length, t + 0.03 / wall.length, z, z + 2.0,
+                          0.02, (0.95, 0.97, 0.96))  # fmt: skip
+    else:
+        rows = max(1, int((y1 - y0) / 1.6))
+        for r in range(rows):
+            ry = y0 + r * (y1 - y0) / rows
+            bed = (x0, ry + 0.15, x1, ry + (y1 - y0) / rows - 0.15)
+            add_box(bm, layer, bed, z, z + 0.4, WOOD, (0.36, 0.25, 0.14))
+            x = x0 + 0.4
+            k = 0
+            while x < x1 - 0.3:
+                add_blob(bm, layer, (x, (bed[1] + bed[3]) / 2), z + 0.4, z + 0.85, 0.28, 5,
+                         GREENS[(r + k) % 3])  # fmt: skip
+                x += 0.7
+                k += 1
+
+
 def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
     colours = {
         "wall": oklch(palette["walls"][b["colour"]]),
@@ -535,41 +683,75 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
     floor_h = b["floor_height"] * MM
+    footprint = rect_m(b["footprint"])
+    edges = {"s": (1, footprint[1]), "n": (3, footprint[3]), "e": (2, footprint[2]),
+             "w": (0, footprint[0])}  # fmt: skip
+    paints = []
+    if b["mural"]:
+        paints = [oklch(palette["trim"][0])]
+        paints += [oklch(palette["accents"][k]) for k in b["mural"]["accents"]]
 
     if b["type"] == "rowhouse":
         front_garden(bm, layer, rect_m(lot["rect"]), b["fronts"], base, grass)
 
-    for index, tier in enumerate(b["tiers"]):
+    tiers = b["tiers"]
+    stack = [t for t in tiers if t["part"] in ("body", "setback")]
+    for tier in tiers:
         rect = rect_m(tier["rect"])
         z0, z1 = (base + v * MM for v in tier["z"])
-        top_colour = (
-            FLAT_ROOF if b["roof"] != "gable" or index < len(b["tiers"]) - 1 else wall_colour
-        )
+        covered = any(t is not tier and t["part"] == "setback" and t["z"][0] == tier["z"][1]
+                      for t in stack)  # fmt: skip
+        kind = b["roof"] if tier["part"] in ("body", "setback") else WING_ROOF[b["roof"]]
+        top_colour = wall_colour if kind == "gable" and not covered else FLAT_ROOF
         add_box(bm, layer, rect, z0, z1, wall_colour, top_colour)
+        if b["facade"] == "two_tone" and tier["z"][0] == 0:
+            band = oklch(palette["walls"][b["colour2"]])
+            add_ring(bm, layer, rect, z0, z0 + min(2, tier["floors"]) * floor_h, 0.02, band,
+                     band)  # fmt: skip
         for wall in walls(rect):
-            facade(bm, layer, b, wall, tier, index, colours, windows, base)
+            index, edge = edges[wall.name]
+            on_edge = rect[index] == edge
+            if b["mural"] and wall.name == b["mural"]["side"] and on_edge and (
+                    tier["part"] == "body"):  # fmt: skip
+                mural(bm, layer, wall, z0 + (floor_h if tier["z"][0] == 0 else 0), z1 - 0.4,
+                      paints)  # fmt: skip
+                continue
+            facade(bm, layer, b, wall, tier, colours, windows, base,
+                   wall.name in b["fronts"] and on_edge)  # fmt: skip
         if b["string_course"]:
             for floor in range(1, tier["floors"]):
                 z = z0 + floor * floor_h
                 add_ring(
                     bm, layer, rect, z - 0.11, z + 0.11, 0.12, colours["trim"], colours["trim"]
                 )
-        if index < len(b["tiers"]) - 1:
+        if covered:
             add_ring(bm, layer, rect, z1 - 0.3, z1, 0.25, colours["trim"], colours["trim"])
+            continue
+        if b["cornice"]:
+            add_ring(bm, layer, rect, z1 - 0.55, z1, 0.4, colours["trim"], colours["trim"])
+        if tier["part"] == "tower":
+            add_cap(bm, layer, b["tower_cap"], rect, z1, colours["roof"], colours["trim"])
+            continue
+        roof(bm, layer, b, kind, rect, z1, colours, grass, tier is stack[-1])
 
-    top = b["tiers"][-1]
-    rect = rect_m(top["rect"])
-    z = base + top["z"][1] * MM
-    if b["cornice"]:
-        add_ring(bm, layer, rect, z - 0.55, z, 0.4, colours["trim"], colours["trim"])
-    if b["roof"] == "gable":
+
+def roof(bm, layer, b, kind, rect, z, colours, grass, main: bool) -> None:
+    """The roof of one exposed volume; the main one also carries props and its roof use."""
+    wall_colour = colours["wall"]
+    if kind == "gable":
         span = min(rect[2] - rect[0], rect[3] - rect[1])
         add_gable(bm, layer, rect, z, span * 0.42, colours["roof"], wall_colour)
         return
-    if b["parapet"] or b["roof"] == "garden":
+    if kind == "hip":
+        add_hip(bm, layer, rect, z, colours["roof"])
+        return
+    if kind == "mansard":
+        add_mansard(bm, layer, rect, z, colours["roof"], colours["trim"], b["bay"] * MM)
+        return
+    if b["parapet"] or kind == "garden":
         inner = (rect[0] + 0.3, rect[1] + 0.3, rect[2] - 0.3, rect[3] - 0.3)
         add_ring(bm, layer, inner, z, z + 0.9, 0.3, wall_colour, colours["trim"])
-    if b["roof"] == "garden":
+    if kind == "garden":
         bed = (rect[0] + 1.0, rect[1] + 1.0, rect[2] - 1.0, rect[3] - 1.0)
         add_box(bm, layer, bed, z, z + 0.35, (0.36, 0.25, 0.14), grass)
         cx = (rect[0] + rect[2]) / 2
@@ -580,8 +762,12 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
             size = 0.7 + 0.25 * (k % 3)
             add_blob(bm, layer, (bed[0] + fx * w, bed[1] + fy * h), z + 0.35, z + 0.35 + size * 1.6,
                      size, 6, (0.14, 0.42, 0.10) if k % 2 else (0.24, 0.52, 0.14))  # fmt: skip
-    for kind, x, y in b["roof_props"]:
-        roof_prop(bm, layer, kind, x * MM, y * MM, z)
+    if not main:
+        return
+    if b["roof_use"]:
+        roof_use(bm, layer, b["roof_use"], z, colours["accent"])
+    for kind_, x, y in b["roof_props"]:
+        roof_prop(bm, layer, kind_, x * MM, y * MM, z)
 
 
 def front_garden(bm, layer, lot, fronts, base, grass) -> None:
