@@ -5,9 +5,18 @@ Returns human-readable violations; an empty list means the plan is valid.
 
 from typing import Any
 
+from merkle_city.core.clearance import SHAPES, circle_overlaps_rect, circles
+from merkle_city.core.furniture import WALKS, obstacles
 from merkle_city.core.geometry import Rect, area, contains, overlaps, touches
 from merkle_city.core.props import vehicle_footprint
-from merkle_city.core.river import River, point_near, rect_near
+from merkle_city.core.river import BANK_MM, River, point_near, rect_near
+from merkle_city.core.waterlife import (
+    BRIDGE_MARGIN_MM,
+    WATER_MARGIN_MM,
+    boat_circles,
+    boat_corners,
+    in_water,
+)
 
 DRIVEABLE = ("street", "boulevard", "lane")
 
@@ -149,4 +158,81 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
             problems.append(f"plant at {x}, {y} stands in a building, water or a carriageway")
         elif river and point_near(river, (x, y)):
             problems.append(f"plant at {x}, {y} stands in the river")
+    problems += _street_life(plan, cross_sections, river)
+    return problems
+
+
+FURNITURE = {"traffic_lights": "traffic_light", "bus_stops": "bus_stop", "hydrants": "hydrant",
+             "dehors": "dehors", "kiosks": "kiosk", "planters": "planter",
+             "bicycles": "bicycle"}  # fmt: skip
+"""Plan list -> footprint shape."""
+
+
+def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> list[str]:
+    """Furniture on walkways and water life in the water, none of it overlapping the
+    lamps, plants and benches already placed, or each other."""
+    problems: list[str] = []
+    clearance = obstacles(plan["lamps"], plan["plants"]["items"], plan["benches"])
+    life = plan["water_life"]
+    site = tuple(plan["site"]["rect"])
+    piers = _rects(life["jetties"])
+    piers += [tuple(lm["rect"]) for lm in plan["landmarks"] if lm["kind"] == "lighthouse"]
+    ground = [tuple(s["rect"]) for s in plan["streets"]]
+    ground += [tuple(x["rect"]) for x in plan["intersections"]]
+    blocks = [tuple(b["rect"]) for b in plan["blocks"]]
+    ground += blocks
+    for jetty in life["jetties"]:
+        rect = tuple(jetty)
+        if not contains(site, rect) or any(overlaps(rect, g) for g in ground):
+            problems.append(f"jetty {jetty} leaves the site or stands on the city")
+
+    m = BRIDGE_MARGIN_MM
+    decks = [tuple(x["rect"]) for x in plan["intersections"] if x["bridge"]]
+    decks += [tuple(s["rect"]) for s in plan["streets"] if s["bridges"]]
+    decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks] + piers
+    water = _rects(plan["water"]["rects"])
+    ponds = [tuple(b["park"]["pond"]) for b in plan["blocks"]
+             if b["kind"] == "park" and b["park"]["pond"]]  # fmt: skip
+    for boat in life["boats"]:
+        points = boat_corners(boat)
+        if not all(in_water(p, river, water, WATER_MARGIN_MM) for p in points):
+            problems.append(f"boat at {boat[:2]} is not in the water")
+        if not all(contains(site, (x, y, x, y)) for x, y in points):
+            problems.append(f"boat at {boat[:2]} leaves the site")
+        footprint = boat_circles(boat)
+        if any(circle_overlaps_rect(x, y, r, d) for x, y, r in footprint for d in decks):
+            problems.append(f"boat at {boat[:2]} is under a bridge or a pier")
+        if not clearance.free(footprint):
+            problems.append(f"boat at {boat[:2]} overlaps something")
+        clearance.add(footprint)
+    for x, y, heading in life["ducks"]:
+        if not in_water((x, y), river, water + ponds, 600):
+            problems.append(f"duck at {x}, {y} is not in the water")
+        footprint = circles(SHAPES["duck"], x, y, heading)
+        if not clearance.free(footprint):
+            problems.append(f"duck at {x}, {y} overlaps something")
+        clearance.add(footprint)
+
+    walks = [r for cs in cross_sections for surface, r in cs if surface in WALKS]
+    walks += _rects(plan["site"]["promenade"])
+    sidewalk = plan["grid"]["sidewalk"]
+    for crossing in plan["intersections"]:
+        if not crossing["bridge"]:
+            x0, y0, x1, y1 = crossing["rect"]
+            walks += [(x, y, x + sidewalk, y + sidewalk)
+                      for x in (x0, x1 - sidewalk) for y in (y0, y1 - sidewalk)]  # fmt: skip
+    roads = [r for cs in cross_sections for surface, r in cs if surface == "road"]
+    solid = roads + piers + _rects(plan["site"]["water"]) + blocks
+    for key, kind in FURNITURE.items():
+        for x, y, heading, *_ in plan["furniture"][key]:
+            footprint = circles(SHAPES[kind], x, y, heading)
+            if not any(contains(w, (x, y, x, y)) for w in walks):
+                problems.append(f"{kind} at {x}, {y} is not on a walkway")
+            elif any(circle_overlaps_rect(cx, cy, r, s) for cx, cy, r in footprint for s in solid):
+                problems.append(f"{kind} at {x}, {y} reaches a road, water or a block")
+            elif river and point_near(river, (x, y), BANK_MM):
+                problems.append(f"{kind} at {x}, {y} stands in the river")
+            if not clearance.free(footprint):
+                problems.append(f"{kind} at {x}, {y} overlaps something")
+            clearance.add(footprint)
     return problems

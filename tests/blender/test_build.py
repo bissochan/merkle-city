@@ -53,6 +53,8 @@ def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, k
     assert b'"streets"' in glb and b'"block_8_' in glb and b'"plant_00000"' in glb
     if kind == "river":
         assert b'"river"' in glb and b'"bridges"' in glb
+    assert b'"jetties_and_foam"' in glb and b'"traffic_light_000"' in glb
+    assert bool(plan["water_life"]["boats"]) == (b'"boat_000"' in glb)
     assert glb == (second / "city.glb").read_bytes()
 
 

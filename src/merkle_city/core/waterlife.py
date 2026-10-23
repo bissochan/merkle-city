@@ -1,0 +1,310 @@
+"""Life on the water: jetties, boats and ducks.
+
+- river: a wooden jetty from one bank with rowboats moored beside it, a few
+  rowboats afloat along the course, and ducks;
+- canal: rowboats moored along both quays, and ducks;
+- sea: a ferry along the shore, sailboats under one wind, and a wooden jetty
+  from the promenade with rowboats;
+- park ponds: a few ducks.
+
+Water life comes from the terrain seed (ponds: their block's seed), so it stays
+put when data is appended. A boat is `[x, y, heading, type, paint]` with
+headings in multiples of 15 degrees; its footprint lies in the water, clear of
+bridges, piers and other boats. A duck is `[x, y, heading]`.
+"""
+
+from typing import Any
+
+from merkle_city.core.clearance import (
+    HEADING_STEP,
+    SHAPES,
+    UNIT_PERMILLE,
+    Clearance,
+    boat_shape,
+    circle_overlaps_rect,
+    circles,
+    corners,
+    turn,
+)
+from merkle_city.core.geometry import Rect, contains, overlaps
+from merkle_city.core.props import PAINTS
+from merkle_city.core.river import River, point_near
+from merkle_city.core.rng import Stream
+from merkle_city.core.water import PROMENADE_MM, SEA_START_MM, Water
+
+# name -> (length, width) in mm
+BOAT_TYPES = {"rowboat": (4_000, 1_600), "sailboat": (7_000, 2_400), "ferry": (30_000, 8_000)}
+BOAT_NAMES = tuple(BOAT_TYPES)
+WATER_MARGIN_MM = 400
+"""Boat corners keep this far inside the water."""
+BRIDGE_MARGIN_MM = 2_000
+JETTY_WIDTH_MM = 2_000
+JETTY_LAND_MM = 2_000
+JETTY_WATER_MM = 3_500
+SEA_JETTY = (3_000, 16_000)
+"""Width and length (from the promenade's sea edge) of the jetty on a seafront."""
+SEA_JETTY_OFFSETS_MM = (-36_000, 30_000, 58_000)
+RIVER_BOATS = (1, 3)
+CANAL_BOATS = (3, 6)
+SAILBOATS = (2, 4)
+DUCK_GROUPS = (1, 2)
+DUCKS = (3, 5)
+POND_DUCKS = (2, 4)
+
+
+def heading_of(dx: int, dy: int) -> int:
+    """The table heading closest to the direction (dx, dy), by exact integer dot products."""
+    best = max(range(len(UNIT_PERMILLE)),
+               key=lambda k: UNIT_PERMILLE[k][0] * dx + UNIT_PERMILLE[k][1] * dy)  # fmt: skip
+    return best * HEADING_STEP
+
+
+def boat_corners(boat: list[int]) -> list[tuple[int, int]]:
+    x, y, heading, kind, _ = boat
+    length, width = BOAT_TYPES[BOAT_NAMES[kind]]
+    return corners(x, y, heading, length, width)
+
+
+def boat_circles(boat: list[int]) -> list[tuple[int, int, int]]:
+    x, y, heading, kind, _ = boat
+    return circles(boat_shape(*BOAT_TYPES[BOAT_NAMES[kind]]), x, y, heading)
+
+
+def in_water(point, river: River | None, rects: list[Rect], margin: int) -> bool:
+    """Inside the river (at least `margin` from its edge) or inside one of `rects` (idem)."""
+    x, y = point
+    if river and point_near(river, point, -margin):
+        return True
+    return any(contains((r[0] + margin, r[1] + margin, r[2] - margin, r[3] - margin),
+                        (x, y, x, y)) for r in rects)  # fmt: skip
+
+
+class Harbour:
+    """Places boats and ducks in the water, clear of decks and of each other."""
+
+    def __init__(self, water: Water, rects: list[Rect], decks: list[Rect], site: Rect,
+                 clearance: Clearance) -> None:  # fmt: skip
+        self.river, self.rects, self.decks, self.site = water.river, rects, decks, site
+        self.clearance = clearance
+        self.boats: list[list[int]] = []
+        self.ducks: list[list[int]] = []
+
+    def boat(self, x: int, y: int, heading: int, kind: str, paint: int) -> bool:
+        boat = [x, y, heading, BOAT_NAMES.index(kind), paint]
+        points = boat_corners(boat)
+        if not all(in_water(p, self.river, self.rects, WATER_MARGIN_MM) for p in points):
+            return False
+        if not all(contains(self.site, (px, py, px, py)) for px, py in points):
+            return False
+        footprint = boat_circles(boat)
+        if any(circle_overlaps_rect(cx, cy, r, d) for cx, cy, r in footprint for d in self.decks):
+            return False
+        if not self.clearance.free(footprint):
+            return False
+        self.clearance.add(footprint)
+        self.boats.append(boat)
+        return True
+
+    def duck(self, x: int, y: int, heading: int) -> bool:
+        footprint = circles(SHAPES["duck"], x, y, heading)
+        if not in_water((x, y), self.river, self.rects, 600):
+            return False
+        if not contains(self.site, (x, y, x, y)):
+            return False
+        if any(circle_overlaps_rect(cx, cy, r, d) for cx, cy, r in footprint for d in self.decks):
+            return False
+        if not self.clearance.free(footprint):
+            return False
+        self.clearance.add(footprint)
+        self.ducks.append([x, y, heading])
+        return True
+
+    def flock(self, x: int, y: int, heading: int, stream: Stream) -> None:
+        for _ in range(stream.between(*DUCKS)):
+            dx, dy = stream.between(-1_800, 1_800), stream.between(-1_800, 1_800)
+            turned = heading + HEADING_STEP * stream.between(-2, 2)
+            self.duck(x + dx, y + dy, turned % 360)
+
+
+def _decks(streets, intersections, landmarks) -> list[Rect]:
+    """Bridges and piers: boats keep out from under them."""
+    m = BRIDGE_MARGIN_MM
+    decks = [tuple(x["rect"]) for x in intersections if x["bridge"]]
+    decks += [tuple(s["rect"]) for s in streets if s["bridges"]]
+    decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks]
+    decks += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
+    return decks
+
+
+def _river_jetty(river: River, site: Rect, ground: list[Rect], stream: Stream):
+    """A jetty from one bank, where the course runs nearly along its flow axis, out in the
+    countryside. Returns (rect, centre of its water end, heading out over the water)."""
+    points = river.points
+    half = river.half
+    candidates = list(range(2, len(points) - 2))
+    for k in stream.shuffled(candidates)[:40]:
+        (ax, ay), (bx, by) = points[k - 1], points[k + 1]
+        px, py = points[k]
+        side = 1 if stream.chance(1, 2) else -1
+        if river.flow == "x":
+            if abs(by - ay) * 3 > abs(bx - ax):
+                continue
+            land, end = py + side * (half + JETTY_LAND_MM), py + side * (half - JETTY_WATER_MM)
+            w = JETTY_WIDTH_MM // 2
+            rect = (px - w, min(land, end), px + w, max(land, end))
+            tip, heading = (px, end), (270 if side > 0 else 90)
+        else:
+            if abs(bx - ax) * 3 > abs(by - ay):
+                continue
+            land, end = px + side * (half + JETTY_LAND_MM), px + side * (half - JETTY_WATER_MM)
+            w = JETTY_WIDTH_MM // 2
+            rect = (min(land, end), py - w, max(land, end), py + w)
+            tip, heading = (end, py), (180 if side > 0 else 0)
+        grown = (rect[0] - 3_000, rect[1] - 3_000, rect[2] + 3_000, rect[3] + 3_000)
+        if not contains(site, grown) or any(overlaps(grown, g) for g in ground):
+            continue
+        return rect, tip, heading
+    return None
+
+
+def plan_water_life(
+    water: Water, site: dict[str, Any], streets: list[dict], intersections: list[dict],
+    blocks: list[dict], landmarks: list[dict], ground: list[Rect], clearance: Clearance,
+    terrain_seed: bytes,
+) -> dict[str, Any]:  # fmt: skip
+    """Jetties, boats and ducks; their footprints go into `clearance`."""
+    stream = Stream(terrain_seed, "water-life")
+    site_rect = tuple(site["rect"])
+    jetties: list[Rect] = []
+    decks = _decks(streets, intersections, landmarks)
+    paints = len(PAINTS)
+    if water.kind == "canal":
+        rects = [r for w in water.rects if (r := _clip(w, site_rect))]
+    elif water.kind == "sea":
+        rects = [tuple(r) for r in site["water"]]
+    else:
+        rects = []
+    harbour = Harbour(water, rects, decks, site_rect, clearance)
+
+    if water.kind == "river":
+        river = water.river
+        found = _river_jetty(river, site_rect, ground, stream.fork("jetty"))
+        if found:
+            rect, (tx, ty), out = found
+            jetties.append(rect)
+            harbour.decks.append(rect)
+            # Two rowboats moored either side of the jetty's end, bows out over the water.
+            for k, across in enumerate((-1, 1)):
+                x, y = turn(tx, ty, out, -1_500, across * (JETTY_WIDTH_MM // 2 + 1_200))
+                harbour.boat(x, y, out, "rowboat", stream.fork(f"moored{k}").below(paints))
+        afloat = stream.fork("afloat")
+        points = river.points
+        for k in range(afloat.between(*RIVER_BOATS)):
+            for attempt in range(12):
+                s = afloat.fork(f"{k}/{attempt}")
+                i = s.between(2, len(points) - 3)
+                (ax, ay), (bx, by) = points[i - 1], points[i + 1]
+                heading = heading_of(bx - ax, by - ay)
+                if s.chance(1, 2):
+                    heading = (heading + 180) % 360
+                x, y = turn(*points[i], heading, 0, s.between(-river.half // 3, river.half // 3))
+                if harbour.boat(x, y, heading, "rowboat", s.below(paints)):
+                    break
+        ducks = stream.fork("ducks")
+        for k in range(ducks.between(*DUCK_GROUPS)):
+            s = ducks.fork(str(k))
+            i = s.between(2, len(points) - 3)
+            (ax, ay), (bx, by) = points[i - 1], points[i + 1]
+            harbour.flock(*points[i], heading_of(bx - ax, by - ay), s)
+    elif water.kind == "canal":
+        axis = water.line[0]
+        boats = stream.fork("canal-boats")
+        for rect in rects:
+            for k in range(boats.between(*CANAL_BOATS) * 2):
+                s = boats.fork(f"{rect[0]},{rect[1]}/{k}")
+                low = s.chance(1, 2)
+                length, width = BOAT_TYPES["rowboat"]
+                inset = WATER_MARGIN_MM + width // 2 + 200
+                if axis == "h":
+                    x = s.between(rect[0] + length, rect[2] - length)
+                    y = rect[1] + inset if low else rect[3] - inset
+                    heading = 0 if s.chance(1, 2) else 180
+                else:
+                    y = s.between(rect[1] + length, rect[3] - length)
+                    x = rect[0] + inset if low else rect[2] - inset
+                    heading = 90 if s.chance(1, 2) else 270
+                harbour.boat(x, y, heading, "rowboat", s.below(paints))
+            ducks = stream.fork(f"canal-ducks/{rect[0]},{rect[1]}")
+            for k in range(ducks.between(0, 1)):
+                s = ducks.fork(str(k))
+                x, y = s.between(rect[0], rect[2]), s.between(rect[1], rect[3])
+                harbour.flock(x, y, 0 if axis == "h" else 90, s)
+    elif water.kind == "sea":
+        _sea(water, site_rect, harbour, jetties, stream)
+
+    # Ducks on park ponds.
+    for block in blocks:
+        pond = block.get("park", {}).get("pond") if block["kind"] == "park" else None
+        if not pond:
+            continue
+        s = Stream(bytes.fromhex(block["seed"]), "ducks")
+        pond_harbour = Harbour(Water("none"), [tuple(pond)], decks, site_rect, clearance)
+        for _ in range(s.between(*POND_DUCKS)):
+            x, y = s.between(pond[0] + 800, pond[2] - 800), s.between(pond[1] + 800, pond[3] - 800)
+            pond_harbour.duck(x, y, HEADING_STEP * s.below(24))
+        harbour.ducks += pond_harbour.ducks
+
+    return {
+        "boat_types": [[name, *BOAT_TYPES[name]] for name in BOAT_NAMES],
+        "jetties": [list(r) for r in jetties],
+        "boats": harbour.boats,
+        "ducks": harbour.ducks,
+    }
+
+
+def _clip(rect, site: Rect) -> Rect | None:
+    x0, y0 = max(rect[0], site[0]), max(rect[1], site[1])
+    x1, y1 = min(rect[2], site[2]), min(rect[3], site[3])
+    return (x0, y0, x1, y1) if x0 < x1 and y0 < y1 else None
+
+
+def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect], stream: Stream) -> None:
+    """A jetty from the promenade, a ferry along the shore and sailboats under one wind."""
+    side = water.side
+    s0 = SEA_START_MM
+    out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]
+    along_x = side in ("north", "south")
+    width, length = SEA_JETTY
+    offset = stream.fork("jetty").choice(SEA_JETTY_OFFSETS_MM)
+    sign = 1 if side in ("north", "east") else -1
+    near, far = sign * (s0 - PROMENADE_MM // 2), sign * (s0 + length)
+    if along_x:
+        rect = (offset - width // 2, min(near, far), offset + width // 2, max(near, far))
+    else:
+        rect = (min(near, far), offset - width // 2, max(near, far), offset + width // 2)
+    if contains(site, rect):
+        jetties.append(rect)
+        harbour.decks.append(rect)
+        for k, across in enumerate((-1, 1)):
+            tip = (offset, sign * (s0 + length)) if along_x else (sign * (s0 + length), offset)
+            x, y = turn(*tip, out, -2_600, across * (width // 2 + 1_200))
+            harbour.boat(x, y, out, "rowboat", stream.fork(f"moored{k}").below(len(PAINTS)))
+    ferry = stream.fork("ferry")
+    shore = (out + 90) % 360 if ferry.chance(1, 2) else (out + 270) % 360
+    for attempt in range(20):
+        s = ferry.fork(str(attempt))
+        position = s.between(-90_000, 90_000)
+        depth = sign * (s0 + s.between(14_000, 18_000))
+        x, y = (position, depth) if along_x else (depth, position)
+        if harbour.boat(x, y, shore, "ferry", s.below(len(PAINTS))):
+            break
+    sails = stream.fork("sails")
+    wind = HEADING_STEP * sails.below(24)
+    for k in range(sails.between(*SAILBOATS)):
+        for attempt in range(20):
+            s = sails.fork(f"{k}/{attempt}")
+            position = s.between(-110_000, 110_000)
+            depth = sign * (s0 + s.between(5_000, 26_000))
+            x, y = (position, depth) if along_x else (depth, position)
+            if harbour.boat(x, y, wind, "sailboat", s.below(len(PAINTS))):
+                break

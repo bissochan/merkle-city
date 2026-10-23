@@ -24,8 +24,9 @@ from mathutils import Euler, Matrix, Vector
 
 MM = 1 / 1000
 COLOUR_LAYER = "Col"
-BASE, EMISSIVE = 0, 1
-"""Material slots: BASE for everything, EMISSIVE for lit windows, signs and lamp heads."""
+BASE, EMISSIVE, GLOSS = 0, 1, 2
+"""Material slots: BASE for everything, EMISSIVE for lit windows, signs and lamp heads,
+GLOSS for water, which reflects the city a little."""
 LIT_STRENGTH = 2.2
 
 # Heights (m). The carriageway is at 0; sidewalks, quays and blocks are raised.
@@ -63,6 +64,8 @@ QUAY = (0.62, 0.56, 0.46)
 STONE = (0.70, 0.66, 0.58)
 BANK = (0.46, 0.34, 0.22)
 WATER = (0.04, 0.34, 0.46)
+WATER_ROUGHNESS = 0.12
+FOAM = (0.86, 0.92, 0.94)
 DECK = (0.52, 0.36, 0.22)
 GLASS = (0.10, 0.17, 0.24)
 CURTAIN_GLASS = (0.18, 0.34, 0.48)
@@ -639,7 +642,8 @@ def street(bm, layer, entry, profiles, grass) -> None:
             c.box(0, c.length, v, v + w, GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
         else:
             top, side, colour = SURFACES[surface]
-            c.box(0, c.length, v, v + w, GROUND_BOTTOM, top, side, colour)
+            c.box(0, c.length, v, v + w, GROUND_BOTTOM, top, side, colour,
+                  GLOSS if surface == "water" else BASE)  # fmt: skip
         if surface == "road":
             roads.append((v, v + w))
         if surface == "paving":
@@ -698,11 +702,13 @@ def crossing(bm, layer, entry, grid, water) -> None:
     if water["line"][0] == "h":
         add_box(bm, layer, (x0, y0, x1, y0 + q), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x0, y1 - q, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
-        add_box(bm, layer, (x0, y0 + q, x1, y1 - q), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        add_box(bm, layer, (x0, y0 + q, x1, y1 - q), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER,
+                GLOSS)  # fmt: skip
     else:
         add_box(bm, layer, (x0, y0, x0 + q, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
         add_box(bm, layer, (x1 - q, y0, x1, y1), GROUND_BOTTOM, CURB, STONE, QUAY)
-        add_box(bm, layer, (x0 + q, y0, x1 - q, y1), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        add_box(bm, layer, (x0 + q, y0, x1 - q, y1), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER,
+                GLOSS)  # fmt: skip
 
 
 def bridges(bm, layer, plan) -> None:
@@ -731,10 +737,10 @@ def bridges(bm, layer, plan) -> None:
         bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
 
 
-def river_outline(river) -> tuple[list, list]:
-    """Left and right banks of the channel (m), offset along averaged normals."""
+def river_outline(river, extra: float = CHANNEL_MARGIN) -> tuple[list, list]:
+    """Left and right edges (m) `extra` beyond the water, offset along averaged normals."""
     points = [(x * MM, y * MM) for x, y in river["points"]]
-    half = river["width"] * MM / 2 + CHANNEL_MARGIN
+    half = river["width"] * MM / 2 + extra
     left, right = [], []
     for k, (x, y) in enumerate(points):
         a = points[max(0, k - 1)]
@@ -803,7 +809,7 @@ def river_water(bm, layer, river, season, site) -> None:
         quad = (left[k], right[k], right[k + 1], left[k + 1])
         if not any(inside(p) for p in quad):
             continue
-        add_face(bm, layer, [(*clamp(p), WATER_LEVEL) for p in quad], WATER)
+        add_face(bm, layer, [(*clamp(p), WATER_LEVEL) for p in quad], WATER, GLOSS)
     reed = REED_BY_SEASON[season]
     for k in range(2, len(left) - 2, REED_STEP):
         for bank, other in ((left[k], right[k]), (right[k], left[k])):
@@ -827,7 +833,7 @@ def park(bm, layer, entry, season) -> None:
         pond = rect_m(entry["park"]["pond"])
         add_box(bm, layer, (pond[0] - 0.5, pond[1] - 0.5, pond[2] + 0.5, pond[3] + 0.5), GRASS,
                 GRASS + 0.15, STONE, STONE)  # fmt: skip
-        add_box(bm, layer, pond, GRASS, GRASS + 0.17, WATER, WATER)
+        add_box(bm, layer, pond, GRASS, GRASS + 0.17, WATER, WATER, GLOSS)
     for k, bed in enumerate(entry["park"]["beds"]):
         flower_bed(bm, layer, rect_m(bed), k, season)
 
@@ -878,7 +884,7 @@ def stepped_vault(bm, layer, x0, x1, y0, y1, z_spring, z_crown, colour, steps=6)
 def lm_fountain(bm, layer, c, h, p, lit):
     cx, cy = c
     add_prism(bm, layer, c, CURB, CURB + 0.7, 7.0, 7.0, 20, STONE)
-    add_prism(bm, layer, c, CURB + 0.7, CURB + 0.72, 6.5, 6.5, 20, WATER)
+    add_prism(bm, layer, c, CURB + 0.7, CURB + 0.72, 6.5, 6.5, 20, WATER, GLOSS)
     add_prism(bm, layer, c, CURB, CURB + h * 0.55, 0.7, 0.5, 10, STONE)
     add_prism(bm, layer, c, CURB + h * 0.55, CURB + h * 0.62, 0.5, 2.2, 12, STONE)
     add_prism(bm, layer, c, CURB + h * 0.62, CURB + h, 0.35, 0, 8, (0.70, 0.88, 0.95))
@@ -985,7 +991,7 @@ def lm_triumphal_arch(bm, layer, c, h, p, lit):
 
 def lm_obelisk(bm, layer, c, h, p, lit):
     add_prism(bm, layer, c, CURB, CURB + 0.6, 9.0, 9.0, 20, STONE)
-    add_prism(bm, layer, c, CURB + 0.6, CURB + 0.62, 8.4, 8.4, 20, WATER)
+    add_prism(bm, layer, c, CURB + 0.6, CURB + 0.62, 8.4, 8.4, 20, WATER, GLOSS)
     add_prism(bm, layer, c, CURB, CURB + 1.6, 2.6, 2.6, 4, STONE, rotation=math.pi / 4)
     add_prism(bm, layer, c, CURB + 1.6, CURB + h * 0.9, 1.6, 1.0, 4, (0.86, 0.80, 0.66),
               rotation=math.pi / 4)  # fmt: skip
@@ -1270,7 +1276,7 @@ def build_ground(plan, materials, collection) -> list:
     for piece in plan["site"]["fill"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.1, BANK, grass)
     for piece in plan["site"]["water"]:
-        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER, GLOSS)
     for piece in plan["site"]["promenade"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, CURB, STONE, PLAZA)
     land = new_object("site", bm, materials, collection)
@@ -1500,6 +1506,322 @@ def build_props(plan, materials, scene_collection) -> None:
         place(f"vehicle_{k:04d}", meshes[key], vehicles, x, y, 0.0, heading)
 
 
+# ------------------------------------------------------------------ furniture and water
+
+
+SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN = (1.0, 0.10, 0.06), (1.0, 0.62, 0.05), (0.15, 1.0, 0.35)
+SIGNAL_OFF = (0.12, 0.12, 0.12)
+SHELTER_ROOF = (0.20, 0.42, 0.72)
+HYDRANT = (0.80, 0.10, 0.08)
+DUCK_BODY, DUCK_HEAD, BEAK = (0.52, 0.40, 0.26), (0.10, 0.36, 0.16), (0.98, 0.62, 0.10)
+HULL_WOOD = (0.55, 0.36, 0.20)
+WHITE = (0.94, 0.94, 0.92)
+SAIL = (0.97, 0.96, 0.92)
+PLANTER = (0.62, 0.50, 0.38)
+
+
+def traffic_light_mesh(name: str, lit: tuple, materials):
+    """Post at the origin; the signal heads face -x and -y, the roads a corner post sees
+    when placed turned by its heading minus 45 degrees."""
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-0.07, -0.07, 0.07, 0.07), 0.0, 3.4, LAMP_POST, LAMP_POST)
+    add_box(bm, layer, (-0.2, -0.2, 0.2, 0.2), 2.3, 3.4, LAMP_POST, LAMP_POST)
+    for k, colour in enumerate((SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN)):
+        on = colour == lit
+        paint, material = (colour, EMISSIVE) if on else (SIGNAL_OFF, BASE)
+        z = 3.15 - k * 0.34
+        add_box(bm, layer, (-0.26, -0.1, -0.2, 0.1), z - 0.11, z + 0.11, paint, paint, material)
+        add_box(bm, layer, (-0.1, -0.26, 0.1, -0.2), z - 0.11, z + 0.11, paint, paint, material)
+    return finish_mesh(name, bm, materials)
+
+
+def bus_stop_mesh(name: str, lit: bool, materials):
+    """A glass shelter 4 m long along y, open towards +x (the road), with a bench and a sign."""
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-0.75, -2.0, -0.65, 2.0), 0.0, 2.4, CURTAIN_GLASS, CURTAIN_GLASS)
+    for y in (-2.0, 1.92):
+        add_box(bm, layer, (-0.75, y, 0.55, y + 0.08), 0.0, 2.4, CURTAIN_GLASS, CURTAIN_GLASS)
+    for x, y in ((-0.75, -2.0), (-0.75, 1.92), (0.47, -2.0), (0.47, 1.92)):
+        add_box(bm, layer, (x, y, x + 0.08, y + 0.08), 0.0, 2.4, STEEL, STEEL)
+    add_box(bm, layer, (-0.85, -2.15, 0.75, 2.15), 2.4, 2.55, SHELTER_ROOF, SHELTER_ROOF)
+    add_box(bm, layer, (-0.6, -1.6, -0.2, 1.6), 0.42, 0.5, WOOD, WOOD)
+    ad = LIT_WINDOW if lit else (0.95, 0.85, 0.40)
+    add_box(bm, layer, (-0.64, -1.4, -0.6, 0.2), 0.8, 2.0, ad, ad, EMISSIVE if lit else BASE)
+    add_box(bm, layer, (0.6, 2.3, 0.68, 2.38), 0.0, 2.6, STEEL, STEEL)
+    add_prism(bm, layer, (0.64, 2.34), 2.6, 3.0, 0.28, 0.28, 10, SHELTER_ROOF)
+    return finish_mesh(name, bm, materials)
+
+
+def hydrant_mesh(name: str, materials):
+    bm, layer = new_bmesh()
+    add_prism(bm, layer, (0, 0), 0.0, 0.55, 0.16, 0.16, 8, HYDRANT)
+    add_prism(bm, layer, (0, 0), 0.55, 0.72, 0.18, 0.05, 8, HYDRANT)
+    add_box(bm, layer, (-0.26, -0.06, 0.26, 0.06), 0.32, 0.44, HYDRANT, HYDRANT)
+    return finish_mesh(name, bm, materials)
+
+
+def dehors_mesh(name: str, colour, materials):
+    """A café table with two chairs under an umbrella in the shop's accent colour."""
+    bm, layer = new_bmesh()
+    add_prism(bm, layer, (0, 0), 0.0, 0.72, 0.05, 0.05, 6, LAMP_POST)
+    add_prism(bm, layer, (0, 0), 0.72, 0.76, 0.42, 0.42, 10, WHITE)
+    for y in (-0.62, 0.62):
+        add_box(bm, layer, (-0.2, y - 0.2, 0.2, y + 0.2), 0.42, 0.47, colour, colour)
+        back = y + (0.2 if y > 0 else -0.2)
+        add_box(bm, layer, (-0.2, min(y, back), 0.2, max(y, back) + 0.0), 0.0, 0.42, LAMP_POST,
+                LAMP_POST)  # fmt: skip
+        add_box(bm, layer, (-0.2, back - 0.03, 0.2, back + 0.03), 0.47, 0.9, colour, colour)
+    add_prism(bm, layer, (0, 0), 0.76, 2.2, 0.03, 0.03, 6, WHITE)
+    for k in range(8):
+        a0, a1 = 2 * math.pi * k / 8, 2 * math.pi * (k + 1) / 8
+        paint = colour if k % 2 == 0 else WHITE
+        add_face(bm, layer, ((math.cos(a0), math.sin(a0), 1.95), (math.cos(a1), math.sin(a1), 1.95),
+                             (0, 0, 2.3)), paint)  # fmt: skip
+    return finish_mesh(name, bm, materials)
+
+
+def kiosk_mesh(name: str, colour, lit: bool, materials):
+    """A small newsstand or ice-cream kiosk serving towards +x."""
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-1.2, -1.2, 1.2, 1.2), 0.0, 2.6, colour, colour)
+    walls((-1.2, -1.2, 1.2, 1.2))[1].quad(bm, layer, 0.15, 0.85, 0.95, 2.0, 0.03,
+                                          LIT_WINDOW if lit else GLASS,
+                                          EMISSIVE if lit else BASE)  # fmt: skip
+    add_box(bm, layer, (1.2, -1.1, 1.55, 1.1), 0.9, 0.98, WHITE, WHITE)
+    for k in range(6):
+        y0, y1 = -1.2 + 2.4 * k / 6, -1.2 + 2.4 * (k + 1) / 6
+        paint = WHITE if k % 2 else colour
+        add_face(bm, layer, ((1.2, y0, 2.35), (1.2, y1, 2.35), (1.9, y1, 2.0), (1.9, y0, 2.0)),
+                 paint)  # fmt: skip
+    add_box(bm, layer, (-1.4, -1.4, 1.4, 1.4), 2.6, 2.75, WHITE, WHITE)
+    sign = EMISSIVE if lit else BASE
+    add_box(bm, layer, (-0.8, -0.1, 0.8, 0.1), 2.75, 3.25, colour, colour, sign)
+    return finish_mesh(name, bm, materials)
+
+
+def planter_mesh(name: str, season: str, materials):
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-0.45, -0.45, 0.45, 0.45), 0.0, 0.5, PLANTER, (0.36, 0.25, 0.14))
+    if season == "winter":
+        add_blob(bm, layer, (0, 0), 0.5, 1.2, 0.42, 6, (0.10, 0.26, 0.14))
+        return finish_mesh(name, bm, materials)
+    add_blob(bm, layer, (0, 0), 0.45, 1.05, 0.4, 6, (0.18, 0.46, 0.12))
+    for k, (x, y) in enumerate(((-0.2, -0.15), (0.18, -0.2), (0.0, 0.2), (0.22, 0.15))):
+        flower = FLOWERS[k % len(FLOWERS)]
+        add_box(bm, layer, (x - 0.09, y - 0.09, x + 0.09, y + 0.09), 0.9, 1.08, flower, flower)
+    return finish_mesh(name, bm, materials)
+
+
+def bicycle_mesh(name: str, paint, materials):
+    """A bicycle 1.8 m long along x, wheels as octagons in the xz plane."""
+    bm, layer = new_bmesh()
+    radius, hub_z = 0.34, 0.34
+    for cx in (-0.55, 0.55):
+        ring = [(cx + radius * math.cos(2 * math.pi * k / 8), 0.0,
+                 hub_z + radius * math.sin(2 * math.pi * k / 8)) for k in range(8)]  # fmt: skip
+        for k in range(8):
+            add_beam(bm, layer, ring[k], ring[(k + 1) % 8], 0.06, TYRE)
+    rear, front = (-0.55, 0.0, hub_z), (0.55, 0.0, hub_z)
+    seat, head, crank = (-0.2, 0.0, 0.9), (0.38, 0.0, 0.95), (-0.05, 0.0, hub_z)
+    for a, b in ((rear, seat), (seat, crank), (crank, rear), (crank, head), (seat, head),
+                 (head, front)):  # fmt: skip
+        add_beam(bm, layer, a, b, 0.05, paint)
+    add_box(bm, layer, (-0.32, -0.08, -0.08, 0.08), 0.92, 0.98, TYRE, TYRE)
+    add_beam(bm, layer, (0.4, -0.28, 1.05), (0.4, 0.28, 1.05), 0.04, LAMP_POST)
+    return finish_mesh(name, bm, materials)
+
+
+def hull(bm, layer, length, width, depth, freeboard, colour, deck_colour, bow: float = 0.3):
+    """A boat hull along x: a pointed bow at +x, a square stern, flat deck at `freeboard`."""
+    hl, hw = length / 2, width / 2
+    top = [(-hl, -hw), (hl - length * bow, -hw), (hl, 0.0), (hl - length * bow, hw), (-hl, hw)]
+    low = [(x * 0.85, y * 0.6) for x, y in top]
+    for k in range(len(top)):
+        j = (k + 1) % len(top)
+        add_face(bm, layer, ((*low[k], -depth), (*low[j], -depth), (*top[j], freeboard),
+                             (*top[k], freeboard)), colour)  # fmt: skip
+    add_face(bm, layer, [(*p, freeboard) for p in top], deck_colour)
+
+
+def boat_mesh(name: str, kind: str, length, width, paint, lit: bool, materials):
+    """Boats along +x centred on the origin, floating at z = 0."""
+    bm, layer = new_bmesh()
+    if kind == "rowboat":
+        hull(bm, layer, length, width, 0.2, 0.35, paint, HULL_WOOD, 0.28)
+        for x in (-0.6, 0.5):
+            add_box(bm, layer, (x - 0.15, -width / 2 + 0.1, x + 0.15, width / 2 - 0.1), 0.35, 0.42,
+                    WOOD, WOOD)  # fmt: skip
+        add_beam(bm, layer, (-0.1, -width / 2 - 0.1, 0.45), (-0.9, -width / 2 - 0.7, 0.0), 0.06,
+                 WOOD)  # fmt: skip
+        add_beam(bm, layer, (-0.1, width / 2 + 0.1, 0.45), (-0.9, width / 2 + 0.7, 0.0), 0.06, WOOD)
+    elif kind == "sailboat":
+        hull(bm, layer, length, width, 0.5, 0.6, WHITE, HULL_WOOD, 0.32)
+        add_ring(bm, layer, (-length / 2, -width / 2, length / 2 - length * 0.32, width / 2),
+                 0.45, 0.6, 0.02, paint, paint)  # fmt: skip
+        add_box(bm, layer, (-1.6, -0.8, 0.6, 0.8), 0.6, 1.2, WHITE, WHITE)
+        mast = (0.9, 0.0)
+        add_prism(bm, layer, mast, 0.6, 9.5, 0.08, 0.06, 6, WHITE)
+        add_face(bm, layer, ((0.85, 0.0, 1.6), (-2.9, 0.0, 1.6), (0.85, 0.0, 9.2)), SAIL)
+        add_face(bm, layer, ((0.95, 0.0, 1.4), (3.2, 0.0, 0.9), (0.95, 0.0, 8.6)), SAIL)
+    else:
+        hull(bm, layer, length, width, 1.2, 1.4, paint, (0.66, 0.66, 0.64), 0.12)
+        hw = width / 2 - 0.6
+        add_box(bm, layer, (-length / 2 + 2.0, -hw, length * 0.18, hw), 1.4, 4.2, WHITE, WHITE)
+        add_box(bm, layer, (-length / 2 + 4.0, -hw + 0.6, length * 0.05, hw - 0.6), 4.2, 6.6,
+                WHITE, WHITE)  # fmt: skip
+        add_box(bm, layer, (-length * 0.02, -hw + 1.2, length * 0.08, hw - 1.2), 6.6, 7.8,
+                CURTAIN_GLASS, WHITE)  # fmt: skip
+        for z0, z1 in ((2.4, 3.4), (4.9, 5.8)):
+            for y in (-hw - 0.03, hw + 0.03):
+                add_box(bm, layer, (-length / 2 + 4.5, y - 0.02, length * 0.04, y + 0.02), z0, z1,
+                        LIT_WINDOW if lit else GLASS, LIT_WINDOW if lit else GLASS,
+                        EMISSIVE if lit else BASE)  # fmt: skip
+        add_prism(bm, layer, (-length * 0.22, 0.0), 6.6, 9.4, 1.0, 0.9, 10, paint)
+        add_prism(bm, layer, (-length * 0.22, 0.0), 9.4, 9.9, 0.9, 0.9, 10, TYRE)
+    return finish_mesh(name, bm, materials)
+
+
+def duck_mesh(name: str, materials):
+    bm, layer = new_bmesh()
+    add_blob(bm, layer, (0, 0), -0.04, 0.2, 0.17, 6, DUCK_BODY)
+    add_prism(bm, layer, (0.12, 0), 0.14, 0.24, 0.05, 0.05, 6, DUCK_HEAD)
+    add_blob(bm, layer, (0.15, 0), 0.22, 0.36, 0.08, 6, DUCK_HEAD)
+    add_box(bm, layer, (0.2, -0.03, 0.29, 0.03), 0.27, 0.3, BEAK, BEAK)
+    return finish_mesh(name, bm, materials)
+
+
+def jetty(bm, layer, rect, top: float) -> None:
+    """A plank deck on posts down to the river bed."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 > y1 - y0
+    length = (x1 - x0) if along_x else (y1 - y0)
+    step = 0.5
+    k = 0
+    while k * step < length - 0.01:
+        a, b = k * step, min(length, (k + 1) * step - 0.06)
+        plank = (x0 + a, y0, x0 + b, y1) if along_x else (x0, y0 + a, x1, y0 + b)
+        add_box(bm, layer, plank, top - 0.12, top, DECK, WOOD if k % 2 else DECK)
+        k += 1
+    posts = max(2, round(length / 2.5) + 1)
+    for k in range(posts):
+        t = length * k / (posts - 1)
+        for side in (0, 1):
+            if along_x:
+                px, py = min(x1 - 0.12, x0 + t), (y0 if side == 0 else y1 - 0.24)
+            else:
+                px, py = (x0 if side == 0 else x1 - 0.24), min(y1 - 0.12, y0 + t)
+            add_box(bm, layer, (px, py, px + 0.24, py + 0.24), RIVER_BED, top + 0.5, DECK, DECK)
+
+
+def foam(bm, layer, plan) -> None:
+    """A light ribbon of foam where the water meets the river banks, the canal quays and
+    the promenade."""
+    water = plan["water"]
+    site = rect_m(plan["site"]["rect"])
+    z = WATER_LEVEL + 0.012
+    if water["river"]:
+        outer = river_outline(water["river"], CHANNEL_MARGIN)
+        inner = river_outline(water["river"], CHANNEL_MARGIN - 0.7)
+        x0, y0, x1, y1 = site
+
+        def clamp(p):
+            return (min(x1, max(x0, p[0])), min(y1, max(y0, p[1])))
+
+        for edge in (0, 1):
+            a, b = outer[edge], inner[edge]
+            for k in range(len(a) - 1):
+                quad = (a[k], b[k], b[k + 1], a[k + 1])
+                if not edge:
+                    quad = quad[1::-1] + quad[:1:-1]
+                if any(x0 <= p[0] <= x1 and y0 <= p[1] <= y1 for p in quad):
+                    add_face(bm, layer, [(*clamp(p), z) for p in quad], FOAM, GLOSS)
+    if water["kind"] == "canal":
+        for rect in water["rects"]:
+            x0, y0, x1, y1 = rect_m(rect)
+            sx0, sy0, sx1, sy1 = site
+            x0, y0, x1, y1 = max(x0, sx0), max(y0, sy0), min(x1, sx1), min(y1, sy1)
+            if water["line"][0] == "h":
+                strips = ((x0, y0, x1, y0 + 0.5), (x0, y1 - 0.5, x1, y1))
+            else:
+                strips = ((x0, y0, x0 + 0.5, y1), (x1 - 0.5, y0, x1, y1))
+            for strip in strips:
+                add_box(bm, layer, strip, z - 0.01, z, FOAM, FOAM, GLOSS)
+    for piece in plan["site"]["promenade"]:
+        x0, y0, x1, y1 = rect_m(piece)
+        strip = {
+            "north": (x0, y1, x1, y1 + 0.8),
+            "south": (x0, y0 - 0.8, x1, y0),
+            "east": (x1, y0, x1 + 0.8, y1),
+            "west": (x0 - 0.8, y0, x0, y1),
+        }[water["side"]]
+        add_box(bm, layer, strip, z - 0.01, z, FOAM, FOAM, GLOSS)
+
+
+def build_street_life(plan, materials, scene_collection) -> None:
+    """Street furniture, jetties, boats, ducks and foam: shared meshes, instanced."""
+    season = plan["traits"]["season"]
+    lit = plan["lighting"]["lamps_on"]
+    accents = [oklch(c) for c in plan["traits"]["palette"]["accents"]]
+    paints = [oklch(c) for c in plan["vehicles"]["paints"]]
+    furniture = plan["furniture"]
+    collection = bpy.data.collections.new("street_life")
+    scene_collection.children.link(collection)
+    cache: dict = {}
+
+    def mesh(key, make):
+        if key not in cache:
+            cache[key] = make()
+        return cache[key]
+
+    for k, (x, y, heading) in enumerate(furniture["traffic_lights"]):
+        signal = SIGNAL_RED if heading in (45, 225) else SIGNAL_GREEN
+        name = "traffic_light_red" if signal == SIGNAL_RED else "traffic_light_green"
+        shape = mesh(name, lambda n=name, s=signal: traffic_light_mesh(n, s, materials))
+        place(f"traffic_light_{k:03d}", shape, collection, x, y, CURB, heading - 45)
+    for k, (x, y, heading) in enumerate(furniture["bus_stops"]):
+        shape = mesh("bus_stop", lambda: bus_stop_mesh("bus_stop", lit, materials))
+        place(f"bus_stop_{k:03d}", shape, collection, x, y, CURB, heading)
+    for k, (x, y, heading) in enumerate(furniture["hydrants"]):
+        shape = mesh("hydrant", lambda: hydrant_mesh("hydrant", materials))
+        place(f"hydrant_{k:03d}", shape, collection, x, y, CURB, heading)
+    for k, (x, y, heading, accent) in enumerate(furniture["dehors"]):
+        name = f"dehors_{accent}"
+        shape = mesh(name, lambda n=name, a=accent: dehors_mesh(n, accents[a], materials))
+        place(f"dehors_{k:03d}", shape, collection, x, y, CURB, heading)
+    for k, (x, y, heading, accent) in enumerate(furniture["kiosks"]):
+        name = f"kiosk_{accent}"
+        shape = mesh(name, lambda n=name, a=accent: kiosk_mesh(n, accents[a], lit, materials))
+        place(f"kiosk_{k:03d}", shape, collection, x, y, CURB, heading)
+    for k, (x, y, heading) in enumerate(furniture["planters"]):
+        shape = mesh("planter", lambda: planter_mesh("planter", season, materials))
+        place(f"planter_{k:03d}", shape, collection, x, y, CURB, heading)
+    for k, (x, y, heading, paint) in enumerate(furniture["bicycles"]):
+        name = f"bicycle_{paint}"
+        shape = mesh(name, lambda n=name, p=paint: bicycle_mesh(n, paints[p], materials))
+        place(f"bicycle_{k:03d}", shape, collection, x, y, CURB, heading)
+
+    life = plan["water_life"]
+    for k, (x, y, heading, kind, paint) in enumerate(life["boats"]):
+        name, length, width = life["boat_types"][kind]
+        key = f"boat_{name}_{paint}"
+        shape = mesh(key, lambda n=key, t=name, a=length, b=width, p=paint: boat_mesh(
+            n, t, a * MM, b * MM, paints[p], lit, materials))  # fmt: skip
+        place(f"boat_{k:03d}", shape, collection, x, y, WATER_LEVEL, heading)
+    for k, (x, y, heading) in enumerate(life["ducks"]):
+        shape = mesh("duck", lambda: duck_mesh("duck", materials))
+        ponds = [rect_m(b["park"]["pond"]) for b in plan["blocks"]
+                 if b["kind"] == "park" and b["park"]["pond"]]  # fmt: skip
+        on_pond = any(p[0] <= x * MM <= p[2] and p[1] <= y * MM <= p[3] for p in ponds)
+        place(f"duck_{k:03d}", shape, collection, x, y, GRASS + 0.17 if on_pond else WATER_LEVEL,
+              heading)  # fmt: skip
+    bm, layer = new_bmesh()
+    for rect in life["jetties"]:
+        top = CURB if plan["water"]["kind"] == "sea" else 0.15
+        jetty(bm, layer, rect_m(rect), top)
+    foam(bm, layer, plan)
+    new_object("jetties_and_foam", bm, materials, collection)
+
+
 # --------------------------------------------------------------------------------- scene
 
 
@@ -1509,12 +1831,12 @@ def node_tree(owner):
     return owner.node_tree
 
 
-def vertex_colour_material(name: str, emission: float = 0.0):
+def vertex_colour_material(name: str, emission: float = 0.0, roughness: float = 0.8):
     """Principled BSDF fed by the vertex colours; `emission` > 0 also makes them glow."""
     material = bpy.data.materials.new(name)
     tree = node_tree(material)
     principled = tree.nodes["Principled BSDF"]
-    principled.inputs["Roughness"].default_value = 0.8
+    principled.inputs["Roughness"].default_value = roughness
     attribute = tree.nodes.new("ShaderNodeVertexColor")
     attribute.layer_name = COLOUR_LAYER
     tree.links.new(attribute.outputs["Color"], principled.inputs["Base Color"])
@@ -1845,12 +2167,14 @@ def main(argv: list[str]) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     clear_scene()
     materials = (vertex_colour_material("city_base"),
-                 vertex_colour_material("city_lit", LIT_STRENGTH))  # fmt: skip
+                 vertex_colour_material("city_lit", LIT_STRENGTH),
+                 vertex_colour_material("city_water", roughness=WATER_ROUGHNESS))  # fmt: skip
     collection = bpy.context.scene.collection
     carved = build_ground(plan, materials, collection)
     carved += build_blocks(plan, materials, collection)
     build_water(plan, materials, collection, carved)
     build_props(plan, materials, collection)
+    build_street_life(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
     if args.plan_hash:
         bpy.context.scene["plan_hash"] = args.plan_hash

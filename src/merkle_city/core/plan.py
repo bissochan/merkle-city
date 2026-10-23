@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Any
 
 from merkle_city.core.blocks import plan_block
+from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
 from merkle_city.core.landmarks import choose_major, choose_minor, fallback_major, plaza_dressing
@@ -28,10 +29,11 @@ from merkle_city.core.rng import Stream
 from merkle_city.core.streets import PROFILES, plan_streets
 from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
+from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 8
+PLAN_VERSION = 9
 """Schema of the JSON document."""
-ALGORITHM = "planner/8"
+ALGORITHM = "planner/9"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 22_000
 """Countryside around the outer streets on the diorama slab."""
@@ -164,6 +166,18 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         benches += block_benches
     plants += _meadow(site["fill"], landmarks, water, terrain_seed)
 
+    # Water life first (its jetties block the promenade), then street furniture, all
+    # clear of lamps, plants, benches and each other.
+    clearance = obstacles(streets["lamps"], plants, benches)
+    taken = ground + [tuple(lm["rect"]) for lm in landmarks]
+    water_life = plan_water_life(water, site, streets["streets"], streets["intersections"],
+                                 entries, landmarks, taken, clearance, terrain_seed)  # fmt: skip
+    piers = [tuple(r) for r in water_life["jetties"]]
+    piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
+    furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
+                               site["promenade"], water, clearance, piers, terrain_seed,
+                               len(traits["palette"]["accents"]))  # fmt: skip
+
     return {
         "plan_version": PLAN_VERSION,
         "algorithm": ALGORITHM,
@@ -207,6 +221,8 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "benches": benches,
         "lamps": streets["lamps"],
         "vehicles": {**catalogue(), "items": streets["vehicles"]},
+        "furniture": furniture,
+        "water_life": water_life,
     }
 
 

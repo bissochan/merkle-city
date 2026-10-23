@@ -1,4 +1,4 @@
-# City plan format (plan_version 8, planner/8)
+# City plan format (plan_version 9, planner/9)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -214,6 +214,55 @@ Street props come from the terrain seed and the corridor id, block contents
 from the block seed: both stable when appending data. Countryside plants follow
 the site, which grows with the city.
 
+## Street furniture
+
+`furniture` holds small things on the walkways (sidewalks, pedestrian paving,
+quays, the corner squares of intersections, the promenade), each `[x, y,
+heading, ...]` with the heading facing the carriageway:
+
+- `traffic_lights`: at the four corners of every dry intersection where three or
+  more driveable corridors meet; the heading points diagonally at its middle;
+- `bus_stops`: a shelter on one sidewalk of a third of the streets and
+  boulevards, 16 m or 32 m along, between the lamps;
+- `hydrants`: by the curb of two driveable corridors in three;
+- `dehors`: café tables with an umbrella in front of shops (`ground == "shop"`),
+  every 3 m along the front, 2 m out, `[x, y, heading, accent]` in the shop's
+  accent colour; from the block seed and the lot;
+- `kiosks`: `[x, y, heading, accent]` on half the pedestrian ways and on the
+  promenade;
+- `planters`: against the buildings, 12 m and 36 m along, on half the slots;
+- `bicycles`: `[x, y, heading, paint]` in racks of 2–4 side by side.
+
+Corridor items come from the terrain seed and the corridor id. Nothing stands
+on a bridge or within the river's bank.
+
+## Water life
+
+`water_life`, from the terrain seed (park ponds: their block's seed):
+
+- `jetties`: wooden decks `[x0, y0, x1, y1]`: on a river, from one bank where the
+  course runs nearly along its flow axis, out in the countryside (2 m on land,
+  3.5 m over the water); on a seafront, 16 m out from the promenade;
+- `boats`: `[x, y, heading, type, paint]`, `type` indexing `boat_types`
+  (`[name, length, width]`: `rowboat`, `sailboat`, `ferry`), `paint` the vehicle
+  paints. Rowboats moor beside the jetties, float along the river and line the
+  canal's quays; a seafront has a ferry along the shore and sailboats that all
+  head into the same wind;
+- `ducks`: `[x, y, heading]` in small groups on rivers, canals and park ponds.
+
+Headings are multiples of 15 degrees and turn through an integer table of
+cosines and sines in thousandths (`core/clearance.py`), so footprints are exact
+integers. Boats keep their corners 0.4 m inside the water, clear of bridges,
+piers and jetties.
+
+## Footprints
+
+Furniture, boats and ducks have footprints made of circles (`SHAPES` in
+`core/clearance.py`; a boat is a row of circles of its half width), and are placed
+so that no footprint overlaps another one, a lamp post (0.3 m), a tree (1.5 m), a
+bush (0.8 m) or a bench (0.9 m). Water life is placed first, then furniture kind
+by kind in the order above.
+
 ## Site
 
 `site` is the diorama slab: the smallest square around the street grid with a
@@ -236,7 +285,10 @@ The render, not the glb, adds a miniature look the plan does not describe:
   of birds. Their positions are not random: the n-th number the builder needs is
   `mix32(seed, n) / 2^32`, the hash used for lit windows, with `seed` the first
   32 bits of the root, so the same plan always gets the same sky;
-- the `Standard` view transform with the `Medium High Contrast` look.
+- the `Standard` view transform with the `Medium High Contrast` look;
+- water (rivers, canals, the sea, ponds and fountains) uses a third, glossy
+  material, and a light ribbon of foam lines river banks, canal quays and the
+  promenade.
 
 Clouds, birds and the overlay are added after the glb export, and street lights (real spot
 lights) are not exported.
@@ -250,6 +302,9 @@ a corridor, stay off the river and its bank, and hold their building;
 countryside landmarks stand on the meadow, clear of the river; vehicles stay on
 carriageways, out of the river and without overlapping; lamps stand beside the
 carriageway; plants stand on the site, clear of buildings, water, the river and
-carriageways. Property tests run it on random datasets, and check that
+carriageways; furniture stands on a walkway without reaching a road, water, a
+pier or a block; boats lie in the water and in the site, clear of bridges and
+piers; ducks swim; jetties stay off the city; and no footprint overlaps another
+one, a lamp, a plant or a bench. Property tests run it on random datasets, and check that
 appending a leaf keeps the water and every complete block that is not a major
 landmark's block in either plan, apart from the style fields that follow the root.
