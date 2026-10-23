@@ -1,4 +1,4 @@
-# City plan format (plan_version 5, planner/5)
+# City plan format (plan_version 6, planner/6)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -173,10 +173,59 @@ lit = x mod 1000 < lit_permille[type]
 (murmur3's 32-bit finaliser), so the lit pattern is part of the plan's
 contract even though the builder computes it.
 
+`lighting.lamps_on` is true except by day; it switches street lights, the
+light pools under them and landmark lights.
+
+## Landmarks
+
+One to three per city, drawn from the root (so they change with the data),
+each kind at most once. Kinds are drawn by weight without replacement; a kind
+that fits no free site is skipped and the next one is drawn.
+
+| kind | weight | footprint (along × across) | height |
+|---|---|---|---|
+| `tower` | 20 | 16 × 16 m | 120–200 m |
+| `cathedral` | 20 | 56 × 28 m | 40–60 m |
+| `stadium` | 15 | 100 × 64 m | 16–24 m |
+| `ferris_wheel` | 15 | 50 × 12 m | 45–65 m |
+| `obelisk` | 15 | 12 × 12 m | 25–45 m |
+| `lighthouse` | 15 | 10 × 10 m | 24–34 m |
+
+Landmarks stand on plazas, taken from the centre outwards (ring, then index);
+the lighthouse exists only in coast cities and stands on a park or a meadow
+piece (`fill_<k>`) touching the sea. The footprint is centred on its site with
+at least 4 m around it; `axis` follows the site's longer side. The builder owns
+the shapes.
+
+## Trees, street lights and vehicles
+
+- `trees.variants`: six shapes from the terrain seed (`round`, `conifer`,
+  `poplar`, with trunk, crown height and crown radius in mm). The builder colours
+  them by `season`.
+- `trees.items`: `[x, y, variant, scale_permille]`. Parks get a 9 m jittered
+  grid (3 in 4 kept), house gardens one tree in each yard strip at least 4 m
+  deep (1 in 2), full-width avenue pieces a median row every 16 m, and the
+  meadow a sparse 14 m grid (1 in 4). Trees keep 6 m clear of landmarks.
+- `lamps`: `[x, y, heading]` along full-width roads, alternating sides (avenues
+  every 32 m at 11 m from the centre line, streets every 30 m at 5.3 m, lanes
+  every 25 m at 2.4 m); `heading` points the arm across the road.
+- `vehicles.items`: `[x, y, heading, type, paint]` in the lanes of full-width
+  avenues (4 lanes) and streets (2 lanes), right-hand traffic, with gaps that
+  shrink towards the centre. `vehicles.types` gives `[name, length, width,
+  height]` (car, van, taxi, bus; buses only on avenues), `vehicles.paints` the
+  OKLCH paints and `vehicles.taxi` the taxi colour.
+
+Avenue props come from the terrain seed and the avenue id, street props from
+the neighbourhood seed and the street id, park and garden trees from the
+neighbourhood seed and the lot id: all stable when appending data. Meadow trees
+follow the site, which grows with the city.
+
 ## Site
 
-`site` is the diorama slab: a square around the occupied cells with a 60 m
-border, centred on them. `site.water` is the water inside it and `site.fill`
+`site` is the diorama slab: the smallest square around the occupied cells with
+a 60 m border, widened to show the city's water (the whole river band plus
+40 m, or the coastline plus 120 m of sea), so even a small town shows its river
+or coast. `site.water` is the water inside it and `site.fill`
 the dry land outside every cell's `ground`; ground, fill and water tile the
 slab exactly. The slab grows with the city, so unlike the cells it changes
 when leaves are appended.
@@ -186,8 +235,10 @@ when leaves are appended.
 `core/validate.py` checks a whole plan: no road, block or lot under water; no
 block overlapping a road or bridge; no overlapping lots; every `build` lot
 touching a dry road; buildings inside their lots; bridges over water; one
-connected road network (avenues, streets, lanes and bridges); and ground, fill
-and water tiling the site. Property tests run
+connected road network (avenues, streets, lanes and bridges); ground, fill
+and water tiling the site; vehicles inside driveable roads and never
+overlapping; lamps on roads; trees on the site and clear of buildings,
+landmarks and water; and landmarks inside their site. Property tests run
 it on random datasets, and check that appending a leaf keeps the water and every
 complete neighbourhood (except roof styles, which follow the root).
 
@@ -204,7 +255,11 @@ complete neighbourhood (except roof styles, which follow the root).
 | `bounds.min`, `bounds.max` | extent of the occupied cells in mm, `[x, y]` |
 | `water` | `kind`, `flow` (river), `side` (coast), `rects[]` |
 | `site` | `rect`, `water[]`, `fill[]`: see "Site" |
-| `lighting` | `lit_permille` per building type |
+| `lighting` | `lit_permille` per building type, `lamps_on` |
+| `landmarks[]` | `id`, `kind`, `lot` (lot id or `fill_<k>`), `rect`, `axis`, `height` |
+| `trees` | `variants[]`, `items[]`: see "Trees, street lights and vehicles" |
+| `lamps[]` | `[x, y, heading]` |
+| `vehicles` | `types[]`, `paints[]`, `taxi`, `items[]` |
 | `avenues[]` | `id`, `rect` (planned), `land[]` (dry pieces) |
 | `bridges[]` | `id`, `road` id, `rect`, `axis`, `span`, `style` |
 | `neighbourhoods[].index` | block index (leaf order) |

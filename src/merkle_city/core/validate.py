@@ -93,4 +93,71 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
         overlaps(a, b) for i, a in enumerate(tiles) for b in tiles[i + 1 :]
     ):
         problems.append("ground, fill and water do not tile the site")
+
+    problems += _validate_props(plan, roads, water, lots, site)
+    return problems
+
+
+class _Grid:
+    """Rectangles bucketed by 50 m cells, for point and rectangle lookups."""
+
+    SIZE = 50_000
+
+    def __init__(self, rects: list[Rect]) -> None:
+        self.cells: dict[tuple[int, int], list[Rect]] = {}
+        for rect in rects:
+            for key in self._keys(rect):
+                self.cells.setdefault(key, []).append(rect)
+
+    def _keys(self, rect: Rect):
+        s = self.SIZE
+        for gx in range(rect[0] // s, rect[2] // s + 1):
+            for gy in range(rect[1] // s, rect[3] // s + 1):
+                yield gx, gy
+
+    def near(self, rect: Rect) -> set[Rect]:
+        return {r for key in self._keys(rect) for r in self.cells.get(key, ())}
+
+
+def _validate_props(plan, roads: list[Rect], water: list[Rect], lots, site: Rect) -> list[str]:
+    from merkle_city.core.props import vehicle_footprint
+
+    problems: list[str] = []
+    lanes = {tuple(p) for n in plan["neighbourhoods"] for s in n["streets"] if s["kind"] == "lane"
+             for p in s["land"]}  # fmt: skip
+    driveable = _Grid([road for road in roads if road not in lanes])
+    footprints = [vehicle_footprint(v) for v in plan["vehicles"]["items"]]
+    for footprint in footprints:
+        if not any(contains(road, footprint) for road in driveable.near(footprint)):
+            problems.append(f"vehicle at {footprint} is off the road")
+    parked = _Grid(footprints)
+    for footprint in footprints:
+        if any(
+            other != footprint and overlaps(footprint, other) for other in parked.near(footprint)
+        ):
+            problems.append(f"vehicles overlap at {footprint}")
+
+    road_grid = _Grid(roads)
+    for x, y, _ in plan["lamps"]:
+        point = (x, y, x, y)
+        if not any(contains(road, point) for road in road_grid.near(point)):
+            problems.append(f"lamp at {x}, {y} is off the road")
+
+    solid = [
+        tuple(t["rect"]) for lot in lots if lot["use"] == "build" for t in lot["building"]["tiers"]
+    ]
+    solid += [tuple(lm["rect"]) for lm in plan["landmarks"]]
+    blocked = _Grid(solid + water)
+    for x, y, *_ in plan["trees"]["items"]:
+        point = (x, y, x, y)
+        if not contains(site, point):
+            problems.append(f"tree at {x}, {y} is off the site")
+        elif any(intersection(r, (x - 1, y - 1, x + 1, y + 1)) for r in blocked.near(point)):
+            problems.append(f"tree at {x}, {y} stands in a building, landmark or water")
+
+    sites = {lot["id"]: tuple(lot["rect"]) for lot in lots}
+    sites.update({f"fill_{k}": tuple(p) for k, p in enumerate(plan["site"]["fill"])})
+    for landmark in plan["landmarks"]:
+        if not contains(sites.get(landmark["lot"], (0, 0, 0, 0)), tuple(landmark["rect"])):
+            problems.append(f"{landmark['id']} leaves its site {landmark['lot']}")
     return problems

@@ -5,9 +5,10 @@ The same input always produces the same city; similar datasets produce similar c
 
 Status: early development. The core plans neighbourhoods, streets, blocks, lots,
 buildings (houses, apartments, shops, stepped towers, flat or gable roofs), water
-(river or coast), bridges (beam, arch, suspension) and windows lit by time of day,
-and the Blender builder renders them as an isometric diorama on a layered slab.
-Landmarks, trees, street lights and vehicles are not planned yet.
+(river or coast), bridges (beam, arch, suspension), windows lit by time of day,
+landmarks (tower, cathedral, stadium, ferris wheel, obelisk, lighthouse), seasonal
+trees, street lights and parked traffic, and the Blender builder renders them as
+an isometric diorama on a layered slab.
 
 ## Usage
 

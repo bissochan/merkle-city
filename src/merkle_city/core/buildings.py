@@ -45,7 +45,8 @@ LIT_PERMILLE = {
 
 
 def lighting(time_of_day: str) -> dict[str, Any]:
-    return {"lit_permille": dict(LIT_PERMILLE[time_of_day])}
+    """Window shares, and whether street lights and landmark lights are on."""
+    return {"lit_permille": dict(LIT_PERMILLE[time_of_day]), "lamps_on": time_of_day != "day"}
 
 
 def _pick(stream: Stream, table: tuple[tuple[str, int], ...]) -> str:

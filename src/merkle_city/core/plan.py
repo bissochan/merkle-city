@@ -12,7 +12,9 @@ from typing import Any
 from merkle_city.core.bridges import plan_bridges
 from merkle_city.core.buildings import lighting
 from merkle_city.core.district import build_district
+from merkle_city.core.furnish import furnish
 from merkle_city.core.geometry import Rect, intersection, subtract_all, touches
+from merkle_city.core.landmarks import plan_landmarks
 from merkle_city.core.layout import (
     AVENUE_WIDTH_MM,
     NEIGHBOURHOOD_SIZE_MM,
@@ -24,12 +26,16 @@ from merkle_city.core.merkle import merkle_root
 from merkle_city.core.traits import city_traits
 from merkle_city.core.water import Water, clip_road, is_mostly_water, land_pieces, plan_water
 
-PLAN_VERSION = 5
+PLAN_VERSION = 6
 """Schema of the JSON document."""
-ALGORITHM = "planner/5"
+ALGORITHM = "planner/6"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 60_000
 """Land around the outermost cells on the diorama slab."""
+RIVER_MARGIN_MM = 40_000
+"""Bank shown beyond the river band when the slab is widened to include it."""
+SEA_STRIP_MM = 120_000
+"""Sea shown beyond the coastline when the slab is widened to include it."""
 
 
 def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
@@ -83,6 +89,8 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     low = (min(n.min_mm[0] for n in blocks), min(n.min_mm[1] for n in blocks))
     high = (max(n.max_mm[0] for n in blocks), max(n.max_mm[1] for n in blocks))
     ground = [tuple(piece) for entry in entries for piece in entry["ground"]]
+    site = _site(low, high, ground, water)
+    landmarks = plan_landmarks(root, entries, site["fill"], water.rects, water.kind == "coast")
 
     return {
         "plan_version": PLAN_VERSION,
@@ -96,7 +104,7 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "neighbourhood_size": NEIGHBOURHOOD_SIZE_MM,
         "avenue_width": AVENUE_WIDTH_MM,
         "bounds": {"min": list(low), "max": list(high)},
-        "site": _site(low, high, ground, water),
+        "site": site,
         "lighting": lighting(traits["time_of_day"]),
         "water": {
             "kind": water.kind,
@@ -107,19 +115,40 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "avenues": avenue_entries,
         "bridges": plan_bridges(candidates, land_roads, water.flow, leaves[0]),
         "neighbourhoods": entries,
+        "landmarks": landmarks,
+        **furnish(leaves[0], avenue_entries, entries, site, landmarks),
     }
 
 
 def _site(
     low: tuple[int, int], high: tuple[int, int], ground: list[Rect], water: Water
 ) -> dict[str, Any]:
-    """The diorama slab: a square around the occupied cells with a border on every side.
+    """The diorama slab: the smallest square around the occupied cells plus a border that
+    also shows the city's water (the whole river band, or the coastline and some sea).
 
     `water` is the water inside the slab and `fill` the dry land not covered by any
     cell's ground, so ground, fill and water tile the slab exactly.
     """
-    side = max(high[0] - low[0], high[1] - low[1]) + 2 * SITE_BORDER_MM
-    cx, cy = (low[0] + high[0]) // 2, (low[1] + high[1]) // 2
+    b = SITE_BORDER_MM
+    x0, y0, x1, y1 = low[0] - b, low[1] - b, high[0] + b, high[1] + b
+    if water.kind == "river":
+        wx0, wy0, wx1, wy1 = water.rects[0]
+        if water.flow == "x":
+            y0, y1 = min(y0, wy0 - RIVER_MARGIN_MM), max(y1, wy1 + RIVER_MARGIN_MM)
+        else:
+            x0, x1 = min(x0, wx0 - RIVER_MARGIN_MM), max(x1, wx1 + RIVER_MARGIN_MM)
+    elif water.kind == "coast":
+        wx0, wy0, wx1, wy1 = water.rects[0]
+        if water.side == "east":
+            x1 = max(x1, wx0 + SEA_STRIP_MM)
+        elif water.side == "west":
+            x0 = min(x0, wx1 - SEA_STRIP_MM)
+        elif water.side == "north":
+            y1 = max(y1, wy0 + SEA_STRIP_MM)
+        else:
+            y0 = min(y0, wy1 - SEA_STRIP_MM)
+    side = max(x1 - x0, y1 - y0)
+    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
     rect: Rect = (cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)
     wet = [cut for wet in water.rects if (cut := intersection(rect, wet))]
     return {

@@ -64,6 +64,7 @@ def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
     plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(9)])
     plan["traits"]["time_of_day"] = "night"
     plan["lighting"]["lit_permille"] = dict.fromkeys(plan["lighting"]["lit_permille"], 1000)
+    plan["lighting"]["lamps_on"] = True
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(json.dumps(plan), "utf-8")
     run_build(blender, plan_path, tmp_path / "draco", engine="WORKBENCH", resolution=64,
@@ -73,10 +74,33 @@ def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
     draco = (tmp_path / "draco" / "city.glb").read_bytes()
     plain = (tmp_path / "plain" / "city.glb").read_bytes()
     assert b'"city_lit"' in draco and b"KHR_materials_emissive_strength" in draco
+    assert b'"city_glow"' in draco  # light pools under street lights
     assert b"KHR_draco_mesh_compression" in draco
     assert b"KHR_draco_mesh_compression" not in plain
     assert len(draco) * 3 < len(plain)
     assert b'"overlay"' not in draco  # the overlay text lives only in the render and .blend
+
+
+def test_every_landmark_kind_and_season_builds(blender, tmp_path):
+    # The builder owns landmark shapes: place one of each kind on the open meadow,
+    # in winter so the bare-tree and snow colours are exercised too.
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(9)])
+    plan["traits"]["season"] = "winter"
+    plan["lighting"]["lamps_on"] = True
+    x0, y0 = plan["site"]["rect"][:2]
+    sizes = {"tower": (16, 16), "cathedral": (56, 28), "stadium": (100, 64),
+             "ferris_wheel": (50, 12), "obelisk": (12, 12), "lighthouse": (10, 10)}  # fmt: skip
+    plan["landmarks"] = [
+        {"id": f"lm_{k}", "kind": kind, "lot": "test", "axis": "x", "height": 40_000,
+         "rect": [x0 + k * 120_000, y0, x0 + k * 120_000 + w * 1000, y0 + d * 1000]}
+        for k, (kind, (w, d)) in enumerate(sizes.items())
+    ]  # fmt: skip
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), "utf-8")
+    run_build(blender, plan_path, tmp_path / "out", engine="WORKBENCH", resolution=64,
+              plan_hash="")  # fmt: skip
+    glb = (tmp_path / "out" / "city.glb").read_bytes()
+    assert all(f'"lm_{k}_{kind}"'.encode() in glb for k, kind in enumerate(sizes))
 
 
 def test_build_failure_is_reported(blender, tmp_path):

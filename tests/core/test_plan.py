@@ -14,15 +14,15 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
 # (count, first leaf index) -> plan hash; (100, 3) is a river city with bridges.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "9a04b3205a50a3882c1c46f05ca04031296ee8338f83af0bedbc1c8bf28d3393",
-    (100, 0): "f140a6294c2041fbf3a333d5e2f64943844d50b0e38618bbb0e95f3dd00af185",
-    (100, 3): "d31b27e9d845233237e7c950361981c8988b01a90d2f99ed407b3d1acfa06519",
+    (1, 0): "7379f7aa15d5edb95eaaf20f5d79966920437e649ef2c5b306f36f981db1ea96",
+    (100, 0): "9be96deb240d830f86bfe12f2658310972b99e6d35f10a62925edb1a48c96309",
+    (100, 3): "1bbdee7af53e0dbb0032fdfd7398ccb001885f8c1fd9ceb4954bf5b6d14c8c41",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (5, "planner/5")
+    assert (PLAN_VERSION, ALGORITHM) == (6, "planner/6")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
