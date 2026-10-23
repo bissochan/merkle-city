@@ -1,9 +1,10 @@
 """Neighbourhoods: aligned leaf blocks placed on a square spiral (docs/plan-format.md)."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from math import isqrt
 
+from merkle_city.core.geometry import Rect
 from merkle_city.core.merkle import EmptyTreeError, merkle_root
 
 MAX_NEIGHBOURHOODS = 64
@@ -62,14 +63,29 @@ def spiral_cell(index: int) -> tuple[int, int]:
     return (-ring + 1 + step, -ring)
 
 
-def neighbourhoods(leaves: Sequence[bytes]) -> list[Neighbourhood]:
+def cell_rect(cell: tuple[int, int]) -> Rect:
+    half = NEIGHBOURHOOD_SIZE_MM // 2
+    x, y = cell[0] * CELL_PITCH_MM, cell[1] * CELL_PITCH_MM
+    return (x - half, y - half, x + half, y + half)
+
+
+def neighbourhoods(
+    leaves: Sequence[bytes], unusable: Callable[[Rect], bool] = lambda rect: False
+) -> list[Neighbourhood]:
+    """Blocks in leaf order on the spiral, skipping cells `unusable` rejects (e.g. under water).
+
+    `unusable` must depend only on data that is stable when leaves are appended.
+    """
     size = block_size(len(leaves))
     result = []
+    position = 0
     for index, start in enumerate(range(0, len(leaves), size)):
+        while unusable(cell_rect(spiral_cell(position))):
+            position += 1
+        x, y = spiral_cell(position)
+        position += 1
         end = min(start + size, len(leaves))
-        x, y = spiral_cell(index)
-        half = NEIGHBOURHOOD_SIZE_MM // 2
-        centre = (x * CELL_PITCH_MM, y * CELL_PITCH_MM)
+        rect = cell_rect((x, y))
         result.append(
             Neighbourhood(
                 index=index,
@@ -79,8 +95,47 @@ def neighbourhoods(leaves: Sequence[bytes]) -> list[Neighbourhood]:
                 seed=merkle_root(leaves[start:end]),
                 cell=(x, y),
                 ring=max(abs(x), abs(y)),
-                min_mm=(centre[0] - half, centre[1] - half),
-                max_mm=(centre[0] + half, centre[1] + half),
+                min_mm=rect[:2],
+                max_mm=rect[2:],
             )
         )
+    return result
+
+
+def _grid_label(value: int) -> str:
+    return f"m{-value}" if value < 0 else str(value)
+
+
+def avenues(cells: Iterable[tuple[int, int]]) -> list[tuple[str, Rect]]:
+    """Avenue segments on the cell grid next to at least one occupied cell, in a stable order.
+
+    `av_v_i_j` runs along y between columns i and i+1 for row j; `av_h_i_j` runs
+    along x between rows j and j+1 for column i. Each spans one pitch, so
+    consecutive segments of an avenue meet end to end.
+    """
+    occupied = set(cells)
+    half = NEIGHBOURHOOD_SIZE_MM // 2
+    reach = CELL_PITCH_MM // 2
+    edges: set[tuple[str, int, int]] = set()
+    for x, y in occupied:
+        edges.update({("v", x, y), ("v", x - 1, y), ("h", x, y), ("h", x, y - 1)})
+    result = []
+    for kind, i, j in sorted(edges):
+        if kind == "v":
+            low = i * CELL_PITCH_MM + half
+            rect = (
+                low,
+                j * CELL_PITCH_MM - reach,
+                low + AVENUE_WIDTH_MM,
+                j * CELL_PITCH_MM + reach,
+            )
+        else:
+            low = j * CELL_PITCH_MM + half
+            rect = (
+                i * CELL_PITCH_MM - reach,
+                low,
+                i * CELL_PITCH_MM + reach,
+                low + AVENUE_WIDTH_MM,
+            )
+        result.append((f"av_{kind}_{_grid_label(i)}_{_grid_label(j)}", rect))
     return result

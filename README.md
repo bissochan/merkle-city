@@ -3,10 +3,11 @@
 Deterministic low-poly cities generated in Blender from the merkle root of a dataset.
 The same input always produces the same city; similar datasets produce similar cities.
 
-Status: early development. The core plans neighbourhoods, streets, blocks, lots and
-buildings (houses, apartments, shops, stepped towers, flat or gable roofs), and the
-Blender builder translates them 1:1. Windows, water, bridges, landmarks, trees,
-street lights and vehicles are not planned yet.
+Status: early development. The core plans neighbourhoods, streets, blocks, lots,
+buildings (houses, apartments, shops, stepped towers, flat or gable roofs), water
+(river or coast) and bridges (beam, arch, suspension), and the Blender builder
+translates them 1:1. Windows, landmarks, trees, street lights and vehicles are not
+planned yet.
 
 ## Usage
 

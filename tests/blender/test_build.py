@@ -25,8 +25,8 @@ def blender():
     return path
 
 
-def build_twice(blender, tmp_path, leaf_count: int):
-    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(leaf_count)])
+def build_twice(blender, tmp_path, leaf_count: int, start: int = 0):
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(start, start + leaf_count)])
     plan_path = tmp_path / "plan.json"
     plan_path.write_text(json.dumps(plan), "utf-8")
     outputs = []
@@ -37,6 +37,16 @@ def build_twice(blender, tmp_path, leaf_count: int):
         )
         outputs.append((out, result))
     return plan, outputs
+
+
+def test_river_city_builds_water_and_every_bridge_style(blender, tmp_path):
+    # 100 leaves from index 3: a river city whose bridges include beam and suspension styles.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 100, start=3)
+    assert plan["water"]["kind"] == "river"
+    assert {"beam", "suspension"} <= {bridge["style"] for bridge in plan["bridges"]}
+    glb = (first / "city.glb").read_bytes()
+    assert b'"water"' in glb and b'"bridges"' in glb
+    assert glb == (second / "city.glb").read_bytes()
 
 
 def test_build_writes_outputs_and_a_deterministic_glb(blender, tmp_path):

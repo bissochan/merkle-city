@@ -6,22 +6,24 @@ from merkle_city.core.merkle import leaf_hash
 from merkle_city.core.plan import ALGORITHM, PLAN_VERSION, build_plan, canonical_json, plan_hash
 
 
-def leaves(count: int) -> list[bytes]:
-    return [leaf_hash(i.to_bytes(4, "big")) for i in range(count)]
+def leaves(count: int, start: int = 0) -> list[bytes]:
+    return [leaf_hash(i.to_bytes(4, "big")) for i in range(start, start + count)]
 
 
 # Regression goldens: a change here means every city changes. Update them only
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
+# (count, first leaf index) -> plan hash; (100, 3) is a river city with bridges.
 GOLDEN_PLAN_HASHES = {
-    1: "57b70a64202e6dcac00710a12817af3cae577f448141d31cd4a43804d09a5c90",
-    100: "82199de817eaf607b2d1a7d59c675e507a6b33f5b40169bf0819f990951a2d2f",
+    (1, 0): "f8b829b8518eac004f666905c799ce29f5a229bb689eb095e013eb46dc1985a0",
+    (100, 0): "103457d44c03eae82565a40b740504c6fb23a77ed1ad001a6eca32808c7acaa6",
+    (100, 3): "fca1d158f3c2261fb4595183605f6c77f2c2c3ae331ab9f330e456335758860c",
 }
 
 
-@pytest.mark.parametrize("count", sorted(GOLDEN_PLAN_HASHES))
-def test_golden_plan_hashes(count):
-    assert (PLAN_VERSION, ALGORITHM) == (3, "planner/3")
-    assert plan_hash(build_plan(leaves(count))) == GOLDEN_PLAN_HASHES[count]
+@pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
+def test_golden_plan_hashes(count, start):
+    assert (PLAN_VERSION, ALGORITHM) == (4, "planner/4")
+    assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
 def test_plan_is_stable_across_calls():

@@ -1,15 +1,12 @@
-"""Validity of the inside of neighbourhoods: the measurable part of "a sensible city"."""
+"""Planned (dry) layout of neighbourhoods. Water clipping is covered by test_water and the
+whole-plan validator in test_plan_validity."""
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from merkle_city.core.district import (
-    MIN_BLOCK_SIDE_MM,
-    area,
-    build_district,
-    zone_for,
-)
-from merkle_city.core.layout import Neighbourhood, neighbourhoods
+from merkle_city.core.district import MIN_BLOCK_SIDE_MM, build_district, zone_for
+from merkle_city.core.geometry import area, contains, overlaps
+from merkle_city.core.layout import Neighbourhood, avenues, neighbourhoods
 from merkle_city.core.merkle import leaf_hash
 
 
@@ -19,17 +16,10 @@ def neighbourhood(seed: bytes, index: int) -> Neighbourhood:
     return Neighbourhood(**{**real.__dict__, "seed": seed})
 
 
-def overlaps(a, b) -> bool:
-    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
-
-
-def inside(inner, outer) -> bool:
-    return (
-        outer[0] <= inner[0]
-        and outer[1] <= inner[1]
-        and inner[2] <= outer[2]
-        and inner[3] <= outer[3]
-    )
+def district(n: Neighbourhood) -> dict:
+    """A dry district with the avenues around its cell."""
+    around = [rect for _, rect in avenues([n.cell])]
+    return build_district(n, "classic", avenue_land=around).plan
 
 
 def side_is_on_road(block, side: str, streets, cell) -> bool:
@@ -60,15 +50,19 @@ indices = st.integers(min_value=0, max_value=63)
 @given(seeds, indices)
 def test_district_is_valid(seed, index):
     n = neighbourhood(seed, index)
-    district = build_district(n, "classic")
+    plan = district(n)
     cell = (*n.min_mm, *n.max_mm)
-    streets = [tuple(s["rect"]) for s in district["streets"]]
-    blocks = {b["id"]: tuple(b["rect"]) for b in district["blocks"]}
-    lots = [(lot["block"], tuple(lot["rect"])) for lot in district["lots"]]
+    streets = [tuple(s["rect"]) for s in plan["streets"]]
+    blocks = {b["id"]: tuple(b["rect"]) for b in plan["blocks"]}
+    lots = [(lot["block"], tuple(lot["rect"]), lot["use"]) for lot in plan["lots"]]
+
+    # On dry land nothing is clipped.
+    assert all([s["rect"]] == s["land"] for s in plan["streets"])
+    assert all([b["rect"]] == b["land"] for b in plan["blocks"])
 
     # Streets and blocks tile the cell exactly.
     pieces = streets + list(blocks.values())
-    assert all(inside(p, cell) for p in pieces)
+    assert all(contains(cell, p) for p in pieces)
     assert all(not overlaps(a, b) for i, a in enumerate(pieces) for b in pieces[i + 1 :])
     assert sum(area(p) for p in pieces) == area(cell)
 
@@ -80,8 +74,8 @@ def test_district_is_valid(seed, index):
 
     # Lots tile their block, and every lot faces the block edge, hence a road.
     for block_id, block in blocks.items():
-        block_lots = [rect for owner, rect in lots if owner == block_id]
-        assert all(inside(rect, block) for rect in block_lots)
+        block_lots = [rect for owner, rect, _ in lots if owner == block_id]
+        assert all(contains(block, rect) for rect in block_lots)
         assert all(
             not overlaps(a, b) for i, a in enumerate(block_lots) for b in block_lots[i + 1 :]
         )
@@ -93,7 +87,7 @@ def test_district_is_valid(seed, index):
 @given(seeds, indices)
 def test_plazas_and_parks(seed, index):
     n = neighbourhood(seed, index)
-    uses = [lot["use"] for lot in build_district(n, "classic")["lots"]]
+    uses = [lot["use"] for lot in district(n)["lots"]]
     assert (uses.count("plaza") == 1) == (n.ring <= 1)
     if index % 4 == 3:
         assert "park" in uses
@@ -112,7 +106,7 @@ def test_zone_by_ring():
 
 def test_ids_are_unique_and_stable():
     n = neighbourhood(bytes(32), 5)
-    first, second = build_district(n, "classic"), build_district(n, "classic")
+    first, second = district(n), district(n)
     assert first == second
     ids = [s["id"] for s in first["streets"]] + [b["id"] for b in first["blocks"]]
     ids += [lot["id"] for lot in first["lots"]]

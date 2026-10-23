@@ -18,6 +18,7 @@ from merkle_city.core.inputs import (
 )
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.plan import build_plan, plan_hash
+from merkle_city.core.validate import validate_plan
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -65,6 +66,11 @@ def _write_plan(source: Path, keep_empty: bool, out: Path) -> tuple[dict, str]:
     typer.echo(f"leaves        {plan['leaf_count']}")
     typer.echo(f"neighbourhoods {len(plan['neighbourhoods'])}")
     typer.echo(f"plan hash     {digest}")
+    typer.echo(f"water         {plan['water']['kind']}, {len(plan['bridges'])} bridges")
+    problems = validate_plan(plan)
+    for problem in problems:
+        typer.echo(f"invalid       {problem}", err=True)
+    typer.echo(f"validation    {'ok' if not problems else f'{len(problems)} problems'}")
     typer.echo(f"time plan     {time.perf_counter() - started:.3f} s")
     return plan, digest
 

@@ -8,9 +8,8 @@ never move or resize buildings.
 
 from typing import Any
 
+from merkle_city.core.geometry import Rect
 from merkle_city.core.rng import Stream
-
-Rect = tuple[int, int, int, int]
 
 TYPE_WEIGHTS = {
     "centre": (("tower", 45), ("apartment", 35), ("shop", 20)),

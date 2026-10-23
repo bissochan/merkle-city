@@ -1,16 +1,18 @@
 """Inside a neighbourhood: zone, street BSP, blocks and lots (docs/plan-format.md, "Districts").
 
-Rectangles are `(x0, y0, x1, y1)` in integer millimetres with x0 < x1 and y0 < y1.
+The street BSP is planned on dry land first and then clipped by water, so the
+planned layout (`rect`) stays comparable across cities while `land` holds what
+is actually built.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from merkle_city.core.buildings import plan_building
+from merkle_city.core.geometry import Rect, area, height, touches, width
 from merkle_city.core.layout import Neighbourhood
 from merkle_city.core.rng import Stream
-
-Rect = tuple[int, int, int, int]
+from merkle_city.core.water import Water, clip_road, land_pieces
 
 STREET_WIDTH_MM = 12_000
 LANE_WIDTH_MM = 6_000
@@ -42,16 +44,11 @@ class Street:
     rect: Rect
 
 
-def width(rect: Rect) -> int:
-    return rect[2] - rect[0]
-
-
-def height(rect: Rect) -> int:
-    return rect[3] - rect[1]
-
-
-def area(rect: Rect) -> int:
-    return width(rect) * height(rect)
+@dataclass
+class District:
+    plan: dict[str, Any]
+    bridge_candidates: list[tuple[str, Rect]] = field(default_factory=list)
+    """Wet parts of streets that cross a river head-on, by street id."""
 
 
 def zone_for(ring: int) -> str:
@@ -130,7 +127,14 @@ def _centre_distance(rect: Rect, centre: tuple[int, int]) -> int:
     return (cx - centre[0]) ** 2 + (cy - centre[1]) ** 2
 
 
-def build_district(neighbourhood: Neighbourhood, architecture: str) -> dict[str, Any]:
+def build_district(
+    neighbourhood: Neighbourhood,
+    architecture: str,
+    water: Water | None = None,
+    avenue_land: list[Rect] | None = None,
+) -> District:
+    """`avenue_land` holds the dry avenue pieces around the cell, used to check road access."""
+    water = water or Water("none")
     stream = Stream(neighbourhood.seed, "district")
     zone = zone_for(neighbourhood.ring)
     regularity = stream.fork("regularity").between(0, 100)
@@ -139,35 +143,50 @@ def build_district(neighbourhood: Neighbourhood, architecture: str) -> dict[str,
     blocks: list[Rect] = []
     _split(cell, 0, zone, regularity, stream.fork("bsp"), streets, blocks)
 
+    prefix = f"q{neighbourhood.index:02d}"
+    street_entries = []
+    candidates = []
+    roads = list(avenue_land or [])
+    for i, street in enumerate(streets):
+        street_id = f"{prefix}_s{i:02d}"
+        land, bridge = clip_road(street.rect, water)
+        roads.extend(land)
+        street_entries.append(
+            {"id": street_id, "kind": street.kind, "rect": list(street.rect),
+             "land": [list(piece) for piece in land]}
+        )  # fmt: skip
+        if bridge:
+            candidates.append((street_id, bridge))
+
+    block_land = [land_pieces(block, water) for block in blocks]
     special: dict[int, str] = {}
     centre = ((cell[0] + cell[2]) // 2, (cell[1] + cell[3]) // 2)
-    order = range(len(blocks))
-    if neighbourhood.ring <= PLAZA_MAX_RING:
-        special[min(order, key=lambda i: (_centre_distance(blocks[i], centre), i))] = "plaza"
+    dry = [i for i in range(len(blocks)) if block_land[i]]
+    if neighbourhood.ring <= PLAZA_MAX_RING and dry:
+        special[min(dry, key=lambda i: (_centre_distance(blocks[i], centre), i))] = "plaza"
     if neighbourhood.index % PARK_EVERY == PARK_EVERY - 1:
-        free = [i for i in order if i not in special]
+        free = [i for i in dry if i not in special]
         if free:
-            special[max(free, key=lambda i: (area(blocks[i]), -i))] = "park"
+            special[max(free, key=lambda i: (sum(map(area, block_land[i])), -i))] = "park"
 
-    prefix = f"q{neighbourhood.index:02d}"
     lot_stream = stream.fork("lots")
     use_stream = stream.fork("use")
     default_use, exception_use = ("field", "build") if zone == OUTER_ZONE else ("build", "park")
     lots = []
-    for block_index, block in enumerate(blocks):
+    for block_index, pieces in enumerate(block_land):
         block_id = f"{prefix}_b{block_index:02d}"
-        if block_index in special:
-            lots.append(
-                {
-                    "id": f"{block_id}_l00",
-                    "block": block_id,
-                    "use": special[block_index],
-                    "rect": list(block),
-                }
-            )
-            continue
-        for lot_index, lot in enumerate(_lots(block, zone, lot_stream)):
-            use = exception_use if use_stream.chance(*EXCEPTION_CHANCE) else default_use
+        planned: list[tuple[Rect, str]] = []
+        for piece in pieces:
+            if block_index in special:
+                planned.append((piece, special[block_index]))
+            elif min(width(piece), height(piece)) >= MIN_LOT_DEPTH_MM:
+                for lot in _lots(piece, zone, lot_stream):
+                    use = exception_use if use_stream.chance(*EXCEPTION_CHANCE) else default_use
+                    # A lot that only faces water becomes a waterfront park.
+                    if use != "park" and not any(touches(lot, road) for road in roads):
+                        use = "park"
+                    planned.append((lot, use))
+        for lot_index, (lot, use) in enumerate(planned):
             lot_id = f"{block_id}_l{lot_index:02d}"
             entry: dict[str, Any] = {"id": lot_id, "block": block_id, "use": use, "rect": list(lot)}
             if use == "build":
@@ -176,15 +195,20 @@ def build_district(neighbourhood: Neighbourhood, architecture: str) -> dict[str,
                 )
             lots.append(entry)
 
-    return {
-        "zone": zone,
-        "regularity": regularity,
-        "streets": [
-            {"id": f"{prefix}_s{i:02d}", "kind": street.kind, "rect": list(street.rect)}
-            for i, street in enumerate(streets)
-        ],
-        "blocks": [
-            {"id": f"{prefix}_b{i:02d}", "rect": list(block)} for i, block in enumerate(blocks)
-        ],
-        "lots": lots,
-    }
+    return District(
+        {
+            "zone": zone,
+            "regularity": regularity,
+            "streets": street_entries,
+            "blocks": [
+                {
+                    "id": f"{prefix}_b{i:02d}",
+                    "rect": list(block),
+                    "land": [list(piece) for piece in block_land[i]],
+                }
+                for i, block in enumerate(blocks)
+            ],  # fmt: skip
+            "lots": lots,
+        },
+        candidates,
+    )

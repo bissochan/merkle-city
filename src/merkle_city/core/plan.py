@@ -9,27 +9,74 @@ from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any
 
+from merkle_city.core.bridges import plan_bridges
 from merkle_city.core.district import build_district
+from merkle_city.core.geometry import Rect, touches
 from merkle_city.core.layout import (
     AVENUE_WIDTH_MM,
     NEIGHBOURHOOD_SIZE_MM,
+    avenues,
     block_size,
     neighbourhoods,
 )
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.traits import city_traits
+from merkle_city.core.water import clip_road, is_mostly_water, land_pieces, plan_water
 
-PLAN_VERSION = 3
+PLAN_VERSION = 4
 """Schema of the JSON document."""
-ALGORITHM = "planner/3"
+ALGORITHM = "planner/4"
 """Bump whenever the same leaves would produce a different plan."""
 
 
 def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     """Plan for already-hashed leaves in dataset order."""
-    blocks = neighbourhoods(leaves)
     root = merkle_root(leaves)
     traits = city_traits(root, leaves[0])
+    water = plan_water(traits["terrain"], leaves[0])
+    blocks = neighbourhoods(leaves, lambda rect: is_mostly_water(rect, water))
+
+    # Avenues serve cells: a dry avenue piece cut off from every cell by water is dropped.
+    cell_land = [piece for n in blocks for piece in land_pieces((*n.min_mm, *n.max_mm), water)]
+    avenue_entries = []
+    land_roads: list[Rect] = []
+    candidates: list[tuple[str, Rect]] = []
+    for avenue_id, rect in avenues(n.cell for n in blocks):
+        land, bridge = clip_road(rect, water)
+        land = [piece for piece in land if any(touches(piece, dry) for dry in cell_land)]
+        land_roads.extend(land)
+        avenue_entries.append(
+            {"id": avenue_id, "rect": list(rect), "land": [list(piece) for piece in land]}
+        )
+        if bridge:
+            candidates.append((avenue_id, bridge))
+
+    margin = AVENUE_WIDTH_MM // 2
+    entries = []
+    for n in blocks:
+        cell: Rect = (*n.min_mm, *n.max_mm)
+        around = (cell[0] - margin, cell[1] - margin, cell[2] + margin, cell[3] + margin)
+        nearby = [road for road in land_roads if touches(road, around)]
+        district = build_district(n, traits["architecture"], water, nearby)
+        candidates.extend(district.bridge_candidates)
+        land_roads.extend(
+            tuple(piece) for street in district.plan["streets"] for piece in street["land"]
+        )
+        entries.append(
+            {
+                "index": n.index,
+                "leaves": [n.leaf_start, n.leaf_end],
+                "complete": n.complete,
+                "seed": n.seed.hex(),
+                "cell": list(n.cell),
+                "ring": n.ring,
+                "min": list(n.min_mm),
+                "max": list(n.max_mm),
+                "ground": [list(piece) for piece in land_pieces(around, water)],
+                **district.plan,
+            }
+        )
+
     return {
         "plan_version": PLAN_VERSION,
         "algorithm": ALGORITHM,
@@ -45,20 +92,15 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
             "min": [min(n.min_mm[0] for n in blocks), min(n.min_mm[1] for n in blocks)],
             "max": [max(n.max_mm[0] for n in blocks), max(n.max_mm[1] for n in blocks)],
         },
-        "neighbourhoods": [
-            {
-                "index": n.index,
-                "leaves": [n.leaf_start, n.leaf_end],
-                "complete": n.complete,
-                "seed": n.seed.hex(),
-                "cell": list(n.cell),
-                "ring": n.ring,
-                "min": list(n.min_mm),
-                "max": list(n.max_mm),
-                **build_district(n, traits["architecture"]),
-            }
-            for n in blocks
-        ],
+        "water": {
+            "kind": water.kind,
+            "flow": water.flow,
+            "side": water.side,
+            "rects": [list(rect) for rect in water.rects],
+        },
+        "avenues": avenue_entries,
+        "bridges": plan_bridges(candidates, land_roads, water.flow, leaves[0]),
+        "neighbourhoods": entries,
     }
 
 

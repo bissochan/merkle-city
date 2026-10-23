@@ -27,8 +27,24 @@ SLAB_HEIGHT = 0.2
 SLAB_INSET = 1.0
 """Parks, plazas and fields stop short of the lot edge so lot boundaries stay readable."""
 
+GROUND_BOTTOM = -4.0
+WATER_LEVEL = -1.5
+DECK_TOP = 0.0
+DECK_THICKNESS = 0.9
+RAILING_HEIGHT = 1.1
+RAILING_WIDTH = 0.3
+ARCH_SEGMENTS = 10
+PYLON_HEIGHT = 18.0
+PYLON_SIDE = 1.6
+CABLE_SEGMENTS = 12
+CABLE_SAG = 0.85
+"""Share of the pylon height the main cable drops to at mid-span."""
+
 ASPHALT = (0.035, 0.037, 0.042)
 SIDEWALK = (0.42, 0.42, 0.40)
+BANK = (0.20, 0.16, 0.11)
+WATER = (0.03, 0.12, 0.20)
+CONCRETE = (0.45, 0.44, 0.42)
 LOT_COLOURS = {
     "park": (0.09, 0.30, 0.07),
     "plaza": (0.55, 0.48, 0.38),
@@ -138,6 +154,80 @@ def add_building(bm, layer, building, palette, base: float) -> None:
         )
 
 
+def add_beam(bm, layer, start, end, thickness: float, colour) -> None:
+    """Square prism between two 3D points (cables, arch ribs); open at both ends."""
+    a, b = Vector(start), Vector(end)
+    axis = (b - a).normalized()
+    side = axis.cross(Vector((0, 0, 1)))
+    if side.length < 1e-6:
+        side = Vector((1, 0, 0))
+    side = side.normalized() * thickness / 2
+    up = side.cross(axis).normalized() * thickness / 2
+    ring = (side + up, -side + up, -side - up, side - up)
+    near = [bm.verts.new(a + offset) for offset in ring]
+    far = [bm.verts.new(b + offset) for offset in ring]
+    for i in range(4):
+        j = (i + 1) % 4
+        face = bm.faces.new((near[i], near[j], far[j], far[i]))
+        for loop in face.loops:
+            loop[layer] = (*colour, 1.0)
+
+
+def add_bridge(bm, layer, bridge, accent) -> None:
+    """Deck and railings for every bridge, plus piers (beam), ribs (arch) or pylons and
+    cables (suspension). Geometry is built along the bridge axis in local (u, v) terms."""
+    x0, y0, x1, y1 = rect_m(bridge["rect"])
+    along_y = bridge["axis"] == "y"
+    u0, u1, v0, v1 = (y0, y1, x0, x1) if along_y else (x0, x1, y0, y1)
+
+    def at(u: float, v: float, z: float) -> tuple[float, float, float]:
+        return (v, u, z) if along_y else (u, v, z)
+
+    def box(ua, ub, va, vb, z0, z1, colour) -> None:
+        corners = (va, ua, vb, ub) if along_y else (ua, va, ub, vb)
+        add_box(bm, layer, corners, z0, z1, colour, colour)
+
+    deck_bottom = DECK_TOP - DECK_THICKNESS
+    box(u0, u1, v0, v1, deck_bottom, DECK_TOP, CONCRETE)
+    for va, vb in ((v0, v0 + RAILING_WIDTH), (v1 - RAILING_WIDTH, v1)):
+        box(u0, u1, va, vb, DECK_TOP, DECK_TOP + RAILING_HEIGHT, CONCRETE)
+
+    span = u1 - u0
+    style = bridge["style"]
+    if style == "beam":
+        for share in (1 / 3, 2 / 3):
+            u = u0 + span * share
+            box(u - 1.0, u + 1.0, v0 + 1.0, v1 - 1.0, GROUND_BOTTOM, deck_bottom, CONCRETE)
+    elif style == "arch":
+        rise = deck_bottom - WATER_LEVEL
+        for v in (v0 + 1.0, v1 - 1.0):
+            points = []
+            for k in range(ARCH_SEGMENTS + 1):
+                t = k / ARCH_SEGMENTS
+                points.append(at(u0 + span * t, v, WATER_LEVEL + rise * 4 * t * (1 - t)))
+            for start, end in zip(points, points[1:], strict=False):
+                add_beam(bm, layer, start, end, 0.9, accent)
+    elif style == "suspension":
+        towers = (u0 + span * 0.2, u0 + span * 0.8)
+        top = DECK_TOP + PYLON_HEIGHT
+        for u in towers:
+            for v in (v0, v1):
+                box(u - PYLON_SIDE / 2, u + PYLON_SIDE / 2, v - PYLON_SIDE / 2, v + PYLON_SIDE / 2,
+                    GROUND_BOTTOM, top, accent)  # fmt: skip
+            box(u - 0.5, u + 0.5, v0, v1, top - 1.5, top - 0.5, accent)
+        for v in (v0, v1):
+            # Back stays to the banks, then a sagging main span between the pylons.
+            add_beam(bm, layer, at(u0, v, DECK_TOP), at(towers[0], v, top), 0.35, accent)
+            add_beam(bm, layer, at(towers[1], v, top), at(u1, v, DECK_TOP), 0.35, accent)
+            previous = at(towers[0], v, top)
+            for k in range(1, CABLE_SEGMENTS + 1):
+                t = k / CABLE_SEGMENTS
+                z = top - PYLON_HEIGHT * CABLE_SAG * 4 * t * (1 - t)
+                point = at(towers[0] + (towers[1] - towers[0]) * t, v, z)
+                add_beam(bm, layer, previous, point, 0.35, accent)
+                previous = point
+
+
 def rect_m(rect_mm, inset: float = 0.0) -> tuple[float, float, float, float]:
     x0, y0, x1, y1 = (value * MM for value in rect_mm)
     return (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
@@ -188,30 +278,41 @@ def build_geometry(plan, material, collection) -> None:
         role: oklch_to_linear_srgb(*value)
         for role, value in plan["traits"]["palette"]["oklch"].items()
     }
-    # Asphalt under each occupied cell plus half an avenue: neighbouring cells meet exactly.
-    margin = plan["avenue_width"] // 2
+    # Asphalt on the dry ground of each cell plus half an avenue; its sides form the banks.
     bm, layer = new_bmesh()
     for neighbourhood in plan["neighbourhoods"]:
-        (x0, y0), (x1, y1) = neighbourhood["min"], neighbourhood["max"]
-        cell = (x0 - margin, y0 - margin, x1 + margin, y1 + margin)
-        add_box(bm, layer, rect_m(cell), -0.5, 0.0, ASPHALT, ASPHALT)
+        for piece in neighbourhood["ground"]:
+            add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.0, BANK, ASPHALT)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
     new_object("city_ground", bm, material, collection)
+
+    if plan["water"]["rects"]:
+        # Water is unbounded in the plan; show it one cell pitch around the city.
+        pitch = (plan["neighbourhood_size"] + plan["avenue_width"]) * MM
+        low_x, low_y = (value * MM - pitch for value in plan["bounds"]["min"])
+        high_x, high_y = (value * MM + pitch for value in plan["bounds"]["max"])
+        bm, layer = new_bmesh()
+        for rect in plan["water"]["rects"]:
+            x0, y0, x1, y1 = rect_m(rect)
+            view = (max(x0, low_x), max(y0, low_y), min(x1, high_x), min(y1, high_y))
+            if view[0] < view[2] and view[1] < view[3]:
+                add_box(bm, layer, view, GROUND_BOTTOM, WATER_LEVEL, WATER, WATER)
+        new_object("water", bm, material, collection)
+
+    bm, layer = new_bmesh()
+    for bridge in plan["bridges"]:
+        add_bridge(bm, layer, bridge, palette["accent"])
+    new_object("bridges", bm, material, collection)
 
     for neighbourhood in plan["neighbourhoods"]:
         prefix = f"q{neighbourhood['index']:02d}"
         ground, ground_layer = new_bmesh()
         buildings, building_layer = new_bmesh()
         for block in neighbourhood["blocks"]:
-            add_box(
-                ground,
-                ground_layer,
-                rect_m(block["rect"]),
-                0.0,
-                SIDEWALK_HEIGHT,
-                SIDEWALK,
-                SIDEWALK,
-            )
+            for piece in block["land"]:
+                add_box(
+                    ground, ground_layer, rect_m(piece), 0.0, SIDEWALK_HEIGHT, SIDEWALK, SIDEWALK
+                )
         for lot in neighbourhood["lots"]:
             if lot["use"] == "build":
                 add_building(buildings, building_layer, lot["building"], palette, SIDEWALK_HEIGHT)
