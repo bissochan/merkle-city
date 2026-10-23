@@ -1,0 +1,5 @@
+# Fixture files are hashed byte for byte: never convert line endings.
+* text=auto eol=lf
+*.blend binary
+*.glb binary
+*.png binary

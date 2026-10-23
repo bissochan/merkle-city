@@ -1,0 +1,114 @@
+# merkle-city — project brief
+
+## Fase 1 — Decisioni di sviluppo (confermate)
+
+### Obiettivo
+Impronta visiva deterministica di un dataset: una città lowpoly generata in Blender a partire dalla merkle root dei dati inseriti. Progetto generativo/portfolio, personale, nessuna scadenza. Licenza MIT.
+
+### Input e merkle tree
+- Input: righe di testo, file, cartella, oppure `--root <hex>` diretta.
+- Foglie = `sha256(contenuto)`; albero SHA-256 stile RFC 6962 (prefisso `0x00` foglie, `0x01` nodi interni), nodo dispari promosso. Vettori di test noti.
+- Privacy: si conservano solo hash (foglie e root), mai il contenuto.
+
+### Seed → città
+- Root = seed globale (layout, palette, ora del giorno).
+- Dimensione ∝ log2(numero foglie), max 64 quartieri, budget < 500k triangoli; foglie in eccesso raggruppate.
+- Hash di ogni foglia semina il proprio quartiere: dataset simili → città largamente simili.
+- PRNG custom (non `random` di Blender/numpy), determinismo bit-per-bit a parità di Blender major.minor.
+
+### Generazione
+- Layout: suddivisione ricorsiva dei lotti (BSP), parametro "regolarità" dal seed. Tensor field / L-system in futuro.
+- Asset tutti procedurali via bmesh, nessun file esterno: case, condomini, grattacieli, negozi; strade, marciapiedi, incroci; ponti (travata/arco/sospeso, solo su acqua); terreno, acqua (fiume/costa), alberi, parchi; lampioni; veicoli statici (auto, furgone, bus, taxi); landmark 1–3 nel quartiere centrale (torre, stadio, cattedrale, faro solo con costa, ruota panoramica, obelisco). Niente persone.
+- Stile: flat shading, vertex color con un unico materiale, palette 5–8 colori dal seed (HSL/OKLCH), ora del giorno dal seed (notte → finestre accese).
+- Il piano salva già i percorsi stradali per una futura animazione dei veicoli.
+
+### Architettura
+- Python + `uv` + `typer`.
+- `core/`: Python puro (merkle, PRNG, pianificazione) → piano JSON deterministico, testabile senza Blender.
+- `blender/`: script eseguito con `blender --background --python`, traduzione 1:1 piano → geometria.
+- Blender 4.5 LTS installato dall'utente, trovato via `BLENDER_PATH` (`.env`) con fallback al PATH.
+
+### Output
+- `.blend`, render PNG isometrico EEVEE con overlay (root, n. foglie), `.glb` con root in `extras`.
+
+### Test
+- Golden test: input fissi → hash del piano atteso.
+- Hash del `.glb` tra due run, in locale e in CI con Blender headless.
+- Niente test visivi.
+
+### Criteri di successo MVP
+- Stesso input → stesso piano e stesso `.glb`.
+- ~100 foglie → città in < 60 s su questo PC.
+- 10 seed → città visibilmente diverse e sensate (nessuna sovrapposizione, ogni lotto raggiungibile da una strada).
+- Render PNG da portfolio.
+
+### Futuro
+Tensor field, veicoli animati + turntable, viewer web three.js su GitHub Pages (stile del sito personale), add-on Blender.
+
+### Repo
+`C:\Users\bissochan\Desktop\coding\github\merkle-city`, solo `git init` locale per ora.
+
+## Fase 2 — Requisiti di dominio (confermati)
+
+### Artista generativo
+- Tratti con rarità esplicite (ora del giorno, stagione, terreno, palette, stile architettonico), salvati nel piano e negli `extras` del glb.
+- Stagioni (neve, fogliame autunnale, alberi spogli) e nebbia leggera; niente pioggia.
+- Inquadratura canonica: diorama isometrico ortografico su zolla di terra tagliata con strati visibili.
+- Render 2048×2048, sfondo a gradiente dalla palette, overlay mono discreto (root, n. foglie), `--no-overlay`.
+- Atmosfera (luce, palette, stagione) dipende dalla root; la struttura resta stabile aggiungendo dati.
+
+### Tech artist 3D
+- Varianti limitate per tipo (es. 8 alberi, 6 auto) istanziate: linked duplicates in Blender, mesh condivise / `EXT_mesh_gpu_instancing` nel glb. Edifici unici da moduli riusabili.
+- Finestre: vertex color su facce a griglia (default); `--detail high` per inset geometrico.
+- 2 materiali: base + emissivo (finestre accese di notte).
+- 1 unità = 1 m, Z-up in Blender, città centrata nell'origine, lotto standard 20×30 m, piano ~3 m.
+- Niente bevel/outline nell'MVP (Freestyle eventualmente come opzione di render).
+- Export deterministico: nomi stabili (`bldg_q03_l12`), creazione in ordine canonico; se il glb grezzo non è stabile, hash su forma canonica.
+
+### Urbanista
+- Quartieri disposti a spirale nell'ordine delle foglie (foglia 0 al centro); forma del quartiere dalla propria foglia.
+- Terreno e acqua seminati dalla prima foglia; atmosfera dalla root.
+- Gerarchia stradale: viali (4 corsie, alberati), strade di quartiere (2 corsie), vicoli/pedonali. Veicoli solo sui primi due livelli.
+- Zoning a gradiente: centro (grattacieli, uffici, landmark) → misto → residenziale → verde/agricolo; ~10% eccezioni seminate.
+- Validatore nel `core/` + property test (Hypothesis): nessuna intersezione, ogni lotto su strada, grafo stradale connesso (ponti inclusi), niente edifici sull'acqua, ponti perpendicolari ±30°.
+- Piazza in ogni quartiere centrale, parco grande ogni 3–4 quartieri, landmark affacciati su piazze/parchi.
+
+### Crypto / data engineer
+- Ordine foglie: cartelle per path relativo (byte UTF-8, separatore `/`), righe nell'ordine del file; `--sort-by-hash` opzionale.
+- Righe: newline rimosso, UTF-8 così com'è, niente trim né NFC, righe vuote saltate (`--keep-empty`). File in byte grezzi.
+- Foglia file = `sha256(0x00 || len(path) || path || content)`.
+- Spec in `docs/merkle-spec.md` con vettori di test; comando `merkle-city root`.
+- `merkle-city prove` (proof + quartiere evidenziato) dopo l'MVP; il piano ha già il mapping foglia → quartiere.
+- Quartieri = sottoalberi del merkle tree a una certa profondità (max 64).
+
+## Fase 3 — Revisione esperti (tutte le azioni adottate)
+
+Profili approvati: software architect, QA/test engineer, performance engineer, security engineer.
+Esclusi: privacy/GDPR e legale (solo hash, MIT), compliance, ML, DevOps, FinOps, UX (solo CLI), data analyst/PM.
+
+### Azioni consolidate
+| # | Priorità | Azione | Fonte |
+|---|---|---|---|
+| 1 | must | Quartiere = blocco allineato di 2^k foglie, k = max(0, ceil(log2(n/64))); seed = hash del sottoalbero. Re-grouping solo alle soglie 64·2^k, documentato | architect |
+| 2 | must | PRNG con stream separati per scopo: `sha256(seed ‖ label)` | architect |
+| 3 | must | Piano JSON con coordinate intere in mm, niente trig di libm nel core (tabelle o calcolo intero) | architect, QA |
+| 4 | must | `plan_version` + versione generatore nel piano; cambi di algoritmo = bump esplicito dei golden | architect |
+| 5 | must | Script Blender autonomo (solo stdlib + bpy/bmesh), legge solo il JSON; niente `bpy.ops` | architect, perf |
+| 6 | must | Blender lanciato con `--background --factory-startup --disable-autoexec`, args in lista senza shell, versione 4.5.x verificata | security, QA |
+| 7 | must | Vettori merkle: n = 0 (errore), 1, 2, 3, 5, 7, 64, 65; input vuoto = errore | QA |
+| 8 | must | Determinismo glb: forte sulla stessa macchina; cross-OS su forma canonica quantizzata | QA |
+| 9 | should | CI Linux + Windows con Blender 4.5 portable pinnato e in cache | QA |
+| 10 | should | Hashing in streaming a chunk; limite configurabile di foglie | perf, security |
+| 11 | should | Symlink non seguiti di default; scrittura solo dentro `--out` | security |
+| 12 | should | Tempi per fase loggati (merkle, piano, geometria, render, export) | perf |
+| 13 | should | Geometria aggregata per quartiere + mesh condivise per le varianti; misurare prima di introdurre geometry nodes | perf |
+| 14 | could | Fallback render (Workbench o Cycles CPU) se EEVEE headless non è disponibile | perf |
+
+## Fase 4 — Scaffolding
+
+- `.gitignore`: sezioni secrets, OS, editor, Claude Code, Python (+ `.hypothesis/`), Blender (`*.blend1`, portable), dati/output (`data/`, `out/`), log. Niente Node/Jupyter.
+- `.env` / `.env.example`: `LOG_LEVEL`, `OUTPUT_DIR`, `MAX_LEAVES`, `BLENDER_PATH`, `BLENDER_VERSION`, `RENDER_ENGINE`.
+- Nessun frontend nell'MVP; il futuro viewer web userà lo stile del sito personale (`personal-site/src/styles/global.css`).
+- Blender installato: **5.2.3 LTS** (sostituisce la 4.5 LTS prevista in Fase 1). `.env`: `BLENDER_VERSION=5.2`.
+- `.gitattributes` forza LF: i file di fixture vengono hashati byte per byte, quindi la conversione CRLF di Git su Windows cambierebbe le root attese.
+- `uv` non è installato: va installato dall'utente prima di creare `pyproject.toml`.

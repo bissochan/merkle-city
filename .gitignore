@@ -1,0 +1,53 @@
+# ===== Secrets (always) =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# ===== OS (always) =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Editors (always) =====
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+
+# ===== Claude Code (always) =====
+.claude/settings.local.json
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+
+# ===== Blender =====
+# Backup saves and a portable Blender install, if kept in the repo folder
+*.blend1
+*.blend2
+blender/portable/
+
+# ===== Data and generated output =====
+# Input datasets and generated cities (.blend, .png, .glb, plan.json)
+data/*
+!data/.gitkeep
+out/*
+!out/.gitkeep
+
+# ===== Logs =====
+*.log
+logs/
