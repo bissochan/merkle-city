@@ -19,6 +19,7 @@ A lamp is `[x, y, heading]`, the arm pointing across the corridor.
 
 from typing import Any
 
+from merkle_city.core.geometry import touches
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import STREET_MM, street_grid
 from merkle_city.core.props import plan_lane
@@ -87,6 +88,42 @@ def corridor_kind(grid: str, i: int, j: int, inner: bool, water: Water, seed: by
     return _pick(choice, INNER_KINDS if inner else OUTER_KINDS)
 
 
+def connect(kinds: dict[str, str], corridors, corners) -> None:
+    """Turn walkways into streets, in id order, until the driveable corridors form one
+    network. Rarely needed: only when the canal takes an outer corridor."""
+    ends = {cid: [k for k, *_, r in corners if touches(rect, r)]
+            for cid, _, _, _, rect in corridors}  # fmt: skip
+    while True:
+        component: dict[str, int] = {}
+        for start in sorted(c for c in kinds if kinds[c] in DRIVEABLE):
+            if start in component:
+                continue
+            label = len(set(component.values()))
+            component[start], todo = label, [start]
+            while todo:
+                current = todo.pop()
+                for other in kinds:
+                    if (other not in component and kinds[other] in DRIVEABLE
+                            and set(ends[current]) & set(ends[other])):  # fmt: skip
+                        component[other] = label
+                        todo.append(other)
+        if len(set(component.values())) <= 1:
+            return
+        by_corner: dict[str, set[int]] = {}
+        for cid, label in component.items():
+            for corner in ends[cid]:
+                by_corner.setdefault(corner, set()).add(label)
+        walkways = sorted(c for c in kinds if kinds[c] in ("pedestrian", "garden"))
+        reach = {c: set().union(*(by_corner.get(k, set()) for k in ends[c])) for c in walkways}
+        bridging = [c for c in walkways if len(reach[c]) >= 2]
+        main = max(set(component.values()), key=list(component.values()).count)
+        extending = [c for c in walkways if reach[c] - {main}]
+        choice = (bridging or extending or [None])[0]
+        if choice is None:
+            return
+        kinds[choice] = "street"
+
+
 def plan_streets(
     cells: list[tuple[int, int]], rings: dict[tuple[int, int], int], water: Water,
     terrain_seed: bytes,
@@ -96,11 +133,15 @@ def plan_streets(
     props = Stream(terrain_seed, "street-props")
     river = water.river
     entries, plants, lamps, vehicles, benches = [], [], [], [], []
+    kinds = {}
+    for corridor_id, grid, i, j, _ in corridors:
+        inner = all(c in occupied for c in adjacent_cells(grid, i, j))
+        kinds[corridor_id] = corridor_kind(grid, i, j, inner, water, terrain_seed)
+    connect(kinds, corridors, corners)
     for corridor_id, grid, i, j, rect in corridors:
         axis = "y" if grid == "v" else "x"
         neighbours = adjacent_cells(grid, i, j)
-        inner = all(c in occupied for c in neighbours)
-        kind = corridor_kind(grid, i, j, inner, water, terrain_seed)
+        kind = kinds[corridor_id]
         spans = crossings(river, rect, axis, BRIDGE_MARGIN_MM) if river else []
         entries.append({"id": corridor_id, "rect": list(rect), "axis": axis, "kind": kind,
                         "bridges": spans})  # fmt: skip

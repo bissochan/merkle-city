@@ -24,6 +24,7 @@ from merkle_city.core.layout import (
 )
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.props import catalogue
+from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.streets import PROFILES, plan_streets
@@ -31,11 +32,11 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 9
+PLAN_VERSION = 10
 """Schema of the JSON document."""
-ALGORITHM = "planner/9"
+ALGORITHM = "planner/10"
 """Bump whenever the same leaves would produce a different plan."""
-SITE_BORDER_MM = 22_000
+SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
 SEA_VIEW_MM = 30_000
 """Sea shown beyond the promenade when the slab is widened to include it."""
@@ -177,6 +178,9 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
                                site["promenade"], water, clearance, piers, terrain_seed,
                                len(traits["palette"]["accents"]))  # fmt: skip
+    # Hills in the countryside, flat wherever something stands or water flows.
+    flat = taken + [tuple(r) for r in site["water"] + site["promenade"]] + piers
+    site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed)
 
     return {
         "plan_version": PLAN_VERSION,

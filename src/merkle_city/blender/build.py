@@ -51,8 +51,14 @@ CONCRETE = (0.72, 0.72, 0.70)
 BEACON = (1.0, 0.12, 0.08)
 BRIDGE_REACH = 4.0
 """How far (m) a deck runs past the span where the corridor's centre line is wet."""
-CHANNEL_MARGIN = 1.0
-"""Extra width (m) of the carved channel on each side of the river's water."""
+BANK_SLOPE = 0.54
+"""Rise over run of the river's banks, from the bed to the ground."""
+MUD_LINE = 0.35
+"""Height (m) above the water where the muddy bank turns to grass."""
+CUTTER_TOP = 1.0
+"""Above any ground near the river, so the channel cuts through all of it."""
+WATER_REACH = 0.3
+"""How far (m) the water surface runs past the river's width, into the banks."""
 RIVER_BED = -2.2
 REED_STEP = 4
 REED_BY_SEASON = {"spring": (0.32, 0.55, 0.16), "summer": (0.30, 0.48, 0.14),
@@ -65,7 +71,7 @@ STONE = (0.70, 0.66, 0.58)
 BANK = (0.46, 0.34, 0.22)
 WATER = (0.04, 0.34, 0.46)
 WATER_ROUGHNESS = 0.12
-FOAM = (0.86, 0.92, 0.94)
+FOAM = (0.70, 0.84, 0.88)
 DECK = (0.52, 0.36, 0.22)
 GLASS = (0.10, 0.17, 0.24)
 CURTAIN_GLASS = (0.18, 0.34, 0.48)
@@ -737,7 +743,7 @@ def bridges(bm, layer, plan) -> None:
         bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
 
 
-def river_outline(river, extra: float = CHANNEL_MARGIN) -> tuple[list, list]:
+def river_outline(river, extra: float) -> tuple[list, list]:
     """Left and right edges (m) `extra` beyond the water, offset along averaged normals."""
     points = [(x * MM, y * MM) for x, y in river["points"]]
     half = river["width"] * MM / 2 + extra
@@ -753,24 +759,28 @@ def river_outline(river, extra: float = CHANNEL_MARGIN) -> tuple[list, list]:
     return left, right
 
 
-def river_cutter(river, materials, collection):
-    """A closed ribbon solid along the river, used to carve the channel out of the ground."""
-    left, right = river_outline(river)
+def river_cutter(river, season, materials, collection):
+    """A ribbon solid with a trapezoid cross-section: carving it out of the ground leaves a
+    channel whose banks slope from the bed up to the ground, muddy at the waterline and
+    grassy above it."""
+    levels = (CUTTER_TOP, WATER_LEVEL + MUD_LINE, RIVER_BED)
+    rings = [river_outline(river, (z - WATER_LEVEL) / BANK_SLOPE) for z in levels]
+    # The cross-section, walked so that each face between two points faces outwards.
+    profile = [(rings[0][0], CUTTER_TOP), (rings[0][1], CUTTER_TOP),
+               (rings[1][1], levels[1]), (rings[2][1], RIVER_BED),
+               (rings[2][0], RIVER_BED), (rings[1][0], levels[1])]  # fmt: skip
+    grass = tuple(c * 0.85 for c in GRASS_BY_SEASON[season])
+    colours = (BANK, grass, BANK, BANK, BANK, grass)
     bm, layer = new_bmesh()
-    low, high = RIVER_BED, 5.0
-    for k in range(len(left) - 1):
-        l0, l1, r0, r1 = left[k], left[k + 1], right[k], right[k + 1]
-        add_face_shared = (
-            ((*l0, high), (*r0, high), (*r1, high), (*l1, high)),
-            ((*l1, low), (*r1, low), (*r0, low), (*l0, low)),
-            ((*l0, low), (*l0, high), (*l1, high), (*l1, low)),
-            ((*r1, low), (*r1, high), (*r0, high), (*r0, low)),
-        )
-        for corners in add_face_shared:
-            add_face(bm, layer, corners, BANK)
-    for lb, rb, flip in ((left[0], right[0], False), (left[-1], right[-1], True)):
-        quad = ((*lb, low), (*rb, low), (*rb, high), (*lb, high))
-        add_face(bm, layer, quad[::-1] if flip else quad, BANK)
+    count = len(profile)
+    for k in range(len(rings[0][0]) - 1):
+        for i in range(count):
+            (a, za), (b, zb) = profile[i], profile[(i + 1) % count]
+            add_face(bm, layer, ((*a[k], za), (*b[k], zb), (*b[k + 1], zb), (*a[k + 1], za)),
+                     colours[i])  # fmt: skip
+    for k, flip in ((0, True), (-1, False)):
+        cap = [(*ring[k], z) for ring, z in profile]
+        add_face(bm, layer, cap[::-1] if flip else cap, BANK)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.0005)
     return new_object("river_cutter", bm, materials, collection)
 
@@ -796,7 +806,7 @@ def carve(objects, cutter) -> None:
 def river_water(bm, layer, river, season, site) -> None:
     """The water surface along the channel, cut at the slab's edges, and reed clumps along
     both banks."""
-    left, right = river_outline(river)
+    left, right = river_outline(river, WATER_REACH)
     x0, y0, x1, y1 = site
 
     def clamp(p):
@@ -811,13 +821,11 @@ def river_water(bm, layer, river, season, site) -> None:
             continue
         add_face(bm, layer, [(*clamp(p), WATER_LEVEL) for p in quad], WATER, GLOSS)
     reed = REED_BY_SEASON[season]
+    left, right = river_outline(river, -0.5)
     for k in range(2, len(left) - 2, REED_STEP):
-        for bank, other in ((left[k], right[k]), (right[k], left[k])):
-            if not (x0 + 1 <= bank[0] <= x1 - 1 and y0 + 1 <= bank[1] <= y1 - 1):
+        for x, y in (left[k], right[k]):
+            if not (x0 + 1 <= x <= x1 - 1 and y0 + 1 <= y <= y1 - 1):
                 continue
-            dx, dy = other[0] - bank[0], other[1] - bank[1]
-            length = math.hypot(dx, dy) or 1.0
-            x, y = bank[0] + dx / length * 0.7, bank[1] + dy / length * 0.7
             for j, (ox, oy, h) in enumerate(((0, 0, 1.6), (0.35, 0.2, 1.2), (-0.3, 0.25, 1.4))):
                 add_box(bm, layer, (x + ox - 0.06, y + oy - 0.06, x + ox + 0.06, y + oy + 0.06),
                         WATER_LEVEL, WATER_LEVEL + h + 0.1 * j, reed, reed)  # fmt: skip
@@ -1259,22 +1267,103 @@ def lighthouse(bm, layer, lm, lit) -> None:
 # ------------------------------------------------------------------------------- ground
 
 
+class Relief:
+    """The plan's height grid (`site.relief`), interpolated bilinearly, in metres."""
+
+    def __init__(self, plan) -> None:
+        relief = plan["site"]["relief"]
+        self.step = relief["step"]
+        self.ox, self.oy = relief["origin"]
+        self.heights = relief["heights"]
+
+    def lines(self, low: int, high: int, origin: int, extra) -> list[int]:
+        """Grid lines (mm) from low to high, plus `extra` coordinates inside that range."""
+        first = origin + -(-(low - origin) // self.step) * self.step
+        found = set(range(first, high + 1, self.step)) | {low, high}
+        return sorted(found | {v for v in extra if low <= v <= high})
+
+    def at(self, x_mm: float, y_mm: float) -> float:
+        fx, fy = (x_mm - self.ox) / self.step, (y_mm - self.oy) / self.step
+        i = min(max(int(math.floor(fx)), 0), len(self.heights[0]) - 2)
+        j = min(max(int(math.floor(fy)), 0), len(self.heights) - 2)
+        tx, ty = min(max(fx - i, 0.0), 1.0), min(max(fy - j, 0.0), 1.0)
+        h = self.heights
+        low = h[j][i] * (1 - tx) + h[j][i + 1] * tx
+        high = h[j + 1][i] * (1 - tx) + h[j + 1][i + 1] * tx
+        return (low * (1 - ty) + high * ty) * MM
+
+
+def soil_bottom(h: float) -> float:
+    """Where the brown soil under the meadow meets the slab's strata, under a hill of h m."""
+    return GROUND_BOTTOM + 0.6 * h
+
+
+def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
+    """A countryside rectangle as a faceted height field on the shared grid lines, with
+    soil walls down to the strata. Neighbouring pieces share every edge vertex."""
+    x0, y0, x1, y1 = rect
+    px = [x for x in xs if x0 <= x <= x1]
+    py = [y for y in ys if y0 <= y <= y1]
+    top = [[bm.verts.new((x * MM, y * MM, 0.1 + relief.at(x, y))) for x in px] for y in py]
+    for j in range(len(py) - 1):
+        for i in range(len(px) - 1):
+            a, b, c, d = top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]
+            for tri in ((a, b, c), (a, c, d)):
+                face = bm.faces.new(tri)
+                for loop in face.loops:
+                    loop[layer] = (*grass, 1.0)
+    rim = ([top[0][i] for i in range(len(px))] + [top[j][-1] for j in range(1, len(py))]
+           + [top[-1][i] for i in range(len(px) - 2, -1, -1)]
+           + [top[j][0] for j in range(len(py) - 2, 0, -1)])  # fmt: skip
+    for k, a in enumerate(rim):
+        b = rim[(k + 1) % len(rim)]
+        ha, hb = a.co.z - 0.1, b.co.z - 0.1
+        add_face(bm, layer, ((*b.co.xy, b.co.z), (*a.co.xy, a.co.z), (*a.co.xy, soil_bottom(ha)),
+                             (*b.co.xy, soil_bottom(hb))), BANK)  # fmt: skip
+
+
+def strata(bm, layer, plan, relief: Relief, xs, ys) -> None:
+    """The slab's cut around the site: layers of earth that follow the hills above them,
+    flatter the deeper they lie, down to a flat bottom."""
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    depth = slab_depth(plan)
+    rim = ([(x, y0) for x in xs] + [(x1, y) for y in ys[1:]] + [(x, y1) for x in xs[-2::-1]]
+           + [(x0, y) for y in ys[-2:0:-1]])  # fmt: skip
+
+    def bands(point):
+        h = relief.at(*point)
+        return (
+            soil_bottom(h),
+            GROUND_BOTTOM - depth * STRATA[0][0] + 0.35 * h,
+            GROUND_BOTTOM - depth * (STRATA[0][0] + STRATA[1][0]) + 0.12 * h,
+            GROUND_BOTTOM - depth,
+        )
+
+    for k, a in enumerate(rim):
+        b = rim[(k + 1) % len(rim)]
+        za, zb = bands(a), bands(b)
+        pa, pb = (a[0] * MM, a[1] * MM), (b[0] * MM, b[1] * MM)
+        for n, (_, colour) in enumerate(STRATA):
+            add_face(bm, layer, ((*pb, zb[n]), (*pa, za[n]), (*pa, za[n + 1]), (*pb, zb[n + 1])),
+                     colour)  # fmt: skip
+
+
 def build_ground(plan, materials, collection) -> list:
     """Slab strata, countryside, water, promenade, streets and intersections; returns the
     objects the river must carve."""
     season = plan["traits"]["season"]
     grass = GRASS_BY_SEASON[season]
-    site = rect_m(plan["site"]["rect"])
-    depth = slab_depth(plan)
+    relief = Relief(plan)
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    fill = plan["site"]["fill"]
+    xs = relief.lines(x0, x1, relief.ox, [v for r in fill for v in (r[0], r[2])])
+    ys = relief.lines(y0, y1, relief.oy, [v for r in fill for v in (r[1], r[3])])
     bm, layer = new_bmesh()
-    top = GROUND_BOTTOM
-    for share, colour in STRATA:
-        add_box(bm, layer, site, top - depth * share, top, colour, colour)
-        top -= depth * share
-    strata = new_object("site_strata", bm, materials, collection)
+    strata(bm, layer, plan, relief, xs, ys)
+    new_object("site_strata", bm, materials, collection)
     bm, layer = new_bmesh()
-    for piece in plan["site"]["fill"]:
-        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, 0.1, BANK, grass)
+    for piece in fill:
+        meadow_piece(bm, layer, piece, xs, ys, relief, grass)
     for piece in plan["site"]["water"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER, GLOSS)
     for piece in plan["site"]["promenade"]:
@@ -1287,7 +1376,6 @@ def build_ground(plan, materials, collection) -> list:
     for entry in plan["intersections"]:
         crossing(bm, layer, entry, plan["grid"], plan["water"])
     streets = new_object("streets", bm, materials, collection)
-    del strata
     return [land, streets]
 
 
@@ -1337,7 +1425,7 @@ def build_water(plan, materials, collection, carved) -> None:
     """Carve the river's channel, then add its water and reeds, and every bridge deck."""
     river = plan["water"]["river"]
     if river:
-        cutter = river_cutter(river, materials, collection)
+        cutter = river_cutter(river, plan["traits"]["season"], materials, collection)
         carve(carved, cutter)
         bpy.data.objects.remove(cutter)
         bm, layer = new_bmesh()
@@ -1477,10 +1565,12 @@ def build_props(plan, materials, scene_collection) -> None:
         return new
 
     plants = collection("plants")
+    relief = Relief(plan)
     variants = [plant_mesh(f"plant_variant_{k}", v, season, materials)
                 for k, v in enumerate(plan["plants"]["variants"])]  # fmt: skip
     for k, (x, y, variant, scale) in enumerate(plan["plants"]["items"]):
-        place(f"plant_{k:05d}", variants[variant], plants, x, y, CURB, 0, scale / 1000)
+        place(f"plant_{k:05d}", variants[variant], plants, x, y, CURB + relief.at(x, y), 0,
+              scale / 1000)  # fmt: skip
 
     benches = collection("benches")
     bench = bench_mesh("bench", materials)
@@ -1720,8 +1810,8 @@ def foam(bm, layer, plan) -> None:
     site = rect_m(plan["site"]["rect"])
     z = WATER_LEVEL + 0.012
     if water["river"]:
-        outer = river_outline(water["river"], CHANNEL_MARGIN)
-        inner = river_outline(water["river"], CHANNEL_MARGIN - 0.7)
+        outer = river_outline(water["river"], WATER_REACH)
+        inner = river_outline(water["river"], -0.3)
         x0, y0, x1, y1 = site
 
         def clamp(p):

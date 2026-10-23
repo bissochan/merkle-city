@@ -9,6 +9,7 @@ from merkle_city.core.clearance import SHAPES, circle_overlaps_rect, circles
 from merkle_city.core.furniture import WALKS, obstacles
 from merkle_city.core.geometry import Rect, area, contains, overlaps, touches
 from merkle_city.core.props import vehicle_footprint
+from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, STEP_MM, flat_grid
 from merkle_city.core.river import BANK_MM, River, point_near, rect_near
 from merkle_city.core.waterlife import (
     BRIDGE_MARGIN_MM,
@@ -159,6 +160,31 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
         elif river and point_near(river, (x, y)):
             problems.append(f"plant at {x}, {y} stands in the river")
     problems += _street_life(plan, cross_sections, river)
+    problems += _relief(plan, river)
+    return problems
+
+
+def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
+    """The height grid covers the slab, and the city, the water and whatever stands in the
+    countryside are flat."""
+    relief = plan["site"]["relief"]
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    step, heights = relief["step"], relief["heights"]
+    size = ((x1 - x0) // step + 2, (y1 - y0) // step + 2)
+    if step != STEP_MM or relief["origin"] != [x0, y0] or (len(heights[0]), len(heights)) != size:
+        return ["the relief grid does not cover the site"]
+    problems = []
+    if any(not 0 <= h <= MAX_HEIGHT_MM for row in heights for h in row):
+        problems.append("a relief height is out of range")
+    flat = [tuple(r) for key in ("streets", "intersections", "blocks")
+            for r in (item["rect"] for item in plan[key])]  # fmt: skip
+    flat += _rects(plan["site"]["water"]) + _rects(plan["site"]["promenade"])
+    flat += [tuple(lm["rect"]) for lm in plan["landmarks"]]
+    flat += _rects(plan["water_life"]["jetties"])
+    mask = flat_grid((x0, y0, x1, y1), flat, river, FLAT_MM)
+    if any(m and h for mask_row, row in zip(mask, heights, strict=True)
+           for m, h in zip(mask_row, row, strict=True)):  # fmt: skip
+        problems.append("the relief is not flat under the city, the water or a landmark")
     return problems
 
 

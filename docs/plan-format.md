@@ -1,4 +1,4 @@
-# City plan format (plan_version 9, planner/9)
+# City plan format (plan_version 10, planner/10)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -50,7 +50,10 @@ A city is a small diorama of 1 to 9 blocks (`isolati`) on a 3 × 3 grid.
   - corridors between two blocks: `street` 45, `pedestrian` 25, `lane` 15,
     `garden` 15 (a linear park that joins the two blocks into a superblock);
   - a whole grid line is a `boulevard` (tree-lined median) with a chance of 1 in 6;
-  - the canal line is a `canal`.
+  - the canal line is a `canal`;
+  - if the driveable corridors still do not form one network (when the canal
+    takes an outer corridor), pedestrian ways and gardens become streets, in id
+    order, until they do.
 - `grid.profiles[kind]` is each kind's cross-section as `[surface, width]`
   strips, 16 m in total: `street` sidewalk 3.5 / road 9 / sidewalk 3.5;
   `boulevard` sidewalk 3 / road 3.5 / median 3 / road 3.5 / sidewalk 3; `lane`
@@ -78,7 +81,9 @@ data never moves it:
   a 3 m bank: such lots become riverside gardens, a block entirely by the water
   becomes a park, and vehicles keep 8 m away. The builder carves the channel
   out of the ground with a boolean (Blender runs single-threaded so the result
-  is deterministic), lays the water and reeds, and draws a deck, parapets and a
+  is deterministic): its cross-section is a trapezoid, so the banks slope from
+  the bed up to the ground within the 3 m bank, muddy at the waterline and
+  grassy above. It lays the water and reeds, and draws a deck, parapets and a
   stone vault over every bridge span.
 - `canal`: one grid line next to the centre block (`line`, `["h", j]` or
   `["v", i]` with i, j in {-1, 0}) becomes a canal: its corridors are 3 m quays
@@ -266,10 +271,28 @@ by kind in the order above.
 ## Site
 
 `site` is the diorama slab: the smallest square around the street grid with a
-22 m countryside border, widened on a seafront to show the promenade and 30 m
+30 m countryside border, widened on a seafront to show the promenade and 30 m
 of sea, and for a river so that it crosses the slab from edge to edge with 15 m
-of countryside beyond its outermost bend. Streets, intersections and blocks, `site.water`, `site.promenade` and
-`site.fill` (countryside) tile the slab exactly.
+of countryside beyond its outermost bend. Streets, intersections and blocks,
+`site.water`, `site.promenade` and `site.fill` (countryside) tile the slab
+exactly.
+
+`site.relief` gives the countryside soft hills while the city stays flat:
+`heights[j][i]` (mm) at `origin + (i, j) · step`, with `step` 4 m, over the
+whole slab (one row and column past its far edges). `hills` lists the
+`[x, y, radius, height]` that shape it, 6–10 from the terrain seed, centred near
+the slab's edge (from 14 m outside to 10 m inside), so its cut runs through them.
+A hill adds `height · (r² − d²)² / r⁴` within its radius. Every vertex within
+6 m of the city's ground, the water, the promenade, a landmark, a jetty, or the
+river and its bank is 0; beyond, the hills rise through a smoothstep over 16 m
+of chamfer distance (3-4 weights) from those flat vertices, capped at 14 m. All
+integers, in `core/relief.py`.
+
+The builder interpolates the grid bilinearly: since 6 m exceeds a cell's
+diagonal, flat ground interpolates to exactly 0. Countryside pieces become
+faceted height fields on shared grid lines (no cracks between them), plants
+stand on the surface, and the slab's cut shows layers of earth that follow the
+hills above them, flatter the deeper they lie, down to a flat bottom.
 
 ## Rendering
 
@@ -304,7 +327,8 @@ carriageways, out of the river and without overlapping; lamps stand beside the
 carriageway; plants stand on the site, clear of buildings, water, the river and
 carriageways; furniture stands on a walkway without reaching a road, water, a
 pier or a block; boats lie in the water and in the site, clear of bridges and
-piers; ducks swim; jetties stay off the city; and no footprint overlaps another
-one, a lamp, a plant or a bench. Property tests run it on random datasets, and check that
+piers; ducks swim; jetties stay off the city; no footprint overlaps another
+one, a lamp, a plant or a bench; and the relief grid covers the slab and is flat
+wherever the city, the water or a landmark stands. Property tests run it on random datasets, and check that
 appending a leaf keeps the water and every complete block that is not a major
 landmark's block in either plan, apart from the style fields that follow the root.
