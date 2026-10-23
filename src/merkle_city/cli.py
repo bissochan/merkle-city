@@ -105,7 +105,11 @@ def build(
     source: InputArg,
     out: Annotated[Path | None, typer.Option(help="Output folder (default OUTPUT_DIR).")] = None,
     engine: Annotated[str | None, typer.Option(help="EEVEE, WORKBENCH or CYCLES.")] = None,
-    resolution: Annotated[int, typer.Option(min=64, max=8192)] = 1024,
+    resolution: Annotated[int, typer.Option(min=64, max=8192)] = 2048,
+    overlay: Annotated[bool, typer.Option(help="Print the root and size on the render.")] = True,
+    draco: Annotated[
+        bool, typer.Option(help="Draco-compress the glb (needs a Draco decoder).")
+    ] = True,
     keep_empty: KeepEmpty = False,
 ) -> None:
     """Write plan.json, city.blend, city.png and city.glb."""
@@ -129,6 +133,8 @@ def build(
             engine=engine_name,
             resolution=resolution,
             plan_hash=digest,
+            overlay=overlay,
+            draco=draco,
         )
     except BlenderError as error:
         typer.echo(str(error), err=True)

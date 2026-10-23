@@ -1,4 +1,4 @@
-# City plan format (plan_version 4, planner/4)
+# City plan format (plan_version 5, planner/5)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -148,12 +148,46 @@ so it depends only on its neighbourhood seed and lot.
   Roofs use a separate stream, so the root restyles roofs but never moves or
   resizes a building.
 
+## Windows and lighting
+
+Every building has a `bay` (target window bay width: house 3.5 m, apartment
+3.2 m, shop 5.0 m, tower 2.8 m) and a `lit_seed` (u32). The plan's
+`lighting.lit_permille` gives, per building type, how many windows in a
+thousand are lit; it depends on `time_of_day` (day 0; dawn and sunset
+house 100, apartment 150, shop 300, tower 200; night 350, 450, 650, 400).
+
+The builder fits `round(length / bay)` bays on each wall (none if the wall is
+shorter than 0.8 bays) and one window per bay and floor. Windows are numbered
+from 0 per building: tier by tier from the ground, walls south, east, north,
+west (counter-clockwise from the south-west corner), floors bottom-up, bays
+along the wall. Window `k` is lit when
+
+```
+x = (lit_seed + k * 0x9E3779B1) mod 2^32
+x ^= x >> 16; x = x * 0x85EBCA6B mod 2^32
+x ^= x >> 13; x = x * 0xC2B2AE35 mod 2^32
+x ^= x >> 16
+lit = x mod 1000 < lit_permille[type]
+```
+
+(murmur3's 32-bit finaliser), so the lit pattern is part of the plan's
+contract even though the builder computes it.
+
+## Site
+
+`site` is the diorama slab: a square around the occupied cells with a 60 m
+border, centred on them. `site.water` is the water inside it and `site.fill`
+the dry land outside every cell's `ground`; ground, fill and water tile the
+slab exactly. The slab grows with the city, so unlike the cells it changes
+when leaves are appended.
+
 ## Validation
 
 `core/validate.py` checks a whole plan: no road, block or lot under water; no
 block overlapping a road or bridge; no overlapping lots; every `build` lot
-touching a dry road; buildings inside their lots; bridges over water; and one
-connected road network (avenues, streets, lanes and bridges). Property tests run
+touching a dry road; buildings inside their lots; bridges over water; one
+connected road network (avenues, streets, lanes and bridges); and ground, fill
+and water tiling the site. Property tests run
 it on random datasets, and check that appending a leaf keeps the water and every
 complete neighbourhood (except roof styles, which follow the root).
 
@@ -169,6 +203,8 @@ complete neighbourhood (except roof styles, which follow the root).
 | `neighbourhood_size`, `avenue_width` | mm |
 | `bounds.min`, `bounds.max` | extent of the occupied cells in mm, `[x, y]` |
 | `water` | `kind`, `flow` (river), `side` (coast), `rects[]` |
+| `site` | `rect`, `water[]`, `fill[]`: see "Site" |
+| `lighting` | `lit_permille` per building type |
 | `avenues[]` | `id`, `rect` (planned), `land[]` (dry pieces) |
 | `bridges[]` | `id`, `road` id, `rect`, `axis`, `span`, `style` |
 | `neighbourhoods[].index` | block index (leaf order) |
@@ -182,4 +218,4 @@ complete neighbourhood (except roof styles, which follow the root).
 | `neighbourhoods[].streets[]` | `id`, `kind` (`street` or `lane`), `rect`, `land[]` |
 | `neighbourhoods[].blocks[]` | `id`, `rect`, `land[]` |
 | `neighbourhoods[].lots[]` | `id`, `block` id, `use`, `rect`, and `building` for `build` lots |
-| `building` | `type`, `floors`, `wall`, `tiers[]` (`rect`, `z`, `floors`), `roof` |
+| `building` | `type`, `floors`, `wall`, `tiers[]` (`rect`, `z`, `floors`), `roof`, `bay`, `lit_seed` |

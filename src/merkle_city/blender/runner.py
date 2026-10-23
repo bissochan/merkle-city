@@ -67,6 +67,8 @@ def run_build(
     engine: str,
     resolution: int,
     plan_hash: str,
+    overlay: bool = True,
+    draco: bool = True,
 ) -> BuildResult:
     command = [
         str(blender),
@@ -86,6 +88,8 @@ def run_build(
         str(resolution),
         "--plan-hash",
         plan_hash,
+        *([] if overlay else ["--no-overlay"]),
+        *([] if draco else ["--no-draco"]),
     ]
     try:
         result = subprocess.run(

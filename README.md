@@ -5,9 +5,9 @@ The same input always produces the same city; similar datasets produce similar c
 
 Status: early development. The core plans neighbourhoods, streets, blocks, lots,
 buildings (houses, apartments, shops, stepped towers, flat or gable roofs), water
-(river or coast) and bridges (beam, arch, suspension), and the Blender builder
-translates them 1:1. Windows, landmarks, trees, street lights and vehicles are not
-planned yet.
+(river or coast), bridges (beam, arch, suspension) and windows lit by time of day,
+and the Blender builder renders them as an isometric diorama on a layered slab.
+Landmarks, trees, street lights and vehicles are not planned yet.
 
 ## Usage
 
@@ -16,7 +16,9 @@ uv run merkle-city build data/records.txt --out out/
 ```
 
 The input is a text file (one leaf per line) or a directory (one leaf per file).
-The output folder gets `plan.json`, `city.blend`, `city.png` and `city.glb`.
+The output folder gets `plan.json`, `city.blend`, `city.png` (2048 × 2048 by
+default, with the root printed at the bottom; `--no-overlay` removes it) and
+`city.glb` (Draco-compressed; `--no-draco` for viewers without a Draco decoder).
 `merkle-city plan` writes only the plan, without Blender; `merkle-city root`
 prints the leaf hashes and the merkle root for independent verification.
 
@@ -25,6 +27,7 @@ machine. The PNG is not bit-identical between runs (EEVEE sampling).
 
 - Design decisions: [docs/project-brief.md](docs/project-brief.md)
 - Merkle and randomness specification: [docs/merkle-spec.md](docs/merkle-spec.md)
+- City plan format: [docs/plan-format.md](docs/plan-format.md)
 
 ## Development
 

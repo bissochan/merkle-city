@@ -14,15 +14,15 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
 # (count, first leaf index) -> plan hash; (100, 3) is a river city with bridges.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "f8b829b8518eac004f666905c799ce29f5a229bb689eb095e013eb46dc1985a0",
-    (100, 0): "103457d44c03eae82565a40b740504c6fb23a77ed1ad001a6eca32808c7acaa6",
-    (100, 3): "fca1d158f3c2261fb4595183605f6c77f2c2c3ae331ab9f330e456335758860c",
+    (1, 0): "9a04b3205a50a3882c1c46f05ca04031296ee8338f83af0bedbc1c8bf28d3393",
+    (100, 0): "f140a6294c2041fbf3a333d5e2f64943844d50b0e38618bbb0e95f3dd00af185",
+    (100, 3): "d31b27e9d845233237e7c950361981c8988b01a90d2f99ed407b3d1acfa06519",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (4, "planner/4")
+    assert (PLAN_VERSION, ALGORITHM) == (5, "planner/5")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
@@ -37,6 +37,23 @@ def test_plan_summary_fields():
     assert plan["block_size"] == 2
     assert len(plan["neighbourhoods"]) == 50
     assert plan["terrain_seed"] == leaves(1)[0].hex()
+
+
+def test_site_is_a_square_around_the_cells():
+    plan = build_plan(leaves(100, 3))
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    assert x1 - x0 == y1 - y0
+    assert x0 < plan["bounds"]["min"][0] and plan["bounds"]["max"][1] < y1
+    assert plan["site"]["water"]  # the river crosses the slab
+
+
+def test_lighting_follows_time_of_day():
+    plan = build_plan(leaves(100))
+    lit = plan["lighting"]["lit_permille"]
+    assert (max(lit.values()) == 0) == (plan["traits"]["time_of_day"] == "day")
+    buildings = [lot["building"] for n in plan["neighbourhoods"] for lot in n["lots"]
+                 if "building" in lot]  # fmt: skip
+    assert all(0 <= b["lit_seed"] < 2**32 and b["bay"] > 0 for b in buildings)
 
 
 def test_canonical_json_round_trips():

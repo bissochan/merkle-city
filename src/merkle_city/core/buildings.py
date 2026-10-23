@@ -33,6 +33,19 @@ GABLE_CHANCE = {
 }
 ROOF_PITCH_PERMILLE = (400, 700)
 """Ridge height as a share of half the span."""
+WINDOW_BAY_MM = {"house": 3_500, "apartment": 3_200, "shop": 5_000, "tower": 2_800}
+"""Target width of one window bay; the builder fits a whole number of bays per wall."""
+LIT_PERMILLE = {
+    "day": {"house": 0, "apartment": 0, "shop": 0, "tower": 0},
+    "dawn": {"house": 100, "apartment": 150, "shop": 300, "tower": 200},
+    "sunset": {"house": 100, "apartment": 150, "shop": 300, "tower": 200},
+    "night": {"house": 350, "apartment": 450, "shop": 650, "tower": 400},
+}
+"""Share of windows lit, by time of day and building type."""
+
+
+def lighting(time_of_day: str) -> dict[str, Any]:
+    return {"lit_permille": dict(LIT_PERMILLE[time_of_day])}
 
 
 def _pick(stream: Stream, table: tuple[tuple[str, int], ...]) -> str:
@@ -106,4 +119,6 @@ def plan_building(
         "wall": "accent" if kind == "shop" else stream.fork("wall").choice(WALL_ROLES),
         "tiers": tiers,
         "roof": _roof(kind, top, architecture, district.fork("roof").fork(lot_id)),
+        "bay": WINDOW_BAY_MM[kind],
+        "lit_seed": stream.fork("lights").below(1 << 32),
     }

@@ -60,6 +60,25 @@ def test_build_writes_outputs_and_a_deterministic_glb(blender, tmp_path):
     assert plan["root"].encode() in glb  # scene extras carry the merkle root
 
 
+def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(9)])
+    plan["traits"]["time_of_day"] = "night"
+    plan["lighting"]["lit_permille"] = dict.fromkeys(plan["lighting"]["lit_permille"], 1000)
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(json.dumps(plan), "utf-8")
+    run_build(blender, plan_path, tmp_path / "draco", engine="WORKBENCH", resolution=64,
+              plan_hash="")  # fmt: skip
+    run_build(blender, plan_path, tmp_path / "plain", engine="WORKBENCH", resolution=64,
+              plan_hash="", draco=False)  # fmt: skip
+    draco = (tmp_path / "draco" / "city.glb").read_bytes()
+    plain = (tmp_path / "plain" / "city.glb").read_bytes()
+    assert b'"city_lit"' in draco and b"KHR_materials_emissive_strength" in draco
+    assert b"KHR_draco_mesh_compression" in draco
+    assert b"KHR_draco_mesh_compression" not in plain
+    assert len(draco) * 3 < len(plain)
+    assert b'"overlay"' not in draco  # the overlay text lives only in the render and .blend
+
+
 def test_build_failure_is_reported(blender, tmp_path):
     bad_plan = tmp_path / "plan.json"
     bad_plan.write_text("{}", "utf-8")

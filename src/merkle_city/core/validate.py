@@ -5,7 +5,7 @@ Returns human-readable violations; an empty list means the plan is valid.
 
 from typing import Any
 
-from merkle_city.core.geometry import Rect, contains, intersection, overlaps, touches
+from merkle_city.core.geometry import Rect, area, contains, intersection, overlaps, touches
 
 
 def _rects(items: list[list[int]]) -> list[Rect]:
@@ -83,4 +83,14 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
 
     if not _connected(roads + bridges):
         problems.append("the road network is not connected")
+
+    site = tuple(plan["site"]["rect"])
+    tiles = [tuple(p) for n in plan["neighbourhoods"] for p in n["ground"]]
+    tiles += _rects(plan["site"]["fill"]) + _rects(plan["site"]["water"])
+    if any(not contains(site, tile) for tile in tiles):
+        problems.append("the site does not contain every ground, fill and water piece")
+    if sum(map(area, tiles)) != area(site) or any(
+        overlaps(a, b) for i, a in enumerate(tiles) for b in tiles[i + 1 :]
+    ):
+        problems.append("ground, fill and water do not tile the site")
     return problems
