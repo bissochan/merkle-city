@@ -13,14 +13,14 @@ def leaves(count: int) -> list[bytes]:
 # Regression goldens: a change here means every city changes. Update them only
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
 GOLDEN_PLAN_HASHES = {
-    1: "307bad1df99c01f8f3b007915fd2afa320fbb963f941f1801c9b79dbdd6dd94e",
-    100: "565f8189bc394209440161e52c4d949957b39048dfe044420b0b908a56b174a8",
+    1: "57b70a64202e6dcac00710a12817af3cae577f448141d31cd4a43804d09a5c90",
+    100: "82199de817eaf607b2d1a7d59c675e507a6b33f5b40169bf0819f990951a2d2f",
 }
 
 
 @pytest.mark.parametrize("count", sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count):
-    assert (PLAN_VERSION, ALGORITHM) == (2, "planner/2")
+    assert (PLAN_VERSION, ALGORITHM) == (3, "planner/3")
     assert plan_hash(build_plan(leaves(count))) == GOLDEN_PLAN_HASHES[count]
 
 

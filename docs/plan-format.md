@@ -1,4 +1,4 @@
-# City plan format (plan_version 2, planner/2)
+# City plan format (plan_version 3, planner/3)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -76,6 +76,36 @@ Each neighbourhood is filled from its own seed:
 Tests check that streets and blocks tile the cell exactly, that every block
 side borders a road, and that lots tile their block and face its edge.
 
+## Buildings
+
+Every `build` lot has a `building`, drawn from a stream forked by the lot id,
+so it depends only on its neighbourhood seed and lot.
+
+| zone | type weights |
+|---|---|
+| centre | tower 45, apartment 35, shop 20 |
+| mixed | apartment 50, shop 30, tower 10, house 10 |
+| residential | house 75, apartment 15, shop 10 |
+| green | house 100 |
+
+| type | floors | floor height | setback |
+|---|---|---|---|
+| house | 1–3 | 3.0 m | 3.0 m, footprint capped at 10–16 m per side |
+| apartment | 4–9 | 3.0 m | 1.5 m |
+| shop | 1–2 | 4.0 m | 0.5 m |
+| tower | 12–24 (20–40 in ring 0) | 3.5 m | 3.0 m |
+
+- `tiers`: stacked boxes from the ground (`z` in mm above the sidewalk). Towers
+  have 1–3 tiers, each upper tier inset by 10–20% per side; other types have one.
+  No side is ever under 6 m.
+- `wall`: palette role; shops use `accent`, the rest one of `wall_a`, `wall_b`, `wall_c`.
+- `roof`: `flat`, or `gable` with `ridge` (`x` or `y`, along the longer side)
+  and `height` (40–70% of half the span). Only houses and apartments get gables,
+  with a chance set by the city's `architecture` trait (house: classic 90%,
+  mixed 65%, modern 40%; apartment: classic 50%, mixed 25%, modern never).
+  Roofs use a separate stream, so the root restyles roofs but never moves or
+  resizes a building.
+
 ## Fields
 
 | field | meaning |
@@ -96,4 +126,5 @@ side borders a road, and that lots tile their block and face its edge.
 | `neighbourhoods[].zone`, `regularity` | see "Districts" |
 | `neighbourhoods[].streets[]` | `id`, `kind` (`street` or `lane`), `rect` `[x0, y0, x1, y1]` |
 | `neighbourhoods[].blocks[]` | `id`, `rect` |
-| `neighbourhoods[].lots[]` | `id`, `block` id, `use`, `rect` |
+| `neighbourhoods[].lots[]` | `id`, `block` id, `use`, `rect`, and `building` for `build` lots |
+| `building` | `type`, `floors`, `wall`, `tiers[]` (`rect`, `z`, `floors`), `roof` |

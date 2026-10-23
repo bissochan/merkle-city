@@ -60,7 +60,7 @@ indices = st.integers(min_value=0, max_value=63)
 @given(seeds, indices)
 def test_district_is_valid(seed, index):
     n = neighbourhood(seed, index)
-    district = build_district(n)
+    district = build_district(n, "classic")
     cell = (*n.min_mm, *n.max_mm)
     streets = [tuple(s["rect"]) for s in district["streets"]]
     blocks = {b["id"]: tuple(b["rect"]) for b in district["blocks"]}
@@ -93,7 +93,7 @@ def test_district_is_valid(seed, index):
 @given(seeds, indices)
 def test_plazas_and_parks(seed, index):
     n = neighbourhood(seed, index)
-    uses = [lot["use"] for lot in build_district(n)["lots"]]
+    uses = [lot["use"] for lot in build_district(n, "classic")["lots"]]
     assert (uses.count("plaza") == 1) == (n.ring <= 1)
     if index % 4 == 3:
         assert "park" in uses
@@ -112,7 +112,7 @@ def test_zone_by_ring():
 
 def test_ids_are_unique_and_stable():
     n = neighbourhood(bytes(32), 5)
-    first, second = build_district(n), build_district(n)
+    first, second = build_district(n, "classic"), build_district(n, "classic")
     assert first == second
     ids = [s["id"] for s in first["streets"]] + [b["id"] for b in first["blocks"]]
     ids += [lot["id"] for lot in first["lots"]]

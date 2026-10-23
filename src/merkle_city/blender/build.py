@@ -24,10 +24,8 @@ COLOUR_LAYER = "Col"
 
 SIDEWALK_HEIGHT = 0.15
 SLAB_HEIGHT = 0.2
-BUILDING_SETBACK = 2.0
-# Placeholder heights (m) until the planner decides buildings per lot.
-PLACEHOLDER_HEIGHT = {"centre": 48.0, "mixed": 21.0, "residential": 9.0, "green": 6.0}
-WALL_ROLES = ("wall_a", "wall_b", "wall_c")
+SLAB_INSET = 1.0
+"""Parks, plazas and fields stop short of the lot edge so lot boundaries stay readable."""
 
 ASPHALT = (0.035, 0.037, 0.042)
 SIDEWALK = (0.42, 0.42, 0.40)
@@ -92,6 +90,54 @@ def add_box(bm, layer, rect_m, z0, z1, side, top) -> None:
             loop[layer] = (*colour, 1.0)
 
 
+def add_gable(bm, layer, rect, z, height, ridge: str, roof, wall) -> None:
+    """Two roof slopes meeting at a ridge along `ridge`, closed by two wall-coloured gables."""
+    x0, y0, x1, y1 = rect
+    top = z + height
+    if ridge == "x":
+        ym = (y0 + y1) / 2
+        faces = [
+            (((x0, y0, z), (x1, y0, z), (x1, ym, top), (x0, ym, top)), roof),
+            (((x1, y1, z), (x0, y1, z), (x0, ym, top), (x1, ym, top)), roof),
+            (((x0, y1, z), (x0, y0, z), (x0, ym, top)), wall),
+            (((x1, y0, z), (x1, y1, z), (x1, ym, top)), wall),
+        ]
+    else:
+        xm = (x0 + x1) / 2
+        faces = [
+            (((x1, y0, z), (x1, y1, z), (xm, y1, top), (xm, y0, top)), roof),
+            (((x0, y1, z), (x0, y0, z), (xm, y0, top), (xm, y1, top)), roof),
+            (((x0, y0, z), (x1, y0, z), (xm, y0, top)), wall),
+            (((x1, y1, z), (x0, y1, z), (xm, y1, top)), wall),
+        ]
+    for corners, colour in faces:
+        face = bm.faces.new([bm.verts.new(corner) for corner in corners])
+        for loop in face.loops:
+            loop[layer] = (*colour, 1.0)
+
+
+def add_building(bm, layer, building, palette, base: float) -> None:
+    """Tiers as stacked boxes; a gable roof sits on the top tier."""
+    wall = palette[building["wall"]]
+    roof = building["roof"]
+    for tier in building["tiers"]:
+        z0, z1 = (base + value * MM for value in tier["z"])
+        add_box(bm, layer, rect_m(tier["rect"]), z0, z1, wall, palette["roof"])
+    if roof["kind"] == "gable":
+        top = building["tiers"][-1]
+        z = base + top["z"][1] * MM
+        add_gable(
+            bm,
+            layer,
+            rect_m(top["rect"]),
+            z,
+            roof["height"] * MM,
+            roof["ridge"],
+            palette["roof"],
+            wall,
+        )
+
+
 def rect_m(rect_mm, inset: float = 0.0) -> tuple[float, float, float, float]:
     x0, y0, x1, y1 = (value * MM for value in rect_mm)
     return (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
@@ -154,7 +200,6 @@ def build_geometry(plan, material, collection) -> None:
 
     for neighbourhood in plan["neighbourhoods"]:
         prefix = f"q{neighbourhood['index']:02d}"
-        height = PLACEHOLDER_HEIGHT[neighbourhood["zone"]]
         ground, ground_layer = new_bmesh()
         buildings, building_layer = new_bmesh()
         for block in neighbourhood["blocks"]:
@@ -169,22 +214,13 @@ def build_geometry(plan, material, collection) -> None:
             )
         for lot in neighbourhood["lots"]:
             if lot["use"] == "build":
-                wall = palette[WALL_ROLES[int(lot["id"][-2:]) % len(WALL_ROLES)]]
-                add_box(
-                    buildings,
-                    building_layer,
-                    rect_m(lot["rect"], BUILDING_SETBACK),
-                    SIDEWALK_HEIGHT,
-                    SIDEWALK_HEIGHT + height,
-                    wall,
-                    palette["roof"],
-                )
+                add_building(buildings, building_layer, lot["building"], palette, SIDEWALK_HEIGHT)
             else:
                 colour = LOT_COLOURS[lot["use"]]
                 add_box(
                     ground,
                     ground_layer,
-                    rect_m(lot["rect"], BUILDING_SETBACK / 2),
+                    rect_m(lot["rect"], SLAB_INSET),
                     SIDEWALK_HEIGHT,
                     SIDEWALK_HEIGHT + SLAB_HEIGHT,
                     colour,

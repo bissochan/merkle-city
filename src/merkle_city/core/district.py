@@ -6,6 +6,7 @@ Rectangles are `(x0, y0, x1, y1)` in integer millimetres with x0 < x1 and y0 < y
 from dataclasses import dataclass
 from typing import Any
 
+from merkle_city.core.buildings import plan_building
 from merkle_city.core.layout import Neighbourhood
 from merkle_city.core.rng import Stream
 
@@ -129,7 +130,7 @@ def _centre_distance(rect: Rect, centre: tuple[int, int]) -> int:
     return (cx - centre[0]) ** 2 + (cy - centre[1]) ** 2
 
 
-def build_district(neighbourhood: Neighbourhood) -> dict[str, Any]:
+def build_district(neighbourhood: Neighbourhood, architecture: str) -> dict[str, Any]:
     stream = Stream(neighbourhood.seed, "district")
     zone = zone_for(neighbourhood.ring)
     regularity = stream.fork("regularity").between(0, 100)
@@ -167,14 +168,13 @@ def build_district(neighbourhood: Neighbourhood) -> dict[str, Any]:
             continue
         for lot_index, lot in enumerate(_lots(block, zone, lot_stream)):
             use = exception_use if use_stream.chance(*EXCEPTION_CHANCE) else default_use
-            lots.append(
-                {
-                    "id": f"{block_id}_l{lot_index:02d}",
-                    "block": block_id,
-                    "use": use,
-                    "rect": list(lot),
-                }
-            )
+            lot_id = f"{block_id}_l{lot_index:02d}"
+            entry: dict[str, Any] = {"id": lot_id, "block": block_id, "use": use, "rect": list(lot)}
+            if use == "build":
+                entry["building"] = plan_building(
+                    lot, lot_id, zone, neighbourhood.ring, architecture, stream
+                )
+            lots.append(entry)
 
     return {
         "zone": zone,
