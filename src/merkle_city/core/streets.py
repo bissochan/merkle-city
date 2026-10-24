@@ -19,12 +19,13 @@ across it (positive to the left). A lamp is `[x, y, heading]`, the arm pointing
 across the corridor.
 """
 
+from math import isqrt
 from typing import Any
 
-from merkle_city.core.clearance import heading_of
+from merkle_city.core.clearance import heading_of, turn
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import STREET_MM
-from merkle_city.core.network import Edge, Network
+from merkle_city.core.network import SIDEWALK_MM, Edge, Network
 from merkle_city.core.poly import (
     contains_point,
     offset,
@@ -32,7 +33,7 @@ from merkle_city.core.poly import (
     polyline_length,
     strip_polygon,
 )
-from merkle_city.core.props import plan_lane, vehicle_corners
+from merkle_city.core.props import TYPE_WEIGHTS, plan_lane, vehicle_corners
 from merkle_city.core.river import BANK_MM, crossings_along, point_near, polygon_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import Water, intersection_on_canal, on_canal
@@ -84,6 +85,49 @@ def along(points):
         return heading_of(dx, dy)
 
     return place, heading
+
+
+ISLAND_MM = 5_000
+"""Radius of a roundabout's central island."""
+ROUNDABOUT_FEATURES = (("fountain", 30), ("flowers", 30), ("tree", 20), ("statue", 20))
+RING_CARS = (0, 3)
+MIN_RING_MM = 4_500
+RING_WIDTH_MM = 6_000
+"""The ring is at least this wide, or the intersection is an ordinary one."""
+RING_CAR_TYPES = 3
+"""Cars, vans and taxis go round; buses are too long for the ring."""
+
+
+def plan_roundabout(node, stream: Stream):
+    """A roundabout's island and ring (radii from its middle: the ring runs out to its
+    walkways), what stands on the island, and a few cars going round anticlockwise."""
+    cx, cy = node.point
+    walk = SIDEWALK_MM if node.sidewalks else 0
+    edges = zip(node.polygon, list(node.polygon[1:]) + [node.polygon[0]], strict=True)
+    ring = min(_distance(a, b, node.point) for a, b in edges) - walk
+    if ring < ISLAND_MM + MIN_RING_MM:
+        return None, [], []
+    # A wide intersection (where diagonals cross) gets a bigger island, not a wider ring.
+    island = max(ISLAND_MM, ring - RING_WIDTH_MM)
+    feature = _pick(stream.fork("feature"), ROUNDABOUT_FEATURES)
+    plants = [tree(stream.fork("tree"), cx, cy)] if feature == "tree" else []
+    cars = []
+    middle = (island + ring) // 2
+    spots = stream.fork("cars").shuffled(range(0, 360, 45))
+    for angle in sorted(spots[: stream.fork("count").between(*RING_CARS)]):
+        x, y = turn(cx, cy, angle, middle, 0)
+        kind = stream.fork(f"car{angle}").weighted_index(TYPE_WEIGHTS[:RING_CAR_TYPES])
+        cars.append([x, y, (angle + 90) % 360, kind, stream.fork(f"paint{angle}").below(7)])
+    return {"island": island, "ring": ring, "feature": feature}, plants, cars
+
+
+def _distance(a, b, p) -> int:
+    """Distance (rounded down) from p to segment a-b."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx * dx + dy * dy
+    dot = max(0, min(length2, (p[0] - a[0]) * dx + (p[1] - a[1]) * dy))
+    ex, ey = (p[0] - a[0]) * length2 - dx * dot, (p[1] - a[1]) * length2 - dy * dot
+    return isqrt((ex * ex + ey * ey) // (length2 * length2))
 
 
 def road_strips(points, kind: str) -> list:
@@ -238,9 +282,14 @@ def plan_streets(
     for node in nodes:
         canal = node.grid is not None and intersection_on_canal(*node.grid, water)
         wet = canal or bool(river and polygon_near(river, node.polygon))
+        roundabout = None
+        if node.roundabout:
+            roundabout, ring_plants, ring_cars = plan_roundabout(node, props.fork(node.id))
+            plants += ring_plants
+            vehicles += ring_cars
         intersections.append({"id": node.id, "point": list(node.point),
                               "polygon": [list(p) for p in node.polygon],
                               "sidewalks": [[list(p) for p in w] for w in node.sidewalks],
-                              "bridge": wet})  # fmt: skip
+                              "bridge": wet, "roundabout": roundabout})  # fmt: skip
     return {"streets": entries, "intersections": intersections, "plants": plants, "lamps": lamps,
             "vehicles": vehicles, "benches": benches}  # fmt: skip

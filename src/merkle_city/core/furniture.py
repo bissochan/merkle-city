@@ -186,7 +186,7 @@ def plan_furniture(
     # corridors' ends, 2.8 m in along both of its sides, facing the middle.
     for crossing in intersections:
         arms = [s for s in driveable if crossing["id"] in (s["from"], s["to"])]
-        if crossing["bridge"] or len(arms) < 3:
+        if crossing["bridge"] or crossing["roundabout"] or len(arms) < 3:
             continue
         cx, cy = crossing["point"]
         for square in crossing["sidewalks"]:

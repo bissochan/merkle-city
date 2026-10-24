@@ -19,7 +19,7 @@ curves and circle arcs, computed with integer arithmetic only.
 from merkle_city.core.clearance import unit_micro
 from merkle_city.core.layout import HALF, PITCH_MM, STREET_MM, label
 from merkle_city.core.network import EdgeSpec, Layout
-from merkle_city.core.poly import Point, offset, offset_polyline
+from merkle_city.core.poly import Point, offset, offset_polyline, polyline_length
 from merkle_city.core.rng import Stream
 
 HALF_CORRIDOR_MM = STREET_MM // 2
@@ -236,3 +236,37 @@ def plan_layout(name: str, terrain_seed: bytes) -> Layout:
     if name == "radial":
         return radial_layout()
     raise ValueError(f"unknown layout {name!r}")
+
+
+ROUNDABOUT_CHANCE = {"grid": (1, 6), "warped": (1, 4), "organic": (1, 5), "radial": (1, 4),
+                     "diagonal": (1, 6)}  # fmt: skip
+"""Chance that an intersection of four or more streets is a roundabout (where three
+meet, the straight side leaves no room for the ring)."""
+ROUNDABOUT_ARMS = 5
+"""Where five or more streets meet (on a diagonal avenue), there is always one."""
+ROUNDABOUT_EDGE_MM = 40_000
+"""Every street at a roundabout is at least this long, to leave room for its ends."""
+
+
+def choose_roundabouts(layout: Layout, terrain_seed: bytes, avoid) -> frozenset[str]:
+    """Intersections that are roundabouts, from the terrain seed and the potential network
+    only, so they stay put when data is appended: never two side by side, never where a
+    street is short, nor where `avoid(node, point)` (water)."""
+    stream = Stream(terrain_seed, "roundabouts")
+    chance = ROUNDABOUT_CHANCE[layout.name]
+    arms: dict[str, list[EdgeSpec]] = {n: [] for n in layout.nodes}
+    for e in layout.edges:
+        arms[e.a].append(e)
+        arms[e.b].append(e)
+    chosen: set[str] = set()
+    for node in sorted(layout.nodes):
+        around = arms[node]
+        if len(around) < 4 or avoid(node, layout.nodes[node]):
+            continue
+        if any(polyline_length(e.points) < ROUNDABOUT_EDGE_MM for e in around):
+            continue
+        if any((e.b if e.a == node else e.a) in chosen for e in around):
+            continue
+        if len(around) >= ROUNDABOUT_ARMS or stream.fork(node).chance(*chance):
+            chosen.add(node)
+    return frozenset(chosen)

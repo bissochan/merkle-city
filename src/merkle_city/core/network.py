@@ -21,6 +21,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import cmp_to_key
+from math import isqrt
 
 from merkle_city.core.layout import STREET_MM
 from merkle_city.core.poly import (
@@ -38,6 +39,8 @@ from merkle_city.core.poly import (
 HALF_STREET_MM = STREET_MM // 2
 SIDEWALK_MM = 3_500
 """Walkway squares at the corners of an intersection."""
+ROUNDABOUT_CUT_MM = 14_000
+"""Corridors stop at least this far from the middle of a roundabout."""
 Cell = tuple[int, int]
 
 
@@ -95,6 +98,7 @@ class Node:
     """Walkway squares at the ends of the corridors' edges."""
     edges: tuple[str, ...]
     grid: tuple[int, int] | None = None
+    roundabout: bool = False
 
 
 @dataclass
@@ -272,8 +276,10 @@ def _dedupe(points: list[Point]) -> list[Point]:
     return out
 
 
-def build_network(layout: Layout) -> Network:
-    """Corridors, intersections and blocks of the whole potential network."""
+def build_network(layout: Layout, roundabouts=frozenset()) -> Network:
+    """Corridors, intersections and blocks of the whole potential network. At the nodes
+    in `roundabouts`, corridors stop at least ROUNDABOUT_CUT_MM from the middle and the
+    corners between them are cut off straight, from one corridor's end to the next."""
     specs = {e.id: e for e in layout.edges}
     arms: dict[str, list[_Arm]] = {n: [] for n in layout.nodes}
     for e in layout.edges:
@@ -298,7 +304,7 @@ def build_network(layout: Layout) -> Network:
             right = corners[(node, around[k - 1].spec.id)]
             pl = max(project(arm.points, p) for p in left.points)
             pr = max(project(arm.points, p) for p in right.points)
-            t = max(pl, pr, 1)
+            t = max(pl, pr, 1, ROUNDABOUT_CUT_MM if node in roundabouts else 0)
             centre, direction = point_along(arm.points, t)
             if pr == t:
                 rp, rk = right.points[-1], right.right_key
@@ -314,6 +320,25 @@ def build_network(layout: Layout) -> Network:
 
     def arm_of(node: str, edge: str) -> _Arm:
         return next(a for a in order[node] if a.spec.id == edge)
+
+    def cut_off(node: str, edge: str) -> bool:
+        """The corner on `edge`'s left at a roundabout lies behind both corridors' ends,
+        so the intersection runs straight from one end to the next instead."""
+        if node not in roundabouts:
+            return False
+        around = order[node]
+        k = next(j for j, a in enumerate(around) if a.spec.id == edge)
+        nxt = around[(k + 1) % len(around)]
+        corner = corners[(node, edge)]
+        here, there = cuts[(node, edge)], cuts[(node, nxt.spec.id)]
+        if here.left in corner.points or there.right in corner.points:
+            return False
+        # Only a corner narrower than 135 degrees: across a wider one (between two arcs of
+        # a ring road) a straight cut would reach into the block.
+        u, v = around[k].direction, nxt.direction
+        cross, dot = u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]
+        size = isqrt(u[0] ** 2 + u[1] ** 2) * isqrt(v[0] ** 2 + v[1] ** 2)
+        return cross > 0 and dot * 1000 > -707 * size
 
     # Corridors.
     edges = []
@@ -343,13 +368,18 @@ def build_network(layout: Layout) -> Network:
             corner = corners[(node, arm.spec.id)]
             here, there = cuts[(node, arm.spec.id)], cuts[(node, nxt.spec.id)]
             ring += [here.right, here.left]
-            ring += arm.inner("L", corner.left_key, here.left_key)[::-1]
-            ring += corner.points
-            ring += nxt.inner("R", corner.right_key, there.right_key)
+            if not cut_off(node, arm.spec.id):
+                ring += arm.inner("L", corner.left_key, here.left_key)[::-1]
+                ring += corner.points
+                ring += nxt.inner("R", corner.right_key, there.right_key)
         polygon = tuple(_dedupe(ring))
-        nodes.append(Node(node, layout.nodes[node], polygon, _sidewalks(around, cuts, node),
-                          tuple(a.spec.id for a in around),
-                          layout.node_grid.get(node)))  # fmt: skip
+        if node in roundabouts:
+            walks = _ring_walks(around, cuts, node, layout.nodes[node])
+        else:
+            walks = _sidewalks(around, cuts, node)
+        nodes.append(Node(node, layout.nodes[node], polygon, walks,
+                          tuple(a.spec.id for a in around), layout.node_grid.get(node),
+                          node in roundabouts))  # fmt: skip
 
     # Blocks.
     faces: dict[Cell, list[Polygon]] = {}
@@ -370,12 +400,14 @@ def build_network(layout: Layout) -> Network:
                 near, far = cuts[(here, leave)], cuts[(there, leave)]
                 far_arm = arm_of(there, leave)
                 far_corner = corners[(there, _previous(order[there], leave))]
-                ring += corner.points
-                ring += arm.inner("L", corner.left_key, near.left_key)
+                if not cut_off(here, leave):
+                    ring += corner.points
+                    ring += arm.inner("L", corner.left_key, near.left_key)
                 ring.append(near.left)
                 ring += arm.inner("L", near.left_key, far_arm.flip(far.right_key))
                 ring.append(far.right)
-                ring += far_arm.inner("R", far_corner.right_key, far.right_key)[::-1]
+                if not cut_off(there, _previous(order[there], leave)):
+                    ring += far_arm.inner("R", far_corner.right_key, far.right_key)[::-1]
             polygon = tuple(_dedupe(ring))
             if area2(polygon) <= 0:
                 raise ValueError(f"face {cycle} of cell {cell} is not counter-clockwise")
@@ -438,6 +470,28 @@ def _sidewalks(around: list[_Arm], cuts: dict, node: str) -> tuple[Polygon, ...]
             if area2(square) > 0:
                 done[point] = square
     return tuple(done.values())
+
+
+def _ring_walks(around: list[_Arm], cuts: dict, node: str, centre: Point) -> tuple:
+    """Around a roundabout: a walkway along each cut-off corner, from one corridor's end to
+    the next, SIDEWALK_MM deep towards the middle."""
+    walks = []
+    n = len(around)
+    for k, arm in enumerate(around):
+        a = cuts[(node, arm.spec.id)].left
+        b = cuts[(node, around[(k + 1) % n].spec.id)].right
+        if a == b:
+            continue
+        d = (b[0] - a[0], b[1] - a[1])
+        inward = (-d[1], d[0])
+        if inward[0] * (centre[0] - a[0]) + inward[1] * (centre[1] - a[1]) < 0:
+            inward = (d[1], -d[0])
+        strip = (a, b, _step(b, inward, SIDEWALK_MM), _step(a, inward, SIDEWALK_MM))
+        if area2(strip) < 0:
+            strip = strip[::-1]
+        if area2(strip) > 0:
+            walks.append(strip)
+    return tuple(walks)
 
 
 def _step(p: Point, direction: Point, distance: int) -> Point:

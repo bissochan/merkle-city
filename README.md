@@ -7,7 +7,8 @@ Status: early development. Each city is a colourful low-poly diorama of 1 to 9
 blocks, laid out as a grid, a warped grid, winding organic lanes, a grid cut by
 diagonal avenues into triangular blocks, or a radial plan with a round central
 square and wedge-shaped blocks, with buildings turned to face their streets,
-wedge and flatiron buildings on odd lots, and small plazas on leftover triangles:
+wedge and flatiron buildings on odd lots, small plazas on leftover triangles and
+roundabouts with fountains, flower beds or statues:
 rowhouses, walkups, apartments, offices and shops, each in its own colour
 from a curated palette, with shop fronts and striped awnings, balconies, cornices
 and rooftop tanks; a street network that mixes streets, lanes, boulevards,

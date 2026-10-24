@@ -33,6 +33,8 @@ from merkle_city.core.waterlife import (
 )
 
 DRIVEABLE = ("street", "boulevard", "lane")
+RING_SLACK_MM = 300
+"""Vehicles on a roundabout keep this far from its island and its walkways."""
 
 
 def _rects(items) -> list[Rect]:
@@ -170,11 +172,23 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     drive = [r for cs in cross_sections for surface, r in cs if surface == "road"]
     drive += [rect_polygon(country_carriageway(r)) for r in plan["countryside"]["roads"]]
     roads = Shapes(drive)
+    rings = [(x["point"], x["roundabout"]) for x in plan["intersections"] if x["roundabout"]]
+
+    def round_the_ring(corners) -> bool:
+        """Every corner between a roundabout's island and the outside of its ring."""
+        for (cx, cy), r in rings:
+            inner, outer = r["island"] + RING_SLACK_MM, r["ring"] - RING_SLACK_MM
+            if all(inner**2 <= (x - cx) ** 2 + (y - cy) ** 2 <= outer**2 for x, y in corners):
+                return True
+        return False
+
     traffic = Clearance()
     for vehicle in plan["vehicles"]["items"]:
         where = vehicle[:2]
-        if not any(all(contains_point(p, c) for c in vehicle_corners(vehicle))
-                   for b, p in roads.items):  # fmt: skip
+        corners = vehicle_corners(vehicle)
+        if not round_the_ring(corners) and not any(
+            all(contains_point(p, c) for c in corners) for b, p in roads.items
+        ):
             problems.append(f"vehicle at {where} is off the carriageway")
         elif river and point_near(river, (vehicle[0], vehicle[1])):
             problems.append(f"vehicle at {where} is in the river")

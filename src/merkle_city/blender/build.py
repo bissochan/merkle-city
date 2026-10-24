@@ -1117,7 +1117,38 @@ def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
               STONE, STONE)  # fmt: skip
 
 
-def crossing(bm, layer, entry, grid, water) -> None:
+def roundabout(bm, layer, entry, season) -> None:
+    """A round island with a kerb and a white edge line, and on it a fountain, flower beds
+    or a statue (a tree is a plant); the ring around it is the intersection's asphalt."""
+    cx, cy = (v * MM for v in entry["point"])
+    r = entry["roundabout"]["island"] * MM
+    grass = GRASS_BY_SEASON[season]
+    add_prism(bm, layer, (cx, cy), 0.0, MARK, r + 0.45, r + 0.45, 32, LINE_WHITE)
+    add_prism(bm, layer, (cx, cy), 0.0, CURB, r, r, 32, CURB_SIDE, cap=False)
+    add_prism(bm, layer, (cx, cy), CURB, CURB, r, r, 32, grass)
+    add_prism(bm, layer, (cx, cy), CURB, CURB + 0.06, r, r * 0.97, 32, grass)
+    kind = entry["roundabout"]["feature"]
+    z = CURB + 0.06
+    if kind == "fountain":
+        add_prism(bm, layer, (cx, cy), z, z + 0.5, r * 0.6, r * 0.6, 20, STONE)
+        add_prism(bm, layer, (cx, cy), z + 0.5, z + 0.45, r * 0.52, r * 0.52, 20, WATER, GLOSS)
+        add_prism(bm, layer, (cx, cy), z, z + 1.8, 0.35, 0.25, 8, STONE)
+        add_prism(bm, layer, (cx, cy), z + 1.8, z + 2.0, 1.0, 1.0, 12, STONE)
+    elif kind == "flowers":
+        colour = SNOW if season == "winter" else FLOWERS
+        for k in range(8):
+            a = 2 * math.pi * k / 8
+            x, y = cx + math.cos(a) * r * 0.6, cy + math.sin(a) * r * 0.6
+            paint = colour if season == "winter" else colour[k % len(colour)]
+            add_blob(bm, layer, (x, y), z, z + 0.7, 0.75, 6, paint)
+        add_blob(bm, layer, (cx, cy), z, z + 1.4, 1.2, 8, (0.18, 0.46, 0.12))
+    elif kind == "statue":
+        add_box(bm, layer, (cx - 1.0, cy - 1.0, cx + 1.0, cy + 1.0), z, z + 1.8, STONE, STONE)
+        add_prism(bm, layer, (cx, cy), z + 1.8, z + 3.6, 0.38, 0.32, 8, COPPER)
+        add_blob(bm, layer, (cx, cy), z + 3.5, z + 4.2, 0.38, 8, COPPER)
+
+
+def crossing(bm, layer, entry, grid, water, season="summer") -> None:
     """Asphalt with sidewalk corners, or the ground under a canal bridge."""
     outline = poly_m(entry["polygon"])
     x0, y0, x1, y1 = bbox_m(entry["polygon"])
@@ -1125,6 +1156,8 @@ def crossing(bm, layer, entry, grid, water) -> None:
         add_slab(bm, layer, outline, GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
         for square in entry["sidewalks"]:
             add_slab(bm, layer, poly_m(square), GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
+        if entry["roundabout"]:
+            roundabout(bm, layer, entry, season)
         return
     q = grid["quay"] * MM
     if water["line"][0] == "h":
@@ -1841,7 +1874,7 @@ def build_ground(plan, materials, collection) -> list:
     for entry in plan["streets"]:
         street(bm, layer, entry, plan["grid"]["profiles"], grass)
     for entry in plan["intersections"]:
-        crossing(bm, layer, entry, plan["grid"], plan["water"])
+        crossing(bm, layer, entry, plan["grid"], plan["water"], season)
     streets = new_object("streets", bm, materials, collection)
     return [land, streets]
 
@@ -2076,6 +2109,9 @@ def build_props(plan, materials, scene_collection) -> None:
 
 SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN = (1.0, 0.10, 0.06), (1.0, 0.62, 0.05), (0.15, 1.0, 0.35)
 SIGNAL_OFF = (0.12, 0.12, 0.12)
+MAST_HEIGHT = 5.4
+MAST_REACH = 3.2
+"""Traffic lights: a post this tall and an arm this long over the road."""
 SHELTER_ROOF = (0.20, 0.42, 0.72)
 HYDRANT = (0.80, 0.10, 0.08)
 DUCK_BODY, DUCK_HEAD, BEAK = (0.52, 0.40, 0.26), (0.10, 0.36, 0.16), (0.98, 0.62, 0.10)
@@ -2086,17 +2122,29 @@ PLANTER = (0.62, 0.50, 0.38)
 
 
 def traffic_light_mesh(name: str, lit: tuple, materials):
-    """Post at the origin; the signal heads face -x and -y, the roads a corner post sees
-    when placed turned by its heading minus 45 degrees."""
+    """A tall post at the origin with a mast arm reaching over the road towards the middle
+    of the intersection (+x +y, once placed turned by its heading minus 45 degrees), a big
+    signal head at its end and a small one on the post; the heads face -x and -y, the
+    roads a corner post sees."""
     bm, layer = new_bmesh()
-    add_box(bm, layer, (-0.07, -0.07, 0.07, 0.07), 0.0, 3.4, LAMP_POST, LAMP_POST)
-    add_box(bm, layer, (-0.2, -0.2, 0.2, 0.2), 2.3, 3.4, LAMP_POST, LAMP_POST)
-    for k, colour in enumerate((SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN)):
-        on = colour == lit
-        paint, material = (colour, EMISSIVE) if on else (SIGNAL_OFF, BASE)
-        z = 3.15 - k * 0.34
-        add_box(bm, layer, (-0.26, -0.1, -0.2, 0.1), z - 0.11, z + 0.11, paint, paint, material)
-        add_box(bm, layer, (-0.1, -0.26, 0.1, -0.2), z - 0.11, z + 0.11, paint, paint, material)
+    add_box(bm, layer, (-0.09, -0.09, 0.09, 0.09), 0.0, MAST_HEIGHT, LAMP_POST, LAMP_POST)
+    reach = MAST_REACH / math.sqrt(2)
+    add_beam(bm, layer, (0.0, 0.0, MAST_HEIGHT - 0.1), (reach, reach, MAST_HEIGHT - 0.1), 0.14,
+             LAMP_POST)  # fmt: skip
+    for (cx, cy), z_top, size in (((reach, reach), MAST_HEIGHT - 0.25, 0.42),
+                                  ((0.0, 0.0), 3.3, 0.2)):  # fmt: skip
+        add_box(bm, layer, (cx - size / 2, cy - size / 2, cx + size / 2, cy + size / 2),
+                z_top - size * 3.2, z_top, LAMP_POST, LAMP_POST)  # fmt: skip
+        for k, colour in enumerate((SIGNAL_RED, SIGNAL_AMBER, SIGNAL_GREEN)):
+            on = colour == lit
+            paint, material = (colour, EMISSIVE) if on else (SIGNAL_OFF, BASE)
+            z = z_top - size * (0.55 + k * 1.0)
+            r = size * 0.32
+            out = size / 2 + 0.04
+            add_box(bm, layer, (cx - out, cy - r, cx - size / 2, cy + r), z - r, z + r, paint,
+                    paint, material)  # fmt: skip
+            add_box(bm, layer, (cx - r, cy - out, cx + r, cy - size / 2), z - r, z + r, paint,
+                    paint, material)  # fmt: skip
     return finish_mesh(name, bm, materials)
 
 
@@ -2356,7 +2404,8 @@ def build_street_life(plan, materials, scene_collection) -> None:
         return cache[key]
 
     for k, (x, y, heading) in enumerate(furniture["traffic_lights"]):
-        signal = SIGNAL_RED if heading in (45, 225) else SIGNAL_GREEN
+        # Alternate corners show red and green, so crossing roads take turns.
+        signal = SIGNAL_RED if (heading + 45) // 90 % 2 == 1 else SIGNAL_GREEN
         name = "traffic_light_red" if signal == SIGNAL_RED else "traffic_light_green"
         shape = mesh(name, lambda n=name, s=signal: traffic_light_mesh(n, s, materials))
         place(f"traffic_light_{k:03d}", shape, collection, x, y, CURB, heading - 45)

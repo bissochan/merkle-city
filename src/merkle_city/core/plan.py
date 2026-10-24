@@ -24,23 +24,30 @@ from merkle_city.core.layout import (
     city_scale,
     group_size,
 )
-from merkle_city.core.layouts import plan_layout
+from merkle_city.core.layouts import choose_roundabouts, plan_layout
 from merkle_city.core.lots import inscribed_rect
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.network import build_network, city_network
-from merkle_city.core.poly import area2, bbox
+from merkle_city.core.poly import area2, as_rect, bbox
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.streets import PROFILES, plan_streets
 from merkle_city.core.traits import city_traits
-from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
+from merkle_city.core.water import (
+    PROMENADE_MM,
+    QUAY_MM,
+    SEA_START_MM,
+    Water,
+    intersection_on_canal,
+    plan_water,
+)
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 18
+PLAN_VERSION = 19
 """Schema of the JSON document."""
-ALGORITHM = "planner/18"
+ALGORITHM = "planner/19"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -49,6 +56,8 @@ SEA_VIEW_MM = 30_000
 MEADOW_SPACING_MM = 7_000
 MEADOW_KEEP = (1, 3)
 MEADOW_BUSHES = (1, 2)
+ROUNDABOUT_DRY_MM = 30_000
+"""Roundabouts keep this far from the river's water."""
 RIVER_VIEW_MM = 15_000
 """Countryside kept beyond the river's outermost bend when the slab is widened for it."""
 
@@ -230,14 +239,24 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     scale = city_scale(group_size(len(leaves)))
 
     grid = traits["layout"] == "grid"
-    network = city_network(build_network(plan_layout(traits["layout"], terrain_seed)),
-                           [b.cell for b in city])  # fmt: skip
+    layout = plan_layout(traits["layout"], terrain_seed)
+
+    def wet(node: str, point) -> bool:
+        """No roundabout on the canal or by the river."""
+        if layout.node_grid.get(node) and intersection_on_canal(*layout.node_grid[node], water):
+            return True
+        return bool(water.river and point_near(water.river, point, ROUNDABOUT_DRY_MM))
+
+    roundabouts = choose_roundabouts(layout, terrain_seed, wet)
+    network = city_network(build_network(layout, roundabouts), [b.cell for b in city])
     streets = plan_streets(network, {b.cell: b.ring for b in city}, water, terrain_seed, scale)
     plants, benches = list(streets["plants"]), list(streets["benches"])
     pieces = [tuple(map(tuple, s["polygon"])) for s in streets["streets"]]
     pieces += [tuple(map(tuple, x["polygon"])) for x in streets["intersections"]]
     pieces += [part for b in city for part in network.faces[b.cell]]
-    if grid:
+    # A grid block next to a roundabout loses a corner, and is then cut into lots.
+    square = {b.cell: grid and all(as_rect(p) for p in network.faces[b.cell]) for b in city}
+    if all(as_rect(p) for p in pieces):
         # The grid's streets, intersections and blocks are rectangles: the countryside is
         # the slab minus them.
         ground = [bbox(p) for p in pieces]
@@ -268,7 +287,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
 
     # Landmarks: a major one on a block, countryside ones, and always at least one.
     sites = None
-    if not grid:
+    if not all(square.values()):
         sites = {b.index: (inscribed_rect(largest(network.faces[b.cell]), square=True),
                            network.faces[b.cell]) for b in city}  # fmt: skip
     major = choose_major(root, city, water, scale, sites)
@@ -296,7 +315,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             is_landmark,
             water.river,
             scale,
-            None if grid else network.faces[block.cell],
+            None if square[block.cell] else network.faces[block.cell],
             traits["layout"],
         )
         entries.append(entry)

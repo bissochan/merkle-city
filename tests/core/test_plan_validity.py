@@ -104,3 +104,25 @@ def test_odd_lots_get_buildings_that_follow_them_and_plazas_appear():
             if block["kind"] == "park" and block["park"]["walks"]:
                 seen["walks"] += 1
     assert seen["plaza"] and seen["polygon"] and seen["walks"], seen
+
+
+def test_roundabouts_appear_with_traffic_and_without_lights():
+    seen: Counter = Counter()
+    for i in range(60):
+        root = sha256(b"rb" + i.to_bytes(2, "big")).digest()
+        plan = build_plan(root_leaves(root), root)
+        rings = [x for x in plan["intersections"] if x["roundabout"]]
+        seen["roundabouts"] += len(rings)
+        for x in rings:
+            r = x["roundabout"]
+            assert r["island"] + 4_500 <= r["ring"]
+            cx, cy = x["point"]
+            lights = [t for t in plan["furniture"]["traffic_lights"]
+                      if (t[0] - cx) ** 2 + (t[1] - cy) ** 2 < r["ring"] ** 2]  # fmt: skip
+            assert not lights
+            seen["ring cars"] += sum(
+                1
+                for v in plan["vehicles"]["items"]
+                if r["island"] ** 2 < (v[0] - cx) ** 2 + (v[1] - cy) ** 2 < r["ring"] ** 2
+            )
+    assert seen["roundabouts"] and seen["ring cars"], seen

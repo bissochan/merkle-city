@@ -179,3 +179,11 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   (fontana, statua, obelisco o un grande albero); i parchi seguono la forma
   dell'isolato con viali dal centro.
 - Gli edifici rettangolari si orientano sulla corda dell'intero fronte su strada.
+
+## Rotatorie e semafori (planner/19) — decisioni confermate
+
+- Rotatorie scelte sulla rete potenziale (stabili): incroci di 4+ strade, mai due vicine,
+  mai sull'acqua; sempre dove si incrociano le diagonali, così i piazzali a 45° hanno
+  un'isola grande. Isola con fontana, aiuole, albero o statua; auto che girano in senso
+  antiorario; niente semafori.
+- Semafori più visibili: palo alto con braccio sopra la strada e luci accese.

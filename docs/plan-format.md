@@ -1,4 +1,4 @@
-# City plan format (plan_version 18, planner/18)
+# City plan format (plan_version 19, planner/19)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -104,7 +104,24 @@ so every piece takes the same vertices of a shared edge.
   and `sidewalks`, a walkway square at each end of a corridor's edges, 3.5 m along
   that edge into the intersection and 3.5 m along the next corridor's edge (or
   across its own end when none follows); `bridge` is true on the canal line or
-  where the river passes. Grid intersections are `x_i_j` (`i`, `j`: where columns
+  where the river passes; `roundabout` (or null) holds the radii of its `island`
+  and of its `ring` and the island's `feature`.
+- Roundabouts (`core/layouts.py`) are chosen on the potential network, from the
+  terrain seed: an intersection of four or more streets, each at least 40 m long,
+  none next to another roundabout, nowhere on the canal or within 30 m of the
+  river's water, is one with a chance of 1 in 6 (grid, diagonal), 1 in 4 (warped)
+  or 1 in 5 (organic), and always where five or more streets meet (where diagonal
+  avenues cross). Its corridors stop at least 14 m from its middle, and each corner
+  narrower than 135 degrees is cut off straight from one corridor's end to the next,
+  so the blocks around lose a corner (a grid block that does is cut into lots like
+  a polygonal one). Its `sidewalks` are 3.5 m strips along the cut-off corners. The
+  `ring` runs from the island out to the nearest edge of the intersection less a
+  sidewalk; the island is 5 m across, or the ring less 6 m when that is more; when
+  the ring would be narrower than 4.5 m the intersection is an ordinary one. The
+  island holds a `fountain` 30, `flowers` 30, a `tree` 20 (a plant) or a `statue`
+  20, and 0–3 cars, vans or taxis go round it anticlockwise, 45 degrees apart,
+  between the island and the outside of the ring. Roundabouts have no traffic
+  lights; the builder draws a kerb and a white line round the island. Grid intersections are `x_i_j` (`i`, `j`: where columns
   i/i+1 and rows j/j+1 meet).
 - Not every corridor is a street, so the city is not a checkerboard. Kinds come
   from the terrain seed and the corridor's line and id:
@@ -579,7 +596,8 @@ lots cover their block (up to slivers under a millimetre on polygonal blocks)
 without overlapping, face a corridor, stay off the river and its bank, and hold
 their building;
 countryside landmarks stand on the meadow, clear of the river; vehicles stay on
-carriageways (every corner of their footprint), out of the river and without
+carriageways (every corner of their footprint), or round a roundabout's ring
+(0.3 m clear of its island and its outside), out of the river and without
 overlapping; lamps stand beside the
 carriageway; plants stand on the site, clear of buildings, water, the river and
 carriageways; furniture stands on a walkway without reaching a road, water, a
