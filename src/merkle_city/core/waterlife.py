@@ -200,7 +200,9 @@ def plan_water_life(
     harbour = Harbour(water, rects, decks, site_rect, clearance)
     port = None
 
-    if water.kind == "river":
+    if water.kind == "lake":
+        _lake(water.river, site_rect, ground, harbour, jetties, stream)
+    elif water.kind == "river":
         river = water.river
         found = _river_jetty(river, site_rect, ground, stream.fork("jetty"))
         if found:
@@ -275,6 +277,63 @@ def plan_water_life(
         "boats": harbour.boats,
         "ducks": harbour.ducks,
     }
+
+
+LAKE_BOATS = (2, 4)
+LAKE_DUCKS = (1, 3)
+
+
+def _shore(lake: River, start, direction) -> tuple[int, int] | None:
+    """The first point of the shore from `start` (in the water) along a unit direction,
+    to the half metre."""
+    for step in range(0, 200):
+        p = (start[0] + direction[0] * 500 * step, start[1] + direction[1] * 500 * step)
+        if not point_near(lake, p):
+            return p
+    return None
+
+
+def _lake(lake: River, site: Rect, ground: list[Rect], harbour: Harbour, jetties: list,
+          stream: Stream) -> None:  # fmt: skip
+    """A jetty from the shore farthest from the city, rowboats moored at it and afloat on
+    the lake, and ducks."""
+    paints = len(PAINTS)
+    n = len(lake.points)
+    cx = sum(p[0] for p in lake.points) // n
+    cy = sum(p[1] for p in lake.points) // n
+    # Out along the axis that points away from the city's centre.
+    out = (1 if cx >= 0 else -1, 0) if abs(cx) >= abs(cy) else (0, 1 if cy >= 0 else -1)
+    bank = _shore(lake, (cx, cy), out)
+    if bank:
+        w = JETTY_WIDTH_MM // 2
+        land = (bank[0] + out[0] * JETTY_LAND_MM, bank[1] + out[1] * JETTY_LAND_MM)
+        tip = (bank[0] - out[0] * JETTY_WATER_MM, bank[1] - out[1] * JETTY_WATER_MM)
+        x0, x1 = sorted((land[0], tip[0]))
+        y0, y1 = sorted((land[1], tip[1]))
+        rect = (x0 - w, y0, x1 + w, y1) if out[0] == 0 else (x0, y0 - w, x1, y1 + w)
+        grown = (rect[0] - 3_000, rect[1] - 3_000, rect[2] + 3_000, rect[3] + 3_000)
+        if contains(site, grown) and not any(overlaps(grown, g) for g in ground):
+            jetties.append(rect)
+            harbour.decks.append(rect)
+            heading = heading_of(-out[0], -out[1])
+            for k, across in enumerate((-1, 1)):
+                x, y = turn(*tip, heading, -1_500, across * (w + 1_200))
+                harbour.boat(x, y, heading, "rowboat", stream.fork(f"moored{k}").below(paints))
+    afloat = stream.fork("afloat")
+    for k in range(afloat.between(*LAKE_BOATS)):
+        for attempt in range(12):
+            s = afloat.fork(f"{k}/{attempt}")
+            a = lake.points[s.below(n)]
+            heading = HEADING_STEP * s.below(24)
+            x, y = turn(*a, heading, s.between(-lake.half // 2, lake.half // 2), 0)
+            if harbour.boat(x, y, heading, "rowboat", s.below(paints)):
+                break
+    ducks = stream.fork("ducks")
+    for k in range(ducks.between(*LAKE_DUCKS)):
+        s = ducks.fork(str(k))
+        a = lake.points[s.below(n)]
+        x, y = turn(*a, HEADING_STEP * s.below(24), s.between(0, lake.half // 2), 0)
+        harbour.flock(x, y, HEADING_STEP * s.below(24), s)
 
 
 def _clip(rect, site: Rect) -> Rect | None:

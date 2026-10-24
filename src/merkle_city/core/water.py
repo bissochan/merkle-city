@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from merkle_city.core.geometry import Rect
 from merkle_city.core.layout import HALF, PITCH_MM, STREET_MM
-from merkle_city.core.river import River, plan_river
+from merkle_city.core.river import River, plan_lake, plan_river
 from merkle_city.core.rng import Stream
 
 WORLD_HALF_MM = 1_000_000
@@ -29,7 +29,7 @@ SIDES = ("north", "east", "south", "west")
 @dataclass(frozen=True)
 class Water:
     kind: str
-    """`none`, `river`, `canal` or `sea`."""
+    """`none`, `river`, `lake`, `canal` or `sea`."""
     line: tuple[str, int] | None = None
     """Canal only: the corridor line, `("h", j)` between rows j and j+1, or `("v", i)`."""
     side: str = ""
@@ -49,6 +49,8 @@ def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None =
     w = WORLD_HALF_MM
     if terrain == "river":
         return Water("river", river=plan_river(terrain_seed))
+    if terrain == "lake":
+        return Water("lake", river=plan_lake(terrain_seed))
     if terrain == "canal":
         line = (stream.fork("axis").choice(("h", "v")), stream.fork("line").choice((-1, 0)))
         low = line[1] * PITCH_MM + HALF + QUAY_MM

@@ -39,6 +39,9 @@ from merkle_city.core.poly import (
 HALF_STREET_MM = STREET_MM // 2
 SIDEWALK_MM = 3_500
 """Walkway squares at the corners of an intersection."""
+MITRE_MM = 12_000
+"""The back of a wide corner reaches at most this far from the node's middle (a square
+corner of the grid reaches 11.3 m)."""
 ROUNDABOUT_CUT_MM = 14_000
 """Corridors stop at least this far from the middle of a roundabout."""
 Cell = tuple[int, int]
@@ -260,7 +263,10 @@ def _corner(first: _Arm, second: _Arm) -> _Corner:
             return _Corner([found[2]], i + found[0], found[1])
     zero = Fraction(0)
     met = _line_meet(left[0], left[1], right[0], right[1])
-    if met is not None:
+    centre = first.points[0]
+    # Round the back of a wide corner the edges meet behind the node; when they would meet
+    # far out (streets not square to each other), bevel it instead of drawing a spike.
+    if met is not None and (met[0] - centre[0]) ** 2 + (met[1] - centre[1]) ** 2 <= MITRE_MM**2:
         return _Corner([met], zero, zero)
     points = [left[0]] if right[0] == left[0] else [left[0], right[0]]
     return _Corner(points, zero, zero)

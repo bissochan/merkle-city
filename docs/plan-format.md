@@ -1,4 +1,4 @@
-# City plan format (plan_version 20, planner/20)
+# City plan format (plan_version 21, planner/21)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -85,7 +85,9 @@ appending data never moves a street. Layouts:
 vertex they have in common, so they tile exactly. Each corridor is 16 m wide;
 around each intersection, the left edge of one corridor and the right edge of the
 next (counter-clockwise) meet at a corner (or, when they run on in a straight line,
-at the node's own offsets); a corridor ends at a cut across it as far from the node
+at the node's own offsets; when the two edges would meet more than 12 m from the
+node, as at a sharp outer corner, the corner is cut off between the two segment ends
+instead); a corridor ends at a cut across it as far from the node
 as its farther corner (on the corner itself, on that side); the intersection's
 polygon runs through the cuts and corners, and each block along the corridors and
 through their corners. Positions along an edge's offset lines are exact fractions,
@@ -171,6 +173,17 @@ data never moves it:
   the bed up to the ground within the 3 m bank, muddy at the waterline and
   grassy above. It lays the water and reeds, and draws a deck, parapets and a
   stone vault over every bridge span.
+- `lake`: a closed river (`water.river` with `closed` true, `bends` 0): a short wide
+  centre line of 2–4 points, 14–22 m apart along an axis at a whole degree, each
+  moved up to 6 m across it, around a middle 115–150 m from the city's centre in
+  a whole-degree direction, and 36–56 m wide. Its water is everything within half
+  its width of that line, so its shore is a soft rounded outline (round, bean-shaped
+  or long) and every rule of the river (banks, bridges, riverside gardens and parks,
+  vehicles 8 m away, flat relief) applies to it as it is. The slab widens to hold it
+  with 15 m of countryside beyond. A jetty runs out from the shore on the side away
+  from the city (along the axis of the lake's middle that points away from the
+  centre), with two rowboats moored at it; 2–4 rowboats float near its points and
+  1–3 flocks of ducks swim on it. The builder draws its shore round both ends.
 - `canal`: one grid line next to the centre block (`line`, `["h", j]` or
   `["v", i]` with i, j in {-1, 0}) becomes a canal: its corridors are 3 m quays
   either side of 10 m of water, and its intersections are stone bridges. The
@@ -197,7 +210,7 @@ from `root`, so any data change changes the mood; terrain comes from
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
 | `view` | southeast, southwest, northwest, northeast, 25 each | root |
-| `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
+| `terrain` | river 30, inland 25, seafront 20, lake 15, canal 10 | terrain_seed |
 | `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal: grid) | terrain_seed |
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue

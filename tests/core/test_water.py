@@ -49,3 +49,16 @@ def test_sea_starts_beyond_a_full_city_and_its_promenade():
         assert distance == SEA_START_MM > outer_street
         p = pier(water)
         assert (p[2] - p[0]) * (p[3] - p[1]) > 0
+
+
+def test_a_lake_is_a_closed_rounded_water_on_the_city_edge():
+    from merkle_city.core.river import LAKE_DISTANCE_MM, plan_lake, point_near
+
+    for i in range(40):
+        lake = plan_lake(sha256(b"lake" + bytes([i])).digest())
+        assert lake.closed and 2 <= len(lake.points) <= 4
+        cx = sum(p[0] for p in lake.points) // len(lake.points)
+        cy = sum(p[1] for p in lake.points) // len(lake.points)
+        assert point_near(lake, (cx, cy))
+        assert not point_near(lake, (0, 0))  # the city's centre stays dry
+        assert (cx * cx + cy * cy) ** 0.5 >= LAKE_DISTANCE_MM[0] - 30_000

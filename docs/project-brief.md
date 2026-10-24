@@ -194,3 +194,10 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   su quel lato. Il canale resta sulla griglia, di cui segue le linee.
 - Nella città radiale i raggi proseguono in campagna fino al bordo della zolla; le
   strade di campagna sono polilinee e il traffico tiene la destra anche lì.
+
+## Laghi (planner/21) — decisioni confermate
+
+- Nuovo terreno "lago" (15 %), per tutti i layout: una linea corta e larga con le
+  estremità arrotondate, sul bordo della città o appena fuori, dalla prima foglia.
+  Riusa tutto il fiume (argini, ponti, giardini e parchi sulla riva); il builder chiude
+  la riva attorno alle estremità. Pontile, barche e anatre.

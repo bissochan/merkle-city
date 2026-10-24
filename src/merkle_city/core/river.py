@@ -9,6 +9,7 @@ All distance tests are exact integer arithmetic.
 
 from dataclasses import dataclass
 
+from merkle_city.core.clearance import turn
 from merkle_city.core.geometry import Rect
 from merkle_city.core.poly import (
     contains_point,
@@ -40,6 +41,9 @@ class River:
     bends: int
     points: tuple[tuple[int, int], ...]
     """Smoothed centre line."""
+    closed: bool = False
+    """A lake: the water ends round its first and last points instead of running on out
+    of the slab."""
 
     @property
     def half(self) -> int:
@@ -76,6 +80,33 @@ def plan_river(terrain_seed: bytes) -> River:
     for _ in range(SMOOTHING):
         points = _chaikin(points)
     return River(flow, width, bends, tuple(points))
+
+
+LAKE_DISTANCE_MM = (115_000, 150_000)
+"""How far a lake's middle lies from the city's centre: on its edge or just beyond."""
+LAKE_WIDTH_MM = (36_000, 56_000)
+LAKE_POINTS = (2, 4)
+LAKE_SPACING_MM = (14_000, 22_000)
+LAKE_JITTER_MM = 6_000
+
+
+def plan_lake(terrain_seed: bytes) -> River:
+    """A lake: a short wide line of 2–4 points, its water within half its width of it,
+    so its shore is a soft rounded outline (round, bean-shaped or long)."""
+    stream = Stream(terrain_seed, "lake")
+    angle = stream.fork("angle").below(360)
+    cx, cy = turn(0, 0, angle, stream.fork("distance").between(*LAKE_DISTANCE_MM), 0)
+    axis = stream.fork("axis").below(180)
+    count = stream.fork("count").between(*LAKE_POINTS)
+    spacing = stream.fork("spacing").between(*LAKE_SPACING_MM)
+    shape = stream.fork("shape")
+    points = []
+    for k in range(count):
+        along = k * spacing - (count - 1) * spacing // 2
+        points.append(turn(cx, cy, axis, along, shape.between(-LAKE_JITTER_MM, LAKE_JITTER_MM)))
+    width = stream.fork("width").between(*LAKE_WIDTH_MM)
+    flow = "x" if axis < 45 or axis >= 135 else "y"
+    return River(flow, width, 0, tuple(points), closed=True)
 
 
 def _segment_point_within(a, b, p, radius: int) -> bool:

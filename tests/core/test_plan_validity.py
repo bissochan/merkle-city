@@ -29,7 +29,7 @@ def test_every_city_has_a_landmark_and_every_kind_appears():
         assert plan["landmarks"], i
         kinds.update(lm["kind"] for lm in plan["landmarks"])
         water.add(plan["water"]["kind"])
-    assert water == {"none", "river", "canal", "sea"}
+    assert water == {"none", "river", "lake", "canal", "sea"}
     assert set(kinds) == {k for k, _ in MAJOR} | {k for k, _ in MINOR} | {"lighthouse"}
 
 

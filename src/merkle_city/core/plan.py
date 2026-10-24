@@ -49,9 +49,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 20
+PLAN_VERSION = 21
 """Schema of the JSON document."""
-ALGORITHM = "planner/20"
+ALGORITHM = "planner/21"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -96,7 +96,15 @@ def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
     y0 = min(r[1] for r in ground) - b
     x1 = max(r[2] for r in ground) + b
     y1 = max(r[3] for r in ground) + b
-    if water.river:
+    if water.river and water.river.closed:
+        # Widen to hold the whole lake and some countryside beyond it.
+        lake = water.river
+        reach = lake.half + RIVER_VIEW_MM
+        x0 = min(x0, min(p[0] for p in lake.points) - reach)
+        y0 = min(y0, min(p[1] for p in lake.points) - reach)
+        x1 = max(x1, max(p[0] for p in lake.points) + reach)
+        y1 = max(y1, max(p[1] for p in lake.points) + reach)
+    elif water.river:
         # Widen across the flow so the river crosses the slab from edge to edge.
         river = water.river
         margin = river.half + RIVER_VIEW_MM
@@ -391,6 +399,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             "rects": [list(r) for r in water.rects],
             "river": {
                 "flow": water.river.flow,
+                "closed": water.river.closed,
                 "width": water.river.width,
                 "bends": water.river.bends,
                 "bank": BANK_MM,

@@ -1188,24 +1188,58 @@ def bridges(bm, layer, plan) -> None:
             reach = BRIDGE_REACH
             bridge_span(bm, layer, c, a * MM - reach, b * MM + reach, roads)
     sidewalk = plan["grid"]["sidewalk"] * MM
+    # The cut ends of the streets: an intersection's sides that a street arrives across.
+    ends = set()
+    for entry in plan["streets"]:
+        ring = [tuple(p) for p in entry["polygon"]]
+        ends.update(zip(ring, ring[1:] + ring[:1], strict=True))
     for entry in plan["intersections"]:
         if not entry["bridge"]:
             continue
         x0, y0, x1, y1 = bbox(entry["polygon"])
         cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-        # A deck along x, or across the canal when it runs along x.
-        across_canal = water["kind"] == "canal" and water["line"][0] == "h"
-        if across_canal:
-            c = Corridor(bm, layer, [(cx, y0), (cx, y1)], (x1 - x0) * MM)
-        else:
-            c = Corridor(bm, layer, [(x0, cy), (x1, cy)], (y1 - y0) * MM)
-        bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
+        if water["kind"] == "canal":
+            # A deck across the canal: along y when the canal runs along x.
+            if water["line"][0] == "h":
+                c = Corridor(bm, layer, [(cx, y0), (cx, y1)], (x1 - x0) * MM)
+            else:
+                c = Corridor(bm, layer, [(x0, cy), (x1, cy)], (y1 - y0) * MM)
+            bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
+            continue
+        node_deck(bm, layer, entry, sidewalk, ends)
+
+
+def node_deck(bm, layer, entry, sidewalk: float, ends) -> None:
+    """An intersection over the water: a deck of its own shape, asphalt out to the
+    carriageways that meet it, and parapets only along the sides open to the water (not
+    across the streets that arrive)."""
+    outline = poly_m(entry["polygon"])
+    add_slab(bm, layer, outline, -0.7, CURB, STONE, SIDEWALK)
+    add_slab(bm, layer, inset_polygon(outline, sidewalk), CURB, CURB + 0.02, ASPHALT, ASPHALT)
+    for a, b in zip(entry["polygon"], [*entry["polygon"][1:], entry["polygon"][0]], strict=True):
+        if (tuple(a), tuple(b)) in ends or (tuple(b), tuple(a)) in ends:
+            continue
+        pa, pb = (a[0] * MM, a[1] * MM), (b[0] * MM, b[1] * MM)
+        if math.dist(pa, pb) < 0.5:
+            continue
+        n = _left((pb[0] - pa[0], pb[1] - pa[1]), 0.45)
+        add_slab(bm, layer, [pa, pb, (pb[0] + n[0], pb[1] + n[1]), (pa[0] + n[0], pa[1] + n[1])],
+                 CURB, CURB + 1.0, STONE, STONE)  # fmt: skip
+    cx, cy = (v * MM for v in entry["point"])
+    add_prism(bm, layer, (cx, cy), WATER_LEVEL - 0.2, -0.7, 1.6, 1.4, 8, STONE)
+
+
+LAKE_CAP_STEPS = 8
+"""A lake's rounded ends are drawn as this many slices of a quarter circle each side."""
 
 
 def river_outline(river, extra: float) -> tuple[list, list]:
-    """Left and right edges (m) `extra` beyond the water, offset along averaged normals."""
+    """Left and right edges (m) `extra` beyond the water, offset along averaged normals. A
+    lake's edges run on round its two ends, closing to its tips."""
     points = [(x * MM, y * MM) for x, y in river["points"]]
     half = river["width"] * MM / 2 + extra
+    if river.get("closed"):
+        return _lake_outline(points, half)
     left, right = [], []
     for k, (x, y) in enumerate(points):
         a = points[max(0, k - 1)]
@@ -1215,6 +1249,44 @@ def river_outline(river, extra: float) -> tuple[list, list]:
         nx, ny = -dy / length, dx / length
         left.append((x + nx * half, y + ny * half))
         right.append((x - nx * half, y - ny * half))
+    return left, right
+
+
+def _lake_outline(points, half: float) -> tuple[list, list]:
+    """A lake's two shores, `half` metres from its centre line, as one ribbon: from near its
+    first tip round the first end, along the line, and round the last end to near its last
+    tip (the ribbon's own ends are slices too thin to see)."""
+
+    def edges(p, u, n, angle):
+        s, c = math.sin(angle), math.cos(angle)
+        return (
+            (p[0] + half * (u[0] * s + n[0] * c), p[1] + half * (u[1] * s + n[1] * c)),
+            (p[0] + half * (u[0] * s - n[0] * c), p[1] + half * (u[1] * s - n[1] * c)),
+        )
+
+    def frame(a, b):
+        length = math.dist(a, b) or 1.0
+        u = ((b[0] - a[0]) / length, (b[1] - a[1]) / length)
+        return u, (-u[1], u[0])
+
+    left, right = [], []
+    u, n = frame(points[1], points[0])  # looking out of the first end
+    for k in range(LAKE_CAP_STEPS, 0, -1):
+        # Round the first end: seen from inside, its left shore is the line's right one.
+        r, ll = edges(points[0], u, n, math.pi / 2 * k / (LAKE_CAP_STEPS + 0.5))
+        left.append(ll)
+        right.append(r)
+    for k, (x, y) in enumerate(points):
+        a = points[max(0, k - 1)]
+        b = points[min(len(points) - 1, k + 1)]
+        _, (nx, ny) = frame(a, b)
+        left.append((x + nx * half, y + ny * half))
+        right.append((x - nx * half, y - ny * half))
+    u, n = frame(points[-2], points[-1])
+    for k in range(1, LAKE_CAP_STEPS + 1):
+        ll, r = edges(points[-1], u, n, math.pi / 2 * k / (LAKE_CAP_STEPS + 0.5))
+        left.append(ll)
+        right.append(r)
     return left, right
 
 

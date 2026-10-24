@@ -62,7 +62,9 @@ def _river(plan: dict[str, Any]) -> River | None:
     r = plan["water"]["river"]
     if not r:
         return None
-    return River(r["flow"], r["width"], r["bends"], tuple(tuple(p) for p in r["points"]))
+    return River(
+        r["flow"], r["width"], r["bends"], tuple(tuple(p) for p in r["points"]), r["closed"]
+    )
 
 
 def _connected(plan: dict[str, Any]) -> bool:

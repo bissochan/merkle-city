@@ -13,13 +13,13 @@ from merkle_city.core.rng import Stream
 TIME_OF_DAY = (("day", 55), ("sunset", 18), ("dawn", 12), ("night", 15))
 SEASON = (("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15))
 ARCHITECTURE = (("modern", 35), ("classic", 40), ("mixed", 25))
-TERRAIN = (("inland", 30), ("river", 35), ("canal", 15), ("seafront", 20))
+TERRAIN = (("inland", 25), ("river", 30), ("canal", 10), ("seafront", 20), ("lake", 15))
 FOG_CHANCE = (1, 6)
 VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
 """The corner of the slab the camera looks from."""
 LAYOUTS = (("grid", 30), ("warped", 18), ("diagonal", 18), ("radial", 17), ("organic", 17))
 """Street layouts (core/layouts.py); a canal keeps to the grid, whose lines it follows."""
-FREE_LAYOUT_TERRAINS = ("inland", "river", "seafront")
+FREE_LAYOUT_TERRAINS = ("inland", "river", "seafront", "lake")
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,
 # balconies), roof, trim (window frames, cornices: light then dark).

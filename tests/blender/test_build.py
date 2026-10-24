@@ -44,17 +44,18 @@ def build_twice(blender, tmp_path, leaf_count: int, start: int = 0):
     return plan, outputs
 
 
-@pytest.mark.parametrize(("start", "kind"), [(0, "canal"), (3, "river")])
+@pytest.mark.parametrize(("start", "kind"), [(20, "canal"), (3, "river"), (11, "lake")])
 def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, kind):
-    # Nine leaves from 0: a canal city; from 3: a three-bend river carved out of the
-    # ground with a boolean, which must stay bit-identical too.
+    # Nine leaves from 20: a canal city; from 3: a three-bend river, and from 11 a lake,
+    # carved out of the ground with a boolean, which must stay bit-identical too.
     plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=start)
     assert plan["water"]["kind"] == kind
     glb = (first / "city.glb").read_bytes()
     assert b'"streets"' in glb and b'"block_8_' in glb and b'"plant_00000"' in glb
-    if kind == "river":
+    if kind in ("river", "lake"):
         assert b'"river"' in glb and b'"bridges"' in glb
-    assert b'"jetties_and_foam"' in glb and b'"traffic_light_000"' in glb
+    assert b'"jetties_and_foam"' in glb
+    assert bool(plan["furniture"]["traffic_lights"]) == (b'"traffic_light_000"' in glb)
     assert bool(plan["water_life"]["boats"]) == (b'"boat_000"' in glb)
     assert glb == (second / "city.glb").read_bytes()
 
