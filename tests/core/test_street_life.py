@@ -5,8 +5,10 @@ from hashlib import sha256
 
 import pytest
 
-from merkle_city.core.clearance import UNIT_PERMILLE, Clearance, boat_shape, circles, turn
+from merkle_city.core.clearance import Clearance, boat_shape, circles, turn, unit
+from merkle_city.core.clearance import heading_of as heading_toward
 from merkle_city.core.plan import build_plan
+from merkle_city.core.poly import bbox
 from merkle_city.core.validate import validate_plan
 from merkle_city.core.waterlife import BOAT_NAMES, heading_of
 
@@ -16,10 +18,13 @@ def dataset(salt: bytes, count: int) -> list[bytes]:
 
 
 def test_heading_table_is_a_unit_circle():
-    for c, s in UNIT_PERMILLE:
-        assert 998_000 <= c * c + s * s <= 1_001_000
+    for heading in range(360):
+        c, s = unit(heading)
+        assert 998_000 <= c * c + s * s <= 1_002_000
+    assert unit(15) == (966, 259) and unit(135) == (-707, 707)
     assert turn(0, 0, 90, 1_000, 0) == (0, 1_000)
     assert heading_of(5, 1) == 15 and heading_of(-1, -1) == 225
+    assert heading_toward(1, 1) == 45 and heading_toward(0, -3) == 270
 
 
 def test_boat_shapes_cover_the_hull():
@@ -87,5 +92,5 @@ def test_validator_reports_misplaced_street_life(key, move, message):
 
 def _onto_road(item, plan):
     street = next(s for s in plan["streets"] if s["kind"] == "street")
-    x0, y0, x1, y1 = street["rect"]
+    x0, y0, x1, y1 = bbox(street["polygon"])
     item[0], item[1] = (x0 + x1) // 2, (y0 + y1) // 2

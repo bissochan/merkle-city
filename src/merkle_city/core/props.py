@@ -6,6 +6,7 @@ A vehicle is `[x, y, heading, type, paint]`, with headings in degrees (0 = +x,
 
 from typing import Any
 
+from merkle_city.core.clearance import boat_shape, circles, corners
 from merkle_city.core.geometry import Rect
 from merkle_city.core.rng import Stream
 
@@ -34,10 +35,11 @@ GAP_MM = {0: (4_000, 16_000), 1: (7_000, 30_000)}
 END_CLEARANCE_MM = 3_500
 
 
-def plan_lane(start: int, end: int, place, heading: int, ring: int, stream: Stream,
+def plan_lane(start: int, end: int, place, heading, ring: int, stream: Stream,
               scale: int = 0) -> list:  # fmt: skip
     """Vehicles along one lane from `start` to `end`; `place(position)` maps a distance
-    along the lane to `(x, y)`. Bigger cities (`scale`) have denser traffic."""
+    along the lane to `(x, y)`, and `heading` is a heading or a function of that distance.
+    Bigger cities (`scale`) have denser traffic."""
     vehicles = []
     low, high = GAP_MM[min(ring, 1)]
     gap = (low * 4 // (4 + scale), high * 4 // (4 + scale))
@@ -47,18 +49,32 @@ def plan_lane(start: int, end: int, place, heading: int, ring: int, stream: Stre
         length = VEHICLE_TYPES[TYPE_NAMES[kind]][0]
         if position + length > end - END_CLEARANCE_MM:
             break
-        x, y = place(position + length // 2)
-        vehicles.append([x, y, heading, kind, stream.below(len(PAINTS))])
+        middle = position + length // 2
+        x, y = place(middle)
+        h = heading(middle) if callable(heading) else heading
+        vehicles.append([x, y, h, kind, stream.below(len(PAINTS))])
         position += length + stream.between(*gap)
     return vehicles
 
 
-def vehicle_footprint(vehicle: list[int]) -> Rect:
+def vehicle_corners(vehicle: list[int]) -> list[tuple[int, int]]:
     x, y, heading, kind, _ = vehicle
     length, breadth, _ = VEHICLE_TYPES[TYPE_NAMES[kind]]
-    along_x = heading in (0, 180)
-    half_x, half_y = (length // 2, breadth // 2) if along_x else (breadth // 2, length // 2)
-    return (x - half_x, y - half_y, x + half_x, y + half_y)
+    return corners(x, y, heading, length, breadth)
+
+
+def vehicle_circles(vehicle: list[int]) -> list[tuple[int, int, int]]:
+    """Circles of the vehicle's half width along its length, as for boats."""
+    x, y, heading, kind, _ = vehicle
+    length, breadth, _ = VEHICLE_TYPES[TYPE_NAMES[kind]]
+    return circles(boat_shape(length, breadth), x, y, heading)
+
+
+def vehicle_footprint(vehicle: list[int]) -> Rect:
+    """The bounding box of the vehicle."""
+    points = vehicle_corners(vehicle)
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def catalogue() -> dict[str, Any]:

@@ -12,6 +12,7 @@ from merkle_city.core.buildings import CIVIC, CIVIC_CHANCE, plan_building
 from merkle_city.core.geometry import Rect, area
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import Block
+from merkle_city.core.poly import rect_polygon
 from merkle_city.core.river import BANK_MM, River, point_near, rect_near
 from merkle_city.core.rng import Stream
 
@@ -48,6 +49,10 @@ def _rect(block: Rect, cells: tuple[int, int, int, int], transpose: bool) -> Rec
     x0, y0, x1, y1 = (cells[1], cells[0], cells[3], cells[2]) if transpose else cells
     u = UNIT_MM
     return (block[0] + x0 * u, block[1] + y0 * u, block[0] + x1 * u, block[1] + y1 * u)
+
+
+def _polygon(rect: Rect) -> list[list[int]]:
+    return [list(p) for p in rect_polygon(rect)]
 
 
 def _bench(x: int, y: int, heading: int) -> list[int]:
@@ -112,7 +117,7 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
         "seed": block.seed.hex(),
         "cell": list(block.cell),
         "ring": block.ring,
-        "rect": list(block.rect),
+        "polygon": [list(p) for p in rect_polygon(block.rect)],
     }
     if landmark:
         return {**entry, "kind": "landmark", "lots": []}, [], []
@@ -150,12 +155,12 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
         pocket = pocket and k != civic_lot
         if _wet(river, rect):
             # A riverside lot: lawn and trees down to the bank.
-            lots.append({"id": lot_id, "use": "garden", "rect": list(rect)})
+            lots.append({"id": lot_id, "use": "garden", "polygon": _polygon(rect)})
             plants += scatter(rect, 5_500, (1, 2), 1_500, gardens.fork(f"river/{lot_id}"), [],
                               (1, 2))  # fmt: skip
             continue
         if pocket:
-            lots.append({"id": lot_id, "use": "garden", "rect": list(rect)})
+            lots.append({"id": lot_id, "use": "garden", "polygon": _polygon(rect)})
             plants += scatter(rect, 5_000, (1, 2), 1_800, gardens.fork(lot_id), [], (2, 3))
             benches.append(_bench((rect[0] + rect[2]) // 2, rect[1] + 1_500, 90))
             continue
@@ -172,10 +177,12 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
             scale,
             civic_kind if k == civic_lot else None,
         )
-        lots.append({"id": lot_id, "use": "build", "rect": list(rect), "building": building})
+        building["frame"] = {"origin": [0, 0], "heading": 0}
+        lots.append({"id": lot_id, "use": "build", "polygon": _polygon(rect),
+                     "building": building})  # fmt: skip
     if template == "court":
         rect = _rect(block.rect, COURTYARD, transpose)
-        lots.append({"id": f"b{block.index}_court", "use": "garden", "rect": list(rect)})
+        lots.append({"id": f"b{block.index}_court", "use": "garden", "polygon": _polygon(rect)})
         c = stream.fork("court")
         cx, cy = (rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2
         plants += [tree(c.fork("t"), cx, cy), bush(c.fork("b1"), rect[0] + 2_000, rect[1] + 2_000),

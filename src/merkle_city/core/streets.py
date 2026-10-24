@@ -12,18 +12,22 @@ Every block is ringed by 16 m corridors, but not every corridor is a street:
 Kinds come from the terrain seed and the corridor id, so they are stable when
 data is appended (a corridor between two blocks only appears once both exist).
 Each kind has a cross-section `PROFILES[kind]`: strips of a surface and width
-from the corridor's low edge.
+from the corridor's right edge to its left one, looking along its centre line.
 
-A lamp is `[x, y, heading]`, the arm pointing across the corridor.
+Things along a corridor are placed by distance along its centre line and offset
+across it (positive to the left). A lamp is `[x, y, heading]`, the arm pointing
+across the corridor.
 """
 
 from typing import Any
 
-from merkle_city.core.geometry import touches
+from merkle_city.core.clearance import heading_of
 from merkle_city.core.greenery import bush, scatter, tree
-from merkle_city.core.layout import STREET_MM, street_grid
+from merkle_city.core.layout import STREET_MM
+from merkle_city.core.network import Edge, grid_network
+from merkle_city.core.poly import offset, point_along, polyline_length
 from merkle_city.core.props import plan_lane
-from merkle_city.core.river import BANK_MM, crossings, point_near, rect_near
+from merkle_city.core.river import BANK_MM, crossings_along, point_near, polygon_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import Water, intersection_on_canal, on_canal
 
@@ -57,25 +61,23 @@ CAR_CLEARANCE_MM = 8_000
 """Vehicles keep this far from the water's edge, clear of bridges and their ramps."""
 
 
-def _along(rect, axis: str):
-    """place(distance, offset) -> (x, y) for a corridor running along axis."""
-    if axis == "y":
-        centre = (rect[0] + rect[2]) // 2
-        return lambda d, o: (centre + o, rect[1] + d)
-    centre = (rect[1] + rect[3]) // 2
-    return lambda d, o: (rect[0] + d, centre + o)
+def along(points):
+    """place(distance, offset) -> (x, y), and heading(distance) -> degrees, along a
+    centre line."""
+
+    def place(d: int, o: int) -> tuple[int, int]:
+        point, direction = point_along(points, d)
+        return offset(point, direction, o)
+
+    def heading(d: int) -> int:
+        _, (dx, dy) = point_along(points, d)
+        return heading_of(dx, dy)
+
+    return place, heading
 
 
 def _pick(stream: Stream, table) -> str:
     return table[stream.weighted_index([w for _, w in table])][0]
-
-
-def rect_length(rect) -> int:
-    return max(rect[2] - rect[0], rect[3] - rect[1])
-
-
-def adjacent_cells(kind: str, i: int, j: int) -> list[tuple[int, int]]:
-    return [(i, j), (i + 1, j)] if kind == "v" else [(i, j), (i, j + 1)]
 
 
 def corridor_kind(grid: str, i: int, j: int, inner: bool, water: Water, seed: bytes) -> str:
@@ -88,11 +90,10 @@ def corridor_kind(grid: str, i: int, j: int, inner: bool, water: Water, seed: by
     return _pick(choice, INNER_KINDS if inner else OUTER_KINDS)
 
 
-def connect(kinds: dict[str, str], corridors, corners) -> None:
+def connect(kinds: dict[str, str], edges: list[Edge]) -> None:
     """Turn walkways into streets, in id order, until the driveable corridors form one
     network. Rarely needed: only when the canal takes an outer corridor."""
-    ends = {cid: [k for k, *_, r in corners if touches(rect, r)]
-            for cid, _, _, _, rect in corridors}  # fmt: skip
+    ends = {e.id: [e.start, e.end] for e in edges}
     while True:
         component: dict[str, int] = {}
         for start in sorted(c for c in kinds if kinds[c] in DRIVEABLE):
@@ -128,25 +129,26 @@ def plan_streets(
     cells: list[tuple[int, int]], rings: dict[tuple[int, int], int], water: Water,
     terrain_seed: bytes, scale: int = 0,
 ) -> dict[str, Any]:  # fmt: skip
-    corridors, corners = street_grid(cells)
+    edges, nodes = grid_network(cells)
     occupied = set(cells)
     props = Stream(terrain_seed, "street-props")
     river = water.river
     entries, plants, lamps, vehicles, benches = [], [], [], [], []
     kinds = {}
-    for corridor_id, grid, i, j, _ in corridors:
-        inner = all(c in occupied for c in adjacent_cells(grid, i, j))
-        kinds[corridor_id] = corridor_kind(grid, i, j, inner, water, terrain_seed)
-    connect(kinds, corridors, corners)
-    for corridor_id, grid, i, j, rect in corridors:
-        axis = "y" if grid == "v" else "x"
-        neighbours = adjacent_cells(grid, i, j)
-        kind = kinds[corridor_id]
-        spans = crossings(river, rect, axis, BRIDGE_MARGIN_MM) if river else []
-        entries.append({"id": corridor_id, "rect": list(rect), "axis": axis, "kind": kind,
-                        "bridges": spans})  # fmt: skip
-        start = rect[1] if axis == "y" else rect[0]
-        on_bridge = [(a - start - 3_000, b - start + 3_000) for a, b in spans]
+    for edge in edges:
+        grid, i, j = edge.grid
+        inner = all(c in occupied for c in edge.cells)
+        kinds[edge.id] = corridor_kind(grid, i, j, inner, water, terrain_seed)
+    connect(kinds, edges)
+    for edge in edges:
+        grid, i, j = edge.grid
+        corridor_id, kind = edge.id, kinds[edge.id]
+        outline = edge.polygon
+        spans = crossings_along(river, edge.points, outline, BRIDGE_MARGIN_MM) if river else []
+        entries.append({"id": corridor_id, "kind": kind, "from": edge.start, "to": edge.end,
+                        "points": [list(p) for p in edge.points],
+                        "polygon": [list(p) for p in outline], "bridges": spans})  # fmt: skip
+        on_bridge = [(a - 3_000, b + 3_000) for a, b in spans]
 
         def dry(d: int, point, margin: int = BANK_MM, bridged=tuple(on_bridge)) -> bool:
             if any(a <= d <= b for a, b in bridged):
@@ -154,8 +156,8 @@ def plan_streets(
             return not (river and point_near(river, point, margin))
 
         s = props.fork(corridor_id)
-        place = _along(rect, axis)
-        length = rect_length(rect)
+        place, heading_at = along(edge.points)
+        length = polyline_length(edge.points)
         species = Stream(terrain_seed, "street-species").fork(f"{grid}{i}{j}").below(4)
         for row in TREE_ROWS_MM.get(kind, ()):
             for d in range(TREE_START_MM, length, TREE_STEP_MM):
@@ -173,34 +175,40 @@ def plan_streets(
                         plants.append([*point, variant, scale])
             for d in (12_000, 36_000):
                 if dry(d, place(d, 0)):
-                    benches.append([*place(d, 2_100), 270 if axis == "x" else 180])
+                    benches.append([*place(d, 2_100), (heading_at(d) + 270) % 360])
         if kind == "pedestrian":
             for d in (16_000, 32_000):
                 if dry(d, place(d, 0)):
-                    benches.append([*place(d, 2_500), 270 if axis == "x" else 180])
+                    benches.append([*place(d, 2_500), (heading_at(d) + 270) % 360])
                     plants.append(bush(s.fork(f"bush{d}"), *place(d, -2_500)))
         for d, side in LAMP_POSITIONS_MM:
             point = place(d, side * LAMP_OFFSET_MM[kind])
             if dry(d, point, 0):
-                heading = (180 if side > 0 else 0) if axis == "y" else (270 if side > 0 else 90)
-                lamps.append([*point, heading])
+                # The arm reaches across the corridor, towards its centre line.
+                lamps.append([*point, (heading_at(d) + (270 if side > 0 else 90)) % 360])
         if kind in DRIVEABLE:
-            ring = min(rings.get(c, 9) for c in neighbours)
-            for lane, offset in enumerate(LANES_MM[kind]):
-                forward = offset < 0  # right-hand traffic
-                heading = (90 if forward else 270) if axis == "y" else (0 if forward else 180)
+            ring = min(rings.get(c, 9) for c in edge.cells)
+            for lane, across in enumerate(LANES_MM[kind]):
+                forward = across < 0  # right-hand traffic
 
-                def lane_point(d, o=offset, p=place):
+                def lane_point(d, o=across, p=place):
                     return p(d, o)
 
-                cars = plan_lane(0, length, lane_point, heading, ring, s.fork(f"lane{lane}"),
+                def lane_heading(d, ahead=forward, h=heading_at):
+                    return h(d) if ahead else (h(d) + 180) % 360
+
+                cars = plan_lane(0, length, lane_point, lane_heading, ring, s.fork(f"lane{lane}"),
                                  scale)  # fmt: skip
                 vehicles += [
                     v for v in cars if not river or not point_near(river, v[:2], CAR_CLEARANCE_MM)
                 ]
     intersections = []
-    for corner_id, i, j, rect in corners:
-        wet = intersection_on_canal(i, j, water) or bool(river and rect_near(river, rect))
-        intersections.append({"id": corner_id, "rect": list(rect), "bridge": wet})
+    for node in nodes:
+        wet = intersection_on_canal(*node.grid, water) or bool(
+            river and polygon_near(river, node.polygon)
+        )
+        intersections.append({"id": node.id, "point": list(node.point),
+                              "polygon": [list(p) for p in node.polygon],
+                              "bridge": wet})  # fmt: skip
     return {"streets": entries, "intersections": intersections, "plants": plants, "lamps": lamps,
             "vehicles": vehicles, "benches": benches}  # fmt: skip

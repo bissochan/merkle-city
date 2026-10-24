@@ -18,7 +18,6 @@ from typing import Any
 from merkle_city.core.clearance import (
     HEADING_STEP,
     SHAPES,
-    UNIT_PERMILLE,
     Clearance,
     boat_shape,
     circle_overlaps_rect,
@@ -26,7 +25,9 @@ from merkle_city.core.clearance import (
     corners,
     turn,
 )
+from merkle_city.core.clearance import heading_of as heading_toward
 from merkle_city.core.geometry import Rect, contains, overlaps
+from merkle_city.core.poly import bbox
 from merkle_city.core.props import PAINTS
 from merkle_city.core.river import River, point_near
 from merkle_city.core.rng import Stream
@@ -67,10 +68,8 @@ CRANE_EDGE_MM = 2_500
 
 
 def heading_of(dx: int, dy: int) -> int:
-    """The table heading closest to the direction (dx, dy), by exact integer dot products."""
-    best = max(range(len(UNIT_PERMILLE)),
-               key=lambda k: UNIT_PERMILLE[k][0] * dx + UNIT_PERMILLE[k][1] * dy)  # fmt: skip
-    return best * HEADING_STEP
+    """The water-life heading (a multiple of 15 degrees) closest to the direction (dx, dy)."""
+    return heading_toward(dx, dy, HEADING_STEP)
 
 
 def boat_corners(boat: list[int]) -> list[tuple[int, int]]:
@@ -143,8 +142,8 @@ class Harbour:
 def _decks(streets, intersections, landmarks) -> list[Rect]:
     """Bridges and piers: boats keep out from under them."""
     m = BRIDGE_MARGIN_MM
-    decks = [tuple(x["rect"]) for x in intersections if x["bridge"]]
-    decks += [tuple(s["rect"]) for s in streets if s["bridges"]]
+    decks = [bbox(x["polygon"]) for x in intersections if x["bridge"]]
+    decks += [bbox(s["polygon"]) for s in streets if s["bridges"]]
     decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks]
     decks += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     return decks

@@ -13,6 +13,7 @@ from typing import Any
 
 from merkle_city.core.geometry import Rect, intersection, overlaps
 from merkle_city.core.greenery import scatter
+from merkle_city.core.poly import bbox
 from merkle_city.core.props import plan_lane
 from merkle_city.core.river import BANK_MM, crossings, rect_near
 from merkle_city.core.rng import Stream
@@ -75,13 +76,14 @@ def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect]
             "west": min(r[0] for r in ground),
         }[side]
         index = {"north": 3, "south": 1, "east": 2, "west": 0}[side]
-        corners = [x for x in intersections if x["rect"][index] == edge and not x["bridge"]]
+        corners = [x for x in intersections
+                   if bbox(x["polygon"])[index] == edge and not x["bridge"]]  # fmt: skip
         s = stream.fork(side)
         wanted = s.fork("count").between(*COUNTRY_ROADS)
         for corner in s.fork("order").shuffled(corners):
             if sum(1 for r in roads if r["side"] == side) == wanted:
                 break
-            x0, y0, x1, y1 = corner["rect"]
+            x0, y0, x1, y1 = bbox(corner["polygon"])
             centre = (y0 + y1) // 2 if along_x else (x0 + x1) // 2
             far = {"north": site[3], "south": site[1], "east": site[2], "west": site[0]}[side]
             low, high = min(edge, far), max(edge, far)
@@ -112,8 +114,8 @@ def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect]
                     position = car[0] if along_x else car[1]
                     if not any(a - 6_000 <= position <= b + 6_000 for a, b in bridges):
                         vehicles.append(car)
-            roads.append({"side": side, "axis": axis, "rect": list(rect), "bridges": bridges,
-                          "vehicles": vehicles})  # fmt: skip
+            roads.append({"side": side, "axis": axis, "from": corner["id"], "rect": list(rect),
+                          "bridges": bridges, "vehicles": vehicles})  # fmt: skip
     return roads
 
 

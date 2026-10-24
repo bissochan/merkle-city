@@ -1,10 +1,20 @@
-# City plan format (plan_version 15, planner/15)
+# City plan format (plan_version 16, planner/16)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
 indices and integers; lengths are millimetres. Floats are rejected. The builder
 owns shapes and the colours of things the plan does not name (asphalt, glass,
 foliage by season), and adds no randomness.
+
+## Geometry
+
+A `rect` is `[x0, y0, x1, y1]`, axis-aligned. A `polygon` is a list of `[x, y]`
+vertices, counter-clockwise, without repeating the first one; a polyline (`points`)
+is a list of at least two. Lengths along a polyline add up its segments, each
+rounded down to the millimetre (`isqrt`); a point `s` mm along a segment and a
+point offset across it (positive to the left, looking along the line) are
+rounded to the nearest millimetre, so the plan and the validator always agree
+(`core/poly.py`). Headings are whole degrees, 0 along +x and 90 along +y.
 
 ## Versions
 
@@ -50,12 +60,21 @@ stand-ins seed the blocks and the terrain. `leaf_count` counts the stand-ins.
 
 ## Streets
 
+The street network is a graph: intersections are its nodes and street corridors
+its edges. The layout draws the potential network of every cell a city may
+have, from the terrain seed only; a city keeps the corridors beside its blocks
+and the intersections they reach, so appending data never moves a street. The
+only layout so far is the grid.
+
 - `streets[]`: a corridor on every side of every block, `st_v_i_j` between
-  columns i and i+1 for row j (running along y) or `st_h_i_j` between rows j and
-  j+1 for column i (running along x); negative indices are written `m1`.
-  `bridges` lists `[start, end]` spans (absolute mm along the corridor) where it
-  crosses the river.
-- `intersections[]`: the squares where corridors meet, `x_i_j`; `bridge` is
+  columns i and i+1 for row j (running north) or `st_h_i_j` between rows j and
+  j+1 for column i (running east); negative indices are written `m1`. `from` and
+  `to` name the intersections at its ends; `points` is its centre line, from the
+  edge of `from` to the edge of `to`; `polygon` its outline, 8 m either side of
+  the centre line. `bridges` lists `[start, end]` spans (mm along the centre line,
+  from its start) where it crosses the river.
+- `intersections[]`: where corridors meet, `x_i_j` (`i`, `j`: where columns i/i+1
+  and rows j/j+1 meet), with its centre `point` and its `polygon`; `bridge` is
   true on the canal line or where the river passes.
 - Not every corridor is a street, so the city is not a checkerboard. Kinds come
   from the terrain seed and the corridor's grid position:
@@ -69,14 +88,16 @@ stand-ins seed the blocks and the terrain. `leaf_count` counts the stand-ins.
     takes an outer corridor), pedestrian ways and gardens become streets, in id
     order, until they do.
 - `grid.profiles[kind]` is each kind's cross-section as `[surface, width]`
-  strips, 16 m in total: `street` sidewalk 3.5 / road 9 / sidewalk 3.5;
+  strips from the corridor's right edge to its left one, 16 m in total: `street` sidewalk 3.5 / road 9 / sidewalk 3.5;
   `boulevard` sidewalk 3 / road 3.5 / median 3 / road 3.5 / sidewalk 3; `lane`
   sidewalk 3 / verge 2 / road 6 / verge 2 / sidewalk 3; `pedestrian` paving 16;
   `garden` lawn 6.5 / paving 3 / lawn 6.5; `canal` quay 3 / water 10 / quay 3.
-- Trees line boulevards (both sidewalks and the median), lanes (verges),
-  pedestrian ways and canal quays every 8 m, one species per line; gardens are
-  planted freely. Lamps stand between trees on alternating sides. Pedestrian
-  ways and gardens get benches; only driveable kinds get traffic.
+- Things along a corridor are placed by distance along its centre line and
+  offset across it. Trees line boulevards (both sidewalks and the median), lanes
+  (verges), pedestrian ways and canal quays every 8 m, one species per line;
+  gardens are planted freely. Lamps stand between trees on alternating sides,
+  their arms reaching across the corridor. Pedestrian ways and gardens get
+  benches; only driveable kinds get traffic.
 - The builder draws curbs, zebra crossings at both ends of every carriageway, a
   dashed centre line (yellow on streets, white on lanes) and paving joints.
 
@@ -143,6 +164,7 @@ Each block's `kind` is drawn from its own seed:
   edge. In templates of three or more lots, a lot may be a pocket `garden`
   (1 in 9) with trees and a bench.
 
+A block has its `polygon` (the cell's 48 m square so far) and its lots theirs.
 Ids: lots `b<block>_l<k>`, the courtyard `b<block>_court`.
 
 ## Buildings
@@ -161,7 +183,11 @@ buildings but never move or resize them. Wall colours are distinct within a bloc
 | shop | 1–2 | 4.2 m | 0 | 4.0 m |
 
 Types are weighted by lot area (small < 450 m², large ≥ 1000 m²). Lot sides
-that face another lot are inset 0.6 m. Fields:
+that face another lot are inset 0.6 m. A building is drawn in its own `frame`
+(`origin`, `heading`): its rectangles (`footprint`, tier and roof-use rects, roof
+props) and its sides (`s`, `e`, `n`, `w`) are in that frame, turned by the
+heading through the table of `core/clearance.py` and moved to the origin. On the
+grid the frame is the plan's own (`[0, 0]`, 0). Fields:
 
 - `fronts`: lot sides on the block edge (`s`, `e`, `n`, `w`), which face a street.
 - `footprint`: the lot minus its setbacks; every volume stands inside it.
@@ -281,7 +307,8 @@ From the root, so they change with the data. **Every city has at least one.**
   1 tree in 3 and otherwise a bush 1 in 2).
 - `benches`, `lamps`: `[x, y, heading]`.
 - `vehicles.items`: `[x, y, heading, type, paint]` in the two lanes of every
-  street carriageway, right-hand traffic, denser around the centre block.
+  street carriageway, heading along the centre line, right-hand traffic, denser
+  around the centre block.
   `vehicles.types` gives `[name, length, width, height]`, `vehicles.paints` the
   OKLCH paints and `vehicles.taxi` the taxi colour.
 
@@ -295,8 +322,9 @@ the site, which grows with the city.
 quays, the corner squares of intersections, the promenade), each `[x, y,
 heading, ...]` with the heading facing the carriageway:
 
-- `traffic_lights`: at the four corners of every dry intersection where three or
-  more driveable corridors meet; the heading points diagonally at its middle;
+- `traffic_lights`: at the corners of every dry intersection where three or more
+  driveable corridors meet, 2.8 m in from the corner along both of its sides,
+  pointing at the middle;
 - `bus_stops`: a shelter on one sidewalk of a third of the streets and
   boulevards, 16 m or 32 m along, between the lamps;
 - `hydrants`: by the curb of two driveable corridors in three;
@@ -325,9 +353,9 @@ on a bridge or within the river's bank.
   head into the same wind;
 - `ducks`: `[x, y, heading]` in small groups on rivers, canals and park ponds.
 
-Headings are multiples of 15 degrees and turn through an integer table of
-cosines and sines in thousandths (`core/clearance.py`), so footprints are exact
-integers. Boats keep their corners 0.4 m inside the water, clear of bridges,
+Boats and ducks head in multiples of 15 degrees. Headings turn through an integer
+table of cosines and sines (`core/clearance.py`: millionths for every whole degree,
+rounded to thousandths to turn a point), so footprints are exact integers. Boats keep their corners 0.4 m inside the water, clear of bridges,
 piers and jetties.
 
 ## Countryside
@@ -337,8 +365,8 @@ piers and jetties.
 - `roads`: country roads from the street grid out to the slab's edge, 1–2 on
   every side that does not face the sea, each continuing a street line from one
   of the outer intersections (not a bridge). A road is 8 m wide (a 6 m
-  carriageway between gravel shoulders), flat, `{side, axis, rect, bridges}`;
-  it bridges the river and the canal (a road that would run along the river for
+  carriageway between gravel shoulders), flat, `{side, axis, from, rect,
+  bridges}`, `from` being the intersection it leaves from; it bridges the river and the canal (a road that would run along the river for
   more than 32 m is dropped) and crosses the railway on a level crossing. Its
   traffic joins `vehicles.items`, as on the city streets, clear of bridges and of
   the level crossing; the station keeps off the roads.
@@ -373,7 +401,8 @@ jetty, the ferry and the sailboats keep clear of it.
 ## Footprints
 
 Furniture, boats and ducks have footprints made of circles (`SHAPES` in
-`core/clearance.py`; a boat is a row of circles of its half width), and are placed
+`core/clearance.py`; a boat or a vehicle is a row of circles of its half width), and
+are placed
 so that no footprint overlaps another one, a lamp post (0.3 m), a tree (1.5 m), a
 bush (0.8 m) or a bench (0.9 m). Water life is placed first, then furniture kind
 by kind in the order above.
@@ -440,12 +469,14 @@ lights) are not exported.
 
 ## Validation
 
-`core/validate.py` checks a whole plan: the ground pieces tile the site; the
-driveable network (streets, lanes and boulevards, with the intersections they
-reach) is connected; the city has a landmark; built lots tile their block, face
+`core/validate.py` checks a whole plan, with exact polygon tests: the ground
+pieces tile the site (their areas add up to the slab's and no two overlap); the
+driveable network (streets, lanes and boulevards, through the intersections they
+join, and the country roads from theirs) is connected; the city has a landmark; built lots tile their block, face
 a corridor, stay off the river and its bank, and hold their building;
 countryside landmarks stand on the meadow, clear of the river; vehicles stay on
-carriageways, out of the river and without overlapping; lamps stand beside the
+carriageways (every corner of their footprint), out of the river and without
+overlapping; lamps stand beside the
 carriageway; plants stand on the site, clear of buildings, water, the river and
 carriageways; furniture stands on a walkway without reaching a road, water, a
 pier or a block; boats lie in the water and in the site, clear of bridges and

@@ -348,6 +348,119 @@ def rect_m(rect_mm, inset: float = 0.0) -> tuple[float, float, float, float]:
     return (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
 
 
+def poly_m(polygon_mm, inset: float = 0.0) -> list[tuple[float, float]]:
+    """A plan polygon in metres, optionally shrunk by `inset` metres on every side."""
+    points = [(x * MM, y * MM) for x, y in polygon_mm]
+    return inset_polygon(points, inset) if inset else points
+
+
+def bbox(polygon_mm) -> tuple[int, int, int, int]:
+    xs, ys = [p[0] for p in polygon_mm], [p[1] for p in polygon_mm]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def bbox_m(polygon_mm) -> tuple[float, float, float, float]:
+    return rect_m(bbox(polygon_mm))
+
+
+def _line_meet(p, d, q, e):
+    """Where the line p + t·d meets the line q + s·e, or None when they are parallel."""
+    cross = d[0] * e[1] - d[1] * e[0]
+    if abs(cross) < 1e-12:
+        return None
+    t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / cross
+    return (p[0] + t * d[0], p[1] + t * d[1])
+
+
+def _left(d, distance):
+    length = math.hypot(*d)
+    return (-d[1] / length * distance, d[0] / length * distance)
+
+
+def inset_polygon(points, inset: float) -> list[tuple[float, float]]:
+    """A counter-clockwise polygon with every edge moved `inset` metres inwards, mitred."""
+    n = len(points)
+    out = []
+    for k in range(n):
+        prev, here, nxt = points[k - 1], points[k], points[(k + 1) % n]
+        d0 = (here[0] - prev[0], here[1] - prev[1])
+        d1 = (nxt[0] - here[0], nxt[1] - here[1])
+        n0, n1 = _left(d0, inset), _left(d1, inset)
+        meet = _line_meet((here[0] + n0[0], here[1] + n0[1]), d0,
+                          (here[0] + n1[0], here[1] + n1[1]), d1)  # fmt: skip
+        out.append(meet or (here[0] + n1[0], here[1] + n1[1]))
+    return out
+
+
+def add_slab(bm, layer, polygon, z0, z1, side, top, material: int = BASE) -> None:
+    """A prism over a counter-clockwise polygon, without a bottom face: `add_box` for any
+    outline, with the same vertex order on a rectangle."""
+    if z1 <= z0 or len(polygon) < 3:
+        return
+    low = [bm.verts.new((x, y, z0)) for x, y in polygon]
+    high = [bm.verts.new((x, y, z1)) for x, y in polygon]
+    faces = [(high, top)]
+    n = len(polygon)
+    faces += [((low[k], low[(k + 1) % n], high[(k + 1) % n], high[k]), side) for k in range(n)]
+    for verts, colour in faces:
+        face = bm.faces.new(verts)
+        face.material_index = material
+        for loop in face.loops:
+            loop[layer] = (*colour, 1.0)
+
+
+def unit_permille(heading: int) -> tuple[int, int]:
+    """(cos, sin) of a whole-degree heading in thousandths: the planner's own table
+    (core/clearance.py), so buildings turn exactly as the validator checked them."""
+    quarter, k = divmod(heading % 360, 90)
+    c = round(math.cos(math.radians(k)) * 1e6)
+    s = round(math.cos(math.radians(90 - k)) * 1e6)
+    c, s = ((c, s), (-s, c), (-c, -s), (s, -c))[quarter]
+
+    def thousandths(v: int) -> int:
+        return (v + 500) // 1000 if v >= 0 else -((-v + 500) // 1000)
+
+    return thousandths(c), thousandths(s)
+
+
+class Frame:
+    """A building's own frame: local metres to plan metres."""
+
+    def __init__(self, frame) -> None:
+        self.ox, self.oy = (v * MM for v in frame["origin"])
+        self.heading = frame["heading"]
+        c, s = unit_permille(self.heading)
+        self.c, self.s = c / 1000, s / 1000
+
+    @property
+    def identity(self) -> bool:
+        return self.heading == 0 and self.ox == 0 and self.oy == 0
+
+    def world(self, x: float, y: float) -> tuple[float, float]:
+        return (self.ox + x * self.c - y * self.s, self.oy + x * self.s + y * self.c)
+
+    def local(self, x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - self.ox, y - self.oy
+        return (dx * self.c + dy * self.s, -dx * self.s + dy * self.c)
+
+    def matrix(self) -> Matrix:
+        return Matrix(((self.c, -self.s, 0.0, self.ox), (self.s, self.c, 0.0, self.oy),
+                       (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))  # fmt: skip
+
+
+def framed(bm, frame: Frame, draw, *args) -> None:
+    """Run `draw(*args)`, which adds geometry to `bm` in the frame's local metres, then move
+    the new vertices into the plan."""
+    if frame.identity:
+        draw(*args)
+        return
+    bm.verts.ensure_lookup_table()
+    start = len(bm.verts)
+    draw(*args)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.transform(bm, matrix=frame.matrix(), verts=bm.verts[start:])
+
+
 # ------------------------------------------------------------------------------- facades
 
 
@@ -677,7 +790,15 @@ def roof_use(bm, layer, use, z, accent) -> None:
                 k += 1
 
 
+def local_lot(lot, frame: Frame) -> tuple[float, float, float, float]:
+    """The lot as a rectangle of the building's frame, in metres."""
+    points = [frame.local(x, y) for x, y in poly_m(lot["polygon"])]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
 def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
+    """A building in its own frame; `lot` is its lot as a rectangle of that frame."""
     colours = {
         "wall": oklch(palette["walls"][b["colour"]]),
         "accent": oklch(palette["accents"][b["accent"]]),
@@ -702,7 +823,7 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
         paints += [oklch(palette["accents"][k]) for k in b["mural"]["accents"]]
 
     if b["type"] == "rowhouse":
-        front_garden(bm, layer, rect_m(lot["rect"]), b["fronts"], base, grass)
+        front_garden(bm, layer, lot, b["fronts"], base, grass)
 
     tiers = b["tiers"]
     stack = [t for t in tiers if t["part"] in ("body", "setback")]
@@ -811,31 +932,57 @@ DRIVEABLE = ("street", "boulevard", "lane")
 
 
 class Corridor:
-    """A corridor in its own terms: u along it from its low end, v across from its low edge."""
+    """A corridor in its own terms: u along its centre line (a polyline, metres) from its
+    start, v across from its right edge to its left one, `width` metres apart."""
 
-    def __init__(self, bm, layer, entry) -> None:
-        self.bm, self.layer, self.entry = bm, layer, entry
-        self.x0, self.y0, self.x1, self.y1 = rect_m(entry["rect"])
-        self.along_y = entry["axis"] == "y"
-        self.length = (self.y1 - self.y0) if self.along_y else (self.x1 - self.x0)
-        self.width = (self.x1 - self.x0) if self.along_y else (self.y1 - self.y0)
+    def __init__(self, bm, layer, points_mm, width: float) -> None:
+        self.bm, self.layer, self.width = bm, layer, width
+        self.points = [(x * MM, y * MM) for x, y in points_mm]
+        self.starts = [0.0]
+        for a, b in zip(self.points, self.points[1:], strict=False):
+            self.starts.append(self.starts[-1] + math.dist(a, b))
+        self.length = self.starts[-1]
 
-    def rect(self, u0, u1, v0, v1):
-        if self.along_y:
-            return (self.x0 + v0, self.y0 + u0, self.x0 + v1, self.y0 + u1)
-        return (self.x0 + u0, self.y0 + v0, self.x0 + u1, self.y0 + v1)
+    def _segment(self, u: float) -> int:
+        for k in range(len(self.points) - 2):
+            if u <= self.starts[k + 1]:
+                return k
+        return len(self.points) - 2
+
+    def point(self, u: float, v: float) -> tuple[float, float]:
+        k = self._segment(u)
+        a, b = self.points[k], self.points[k + 1]
+        d = (b[0] - a[0], b[1] - a[1])
+        t = (u - self.starts[k]) / (self.starts[k + 1] - self.starts[k])
+        n = _left(d, v - self.width / 2)
+        return (a[0] + d[0] * t + n[0], a[1] + d[1] * t + n[1])
+
+    def _joint(self, k: int, v: float) -> tuple[float, float]:
+        """The mitred corner at the k-th inner vertex, v metres from the right edge."""
+        prev, here, nxt = self.points[k - 1], self.points[k], self.points[k + 1]
+        d0, d1 = (here[0] - prev[0], here[1] - prev[1]), (nxt[0] - here[0], nxt[1] - here[1])
+        n0, n1 = _left(d0, v - self.width / 2), _left(d1, v - self.width / 2)
+        meet = _line_meet((here[0] + n0[0], here[1] + n0[1]), d0,
+                          (here[0] + n1[0], here[1] + n1[1]), d1)  # fmt: skip
+        return meet or (here[0] + n1[0], here[1] + n1[1])
+
+    def outline(self, u0, u1, v0, v1) -> list[tuple[float, float]]:
+        """The patch u0..u1 along and v0..v1 across, counter-clockwise."""
+        inner = [k for k in range(1, len(self.points) - 1) if u0 < self.starts[k] < u1]
+        right = [self.point(u0, v0), *(self._joint(k, v0) for k in inner), self.point(u1, v0)]
+        left = [self.point(u0, v1), *(self._joint(k, v1) for k in inner), self.point(u1, v1)]
+        return right + left[::-1]
 
     def box(self, u0, u1, v0, v1, z0, z1, side, top, material=BASE):
-        add_box(self.bm, self.layer, self.rect(u0, u1, v0, v1), z0, z1, side, top, material)
-
-    def point(self, u, v):
-        return (self.x0 + v, self.y0 + u) if self.along_y else (self.x0 + u, self.y0 + v)
+        if u1 <= u0 or v1 <= v0:
+            return
+        add_slab(self.bm, self.layer, self.outline(u0, u1, v0, v1), z0, z1, side, top, material)
 
 
 def street(bm, layer, entry, profiles, grass) -> None:
     """Strips of the corridor's cross-section, then markings: zebra crossings at both ends
     of every carriageway, a dashed centre line on streets, paving joints on walkways."""
-    c = Corridor(bm, layer, entry)
+    c = Corridor(bm, layer, entry["points"], sum(w for _, w in profiles[entry["kind"]]) * MM)
     v = 0.0
     roads = []
     for surface, width_mm in profiles[entry["kind"]]:
@@ -890,15 +1037,31 @@ def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
               STONE, STONE)  # fmt: skip
 
 
+def corner_squares(polygon, side: float) -> list[list[tuple[float, float]]]:
+    """Sidewalk squares at the corners of an intersection, `side` metres along each edge."""
+    squares = []
+    for k, corner in enumerate(polygon):
+        nxt, prev = polygon[(k + 1) % len(polygon)], polygon[k - 1]
+        a = _toward(corner, nxt, side)
+        b = _toward(corner, prev, side)
+        squares.append([corner, a, (a[0] + b[0] - corner[0], a[1] + b[1] - corner[1]), b])
+    return squares
+
+
+def _toward(a, b, distance: float) -> tuple[float, float]:
+    t = distance / math.dist(a, b)
+    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+
 def crossing(bm, layer, entry, grid, water) -> None:
-    """Asphalt square with sidewalk corners, or the ground under a canal bridge."""
-    x0, y0, x1, y1 = rect_m(entry["rect"])
+    """Asphalt with sidewalk corners, or the ground under a canal bridge."""
+    outline = poly_m(entry["polygon"])
+    x0, y0, x1, y1 = bbox_m(entry["polygon"])
     s = grid["sidewalk"] * MM
     if not entry["bridge"] or water["kind"] != "canal":
-        add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
-        for cx0, cy0 in ((x0, y0), (x1 - s, y0), (x0, y1 - s), (x1 - s, y1 - s)):
-            add_box(bm, layer, (cx0, cy0, cx0 + s, cy0 + s), GROUND_BOTTOM, CURB, CURB_SIDE,
-                    SIDEWALK)  # fmt: skip
+        add_slab(bm, layer, outline, GROUND_BOTTOM, 0.0, ASPHALT, ASPHALT)
+        for square in corner_squares(outline, s):
+            add_slab(bm, layer, square, GROUND_BOTTOM, CURB, CURB_SIDE, SIDEWALK)
         return
     q = grid["quay"] * MM
     if water["line"][0] == "h":
@@ -917,9 +1080,9 @@ def bridges(bm, layer, plan) -> None:
     """Decks where corridors cross the river, and over wet intersections."""
     water = plan["water"]
     profiles = plan["grid"]["profiles"]
+    street_width = plan["grid"]["street"] * MM
     for entry in plan["streets"]:
-        c = Corridor(bm, layer, entry)
-        start = c.y0 if c.along_y else c.x0
+        c = Corridor(bm, layer, entry["points"], street_width)
         roads, v = [], 0.0
         for surface, width_mm in profiles[entry["kind"]]:
             if surface == "road":
@@ -927,15 +1090,19 @@ def bridges(bm, layer, plan) -> None:
             v += width_mm * MM
         for a, b in entry["bridges"]:
             reach = BRIDGE_REACH
-            bridge_span(bm, layer, c, a * MM - start - reach, b * MM - start + reach, roads)
+            bridge_span(bm, layer, c, a * MM - reach, b * MM + reach, roads)
     sidewalk = plan["grid"]["sidewalk"] * MM
     for entry in plan["intersections"]:
         if not entry["bridge"]:
             continue
-        c = Corridor(bm, layer, {**entry, "axis": "x"})
-        if water["kind"] == "canal":
-            c.along_y = water["line"][0] == "h"
-            c.length, c.width = c.width, c.length
+        x0, y0, x1, y1 = bbox(entry["polygon"])
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        # A deck along x, or across the canal when it runs along x.
+        across_canal = water["kind"] == "canal" and water["line"][0] == "h"
+        if across_canal:
+            c = Corridor(bm, layer, [(cx, y0), (cx, y1)], (x1 - x0) * MM)
+        else:
+            c = Corridor(bm, layer, [(x0, cy), (x1, cy)], (y1 - y0) * MM)
         bridge_span(bm, layer, c, 0.0, c.length, [(sidewalk, c.width - sidewalk)])
 
 
@@ -1028,9 +1195,8 @@ def river_water(bm, layer, river, season, site) -> None:
 
 
 def park(bm, layer, entry, season) -> None:
-    x0, y0, x1, y1 = rect_m(entry["rect"])
     grass = GRASS_BY_SEASON[season]
-    add_box(bm, layer, (x0, y0, x1, y1), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
+    add_slab(bm, layer, poly_m(entry["polygon"]), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
     for path in entry["park"]["paths"]:
         add_box(bm, layer, rect_m(path), GRASS, GRASS + 0.03, PAVING, PAVING)
     if entry["park"]["pond"]:
@@ -1586,7 +1752,6 @@ def build_blocks(plan, materials, collection) -> list:
     for entry in plan["blocks"]:
         ground, ground_layer = new_bmesh()
         bm, layer = new_bmesh()
-        rect = rect_m(entry["rect"])
         if entry["kind"] == "park":
             park(ground, ground_layer, entry, season)
         elif entry["kind"] == "landmark":
@@ -1594,14 +1759,17 @@ def build_blocks(plan, materials, collection) -> list:
             landmark_ground(ground, ground_layer, lm, season)
             landmark(bm, layer, lm, palette, season, lit)
         else:
-            add_box(ground, ground_layer, rect, GROUND_BOTTOM, CURB, CURB_SIDE, LOT_PAVING)
+            add_slab(ground, ground_layer, poly_m(entry["polygon"]), GROUND_BOTTOM, CURB,
+                     CURB_SIDE, LOT_PAVING)  # fmt: skip
             for lot in entry["lots"]:
                 if lot["use"] == "garden":
-                    add_box(ground, ground_layer, rect_m(lot["rect"], 0.3), CURB, GRASS,
-                            CURB_SIDE, grass)  # fmt: skip
+                    add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
+                             CURB_SIDE, grass)  # fmt: skip
                 else:
-                    add_building(bm, layer, lot, lot["building"], palette, CURB, plan["lighting"],
-                                 grass)  # fmt: skip
+                    b = lot["building"]
+                    frame = Frame(b["frame"])
+                    framed(bm, frame, add_building, bm, layer, local_lot(lot, frame), b,
+                           palette, CURB, plan["lighting"], grass)  # fmt: skip
         name = f"block_{entry['index']}_{entry['kind']}"
         grounds.append(new_object(f"{name}_ground", ground, materials, collection))
         new_object(name, bm, materials, collection)
@@ -2685,10 +2853,14 @@ def frame_points(plan) -> list[Vector]:
     points += [Vector((x * MM, y * MM, 0.1 + relief.at(x, y))) for x, y in rim]
     for entry in plan["blocks"]:
         for lot in entry["lots"]:
-            for tier in lot["building"]["tiers"] if lot["use"] == "build" else ():
+            if lot["use"] != "build":
+                continue
+            frame = Frame(lot["building"]["frame"])
+            for tier in lot["building"]["tiers"]:
                 rx0, ry0, rx1, ry1 = rect_m(tier["rect"])
                 z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
-                points += [Vector((x, y, z)) for x in (rx0, rx1) for y in (ry0, ry1)]
+                points += [Vector((*frame.world(x, y), z)) for x in (rx0, rx1)
+                           for y in (ry0, ry1)]  # fmt: skip
     for lm in plan["landmarks"]:
         lx0, ly0, lx1, ly1 = rect_m(lm["rect"])
         z = CURB + lm["height"] * MM
@@ -2951,7 +3123,7 @@ DIM = 0.85
 def highlight_block(plan, index: int, materials) -> None:
     """Fade every object but those of block `index` (by an object attribute the materials
     read), ring the block with light and float a pin above it. Render only."""
-    x0, y0, x1, y1 = rect_m(plan["blocks"][index]["rect"])
+    x0, y0, x1, y1 = bbox_m(plan["blocks"][index]["polygon"])
     own = f"block_{index}_"
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH" or obj.name.startswith(own):

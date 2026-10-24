@@ -25,6 +25,7 @@ from merkle_city.core.layout import (
     group_size,
 )
 from merkle_city.core.merkle import merkle_root
+from merkle_city.core.poly import bbox
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
@@ -34,9 +35,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 15
+PLAN_VERSION = 16
 """Schema of the JSON document."""
-ALGORITHM = "planner/15"
+ALGORITHM = "planner/16"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -167,8 +168,10 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     streets = plan_streets([b.cell for b in city], {b.cell: b.ring for b in city}, water,
                            terrain_seed, scale)  # fmt: skip
     plants, benches = list(streets["plants"]), list(streets["benches"])
-    ground = [tuple(s["rect"]) for s in streets["streets"]]
-    ground += [tuple(x["rect"]) for x in streets["intersections"]]
+    # The grid's streets, intersections and blocks are rectangles: the countryside is the
+    # slab minus them.
+    ground = [bbox(s["polygon"]) for s in streets["streets"]]
+    ground += [bbox(x["polygon"]) for x in streets["intersections"]]
     ground += [b.rect for b in city]
     site = _site(ground, water)
     country_roads = plan_country_roads(tuple(site["rect"]), streets["intersections"], ground,

@@ -15,17 +15,17 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # (count, first leaf index) -> plan hash. Nine leaves from 0, 1, 3 and 5 give a canal,
 # a seafront, a three-bend river and an inland city.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "a45b023f01300bae47d721297717f92a319a5204df0e71cdb990e2b7c6351259",
-    (9, 0): "6b80962c8217a56dd1b953f6589b2fa5e86fb5d5d60c5558130fd684b8aa00b9",
-    (9, 1): "30250dca254f0c2001555a5f5bedc6642fd4fdd2d0b7ae3aedea922c4ace55c7",
-    (9, 3): "9c2fa753d80b6fad28d5a91127fc75652f4cf388903537c3ff82da9072838917",
-    (9, 5): "2f51a644eb1cd3f07e03d8237f988743d03d69593e2a02a1550ca72c71a5435f",
+    (1, 0): "1bf8dabee7c4dd9204a48da9009d1ee62ca941272a2af9bf7650b82a5209bc49",
+    (9, 0): "56739209603554963c83874396f0e06b25c7aed4b865c43e065f6903f04c35e9",
+    (9, 1): "be18087568de5a9b5cbc7c326626d9510283b4575eb632de9536100874e027ac",
+    (9, 3): "0e2776cb4013c77167120917481c503b10054ad43fa7f80d01116ac729ea12fb",
+    (9, 5): "ef9f9495f99fa86546f0e92fbcb4e99fc78eeae34ea225e3a73ef9950936f770",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (15, "planner/15")
+    assert (PLAN_VERSION, ALGORITHM) == (16, "planner/16")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
@@ -70,6 +70,6 @@ def test_canonical_json_round_trips():
 
 def test_floats_are_rejected():
     plan = build_plan(leaves(1))
-    plan["blocks"][0]["rect"][0] = 0.5
-    with pytest.raises(TypeError, match=r"blocks\[0\]\.rect\[0\]"):
+    plan["blocks"][0]["polygon"][0][0] = 0.5
+    with pytest.raises(TypeError, match=r"blocks\[0\]\.polygon\[0\]\[0\]"):
         canonical_json(plan)

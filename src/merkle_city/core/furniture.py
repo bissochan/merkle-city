@@ -8,19 +8,35 @@ fixed order, each kind from its own stream: corridor items from the terrain
 seed and the corridor id, café tables from the block seed and the shop.
 
 An item is `[x, y, heading, ...]` with the heading facing the carriageway (or,
-for a kiosk, its customers). Headings are multiples of 90 degrees, except
-traffic lights, which point diagonally at the middle of their intersection.
+for a kiosk, its customers); traffic lights point at the middle of their
+intersection.
 """
 
 from typing import Any
 
-from merkle_city.core.clearance import SHAPES, Clearance, circle_overlaps_rect, circles
-from merkle_city.core.geometry import Rect, touches
+from merkle_city.core.clearance import (
+    SHAPES,
+    Clearance,
+    circle_overlaps_rect,
+    circles,
+    heading_of,
+    turn,
+)
+from merkle_city.core.geometry import Rect
 from merkle_city.core.greenery import TREE_VARIANTS
+from merkle_city.core.layout import STREET_MM
+from merkle_city.core.poly import (
+    contains_point,
+    orient,
+    point_along,
+    polyline_length,
+    project,
+    toward,
+)
 from merkle_city.core.props import PAINTS
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
-from merkle_city.core.streets import DRIVEABLE, PROFILES
+from merkle_city.core.streets import DRIVEABLE, PROFILES, along
 from merkle_city.core.water import Water
 
 WALKS = ("sidewalk", "paving", "quay")
@@ -48,36 +64,34 @@ TRAFFIC_LIGHT_INSET_MM = 2_800
 BRIDGE_CLEAR_MM = 5_000
 
 
-def walk_strip(entry: dict[str, Any], high: bool) -> tuple[str, int]:
-    """Surface and width of the strip along the corridor's low or high edge."""
+def walk_strip(entry: dict[str, Any], left: bool) -> tuple[str, int]:
+    """Surface and width of the strip along the corridor's left or right edge."""
     profile = PROFILES[entry["kind"]]
-    surface, width = profile[-1] if high else profile[0]
+    surface, width = profile[-1] if left else profile[0]
     return surface, width
 
 
 class Side:
     """One edge of a corridor: points by distance along it and depth from its edge."""
 
-    def __init__(self, entry: dict[str, Any], high: bool) -> None:
-        self.entry, self.high = entry, high
-        x0, y0, x1, y1 = entry["rect"]
-        self.along_y = entry["axis"] == "y"
-        self.start = y0 if self.along_y else x0
-        self.length = (y1 - y0) if self.along_y else (x1 - x0)
-        self.edge = (x1 if high else x0) if self.along_y else (y1 if high else y0)
-        self.surface, self.width = walk_strip(entry, high)
-        # Facing the carriageway: away from this edge, across the corridor.
-        self.heading = (180 if high else 0) if self.along_y else (270 if high else 90)
+    def __init__(self, entry: dict[str, Any], left: bool) -> None:
+        self.entry, self.left = entry, left
+        self.points = [tuple(p) for p in entry["points"]]
+        self.length = polyline_length(self.points)
+        self.surface, self.width = walk_strip(entry, left)
+        self._place, self._heading = along(self.points)
 
     def point(self, d: int, depth: int) -> tuple[int, int]:
-        across = self.edge - depth if self.high else self.edge + depth
-        return (across, self.start + d) if self.along_y else (self.start + d, across)
+        half = STREET_MM // 2
+        return self._place(d, half - depth if self.left else depth - half)
+
+    def heading(self, d: int) -> int:
+        """Facing the carriageway: away from this edge, across the corridor."""
+        return (self._heading(d) + (270 if self.left else 90)) % 360
 
 
 def _dry(entry: dict[str, Any], d: int, point, water: Water) -> bool:
-    start = entry["rect"][1] if entry["axis"] == "y" else entry["rect"][0]
-    position = start + d
-    if any(a - BRIDGE_CLEAR_MM <= position <= b + BRIDGE_CLEAR_MM for a, b in entry["bridges"]):
+    if any(a - BRIDGE_CLEAR_MM <= d <= b + BRIDGE_CLEAR_MM for a, b in entry["bridges"]):
         return False
     return not (water.river and point_near(water.river, point, BANK_MM + 1_000))
 
@@ -117,19 +131,22 @@ def plan_furniture(
 
     driveable = [s for s in streets if s["kind"] in DRIVEABLE]
 
-    # Traffic lights at the four corners of crossings where three or more roads meet.
+    # Traffic lights at the corners of crossings where three or more roads meet, set in
+    # from each corner along both of its sides, facing the middle.
     for crossing in intersections:
-        rect = tuple(crossing["rect"])
-        arms = [s for s in driveable if touches(rect, tuple(s["rect"]))]
+        arms = [s for s in driveable if crossing["id"] in (s["from"], s["to"])]
         if crossing["bridge"] or len(arms) < 3:
             continue
-        x0, y0, x1, y1 = rect
+        corners = [tuple(p) for p in crossing["polygon"]]
+        cx, cy = crossing["point"]
         i = TRAFFIC_LIGHT_INSET_MM
-        for x, y, heading in ((x0 + i, y0 + i, 45), (x1 - i, y0 + i, 135),
-                              (x1 - i, y1 - i, 225), (x0 + i, y1 - i, 315)):  # fmt: skip
-            place("traffic_light", x, y, heading)
+        for k, corner in enumerate(corners):
+            ax, ay = toward(corner, corners[(k + 1) % len(corners)], i)
+            bx, by = toward(corner, corners[k - 1], i)
+            x, y = ax + bx - corner[0], ay + by - corner[1]
+            place("traffic_light", x, y, heading_of(cx - x, cy - y))
 
-    sides = [(s, high) for s in streets for high in (False, True)]
+    sides = [(s, left) for s in streets for left in (False, True)]
 
     # Bus stops on street and boulevard sidewalks, between the lamps.
     for entry in streets:
@@ -142,7 +159,7 @@ def plan_furniture(
         d = s.choice(BUS_STOP_SLOTS_MM)
         x, y = side.point(d, side.width - 1_500)
         if _dry(entry, d, (x, y), water):
-            place("bus_stop", x, y, side.heading)
+            place("bus_stop", x, y, side.heading(d))
 
     # One hydrant by the curb of most driveable corridors.
     for entry in driveable:
@@ -153,7 +170,7 @@ def plan_furniture(
         d = 6_000 if s.chance(1, 2) else side.length - 6_000
         x, y = side.point(d, side.width - 500)
         if _dry(entry, d, (x, y), water):
-            place("hydrant", x, y, side.heading)
+            place("hydrant", x, y, side.heading(d))
 
     # Café tables in front of shops, in the shop's accent colour.
     for block in blocks:
@@ -161,20 +178,19 @@ def plan_furniture(
             building = lot.get("building")
             if not building or building["ground"] != "shop":
                 continue
-            fp = building["footprint"]
             for front in building["fronts"]:
                 s = Stream(bytes.fromhex(block["seed"]), "dehors").fork(f"{lot['id']}/{front}")
                 if not s.chance(*DEHORS):
                     continue
-                found = _front_side(streets, fp, front)
+                a, b = front_edge(building, front)
+                found = _front_side(streets, building, a, b, front)
                 if found is None or found.surface not in WALKS:
                     continue
-                low, high = (fp[1], fp[3]) if found.along_y else (fp[0], fp[2])
-                for t in range(low + 2_000, high - 1_999, DEHORS_STEP_MM):
-                    d = t - found.start
+                for t in range(2_000, polyline_length([a, b]) - 1_999, DEHORS_STEP_MM):
+                    d = project(found.points, toward(a, b, t))
                     x, y = found.point(d, DEHORS_DEPTH_MM)
                     if s.chance(*DEHORS_TABLE) and _dry(found.entry, d, (x, y), water):
-                        place("dehors", x, y, found.heading, building["accent"], key="dehors")
+                        place("dehors", x, y, found.heading(d), building["accent"], key="dehors")
 
     # Kiosks on pedestrian ways and on the promenade.
     for entry in streets:
@@ -185,7 +201,7 @@ def plan_furniture(
             side = Side(entry, s.chance(1, 2))
             x, y = side.point(24_000, side.width // 2)
             if _dry(entry, 24_000, (x, y), water):
-                place("kiosk", x, y, side.heading, s.below(accents))
+                place("kiosk", x, y, side.heading(24_000), s.below(accents))
     for rect in promenade:
         x0, y0, x1, y1 = rect
         along_x = x1 - x0 > y1 - y0
@@ -196,20 +212,20 @@ def plan_furniture(
                 place("kiosk", x, y, sea_heading, stream.fork(f"promenade/{k}").below(accents))
 
     # Planters against the buildings, between the lamps.
-    for entry, high in sides:
-        side = Side(entry, high)
+    for entry, left in sides:
+        side = Side(entry, left)
         if side.surface not in WALKS or entry["kind"] == "canal":
             continue
-        s = stream.fork(f"planter/{entry['id']}/{int(high)}")
+        s = stream.fork(f"planter/{entry['id']}/{int(left)}")
         for d in PLANTER_SLOTS_MM:
             x, y = side.point(d, PLANTER_DEPTH_MM)
             if s.chance(*PLANTER) and _dry(entry, d, (x, y), water):
-                place("planter", x, y, side.heading)
+                place("planter", x, y, side.heading(d))
 
     # Bicycle racks: on pedestrian ways and some sidewalks, bikes side by side.
-    for entry, high in sides:
-        side = Side(entry, high)
-        s = stream.fork(f"rack/{entry['id']}/{int(high)}")
+    for entry, left in sides:
+        side = Side(entry, left)
+        s = stream.fork(f"rack/{entry['id']}/{int(left)}")
         if side.surface not in WALKS or not s.chance(*RACK):
             continue
         d = s.choice(RACK_SLOTS_MM)
@@ -219,10 +235,11 @@ def plan_furniture(
         for k in range(count):
             offset = (2 * k - (count - 1)) * BIKE_SPACING_MM // 2
             bikes.append((*side.point(d + offset, depth), s.below(len(PAINTS))))
-        footprint = [c for x, y, _ in bikes for c in circles(SHAPES["bicycle"], x, y, side.heading)]
+        heading = side.heading(d)
+        footprint = [c for x, y, _ in bikes for c in circles(SHAPES["bicycle"], x, y, heading)]
         if _dry(entry, d, bikes[0][:2], water) and clearance.free(footprint):
             clearance.add(footprint)
-            items["bicycles"] += [[x, y, side.heading, paint] for x, y, paint in bikes]
+            items["bicycles"] += [[x, y, heading, paint] for x, y, paint in bikes]
     return items
 
 
@@ -230,16 +247,33 @@ def _sea_heading(side: str) -> int:
     return {"north": 90, "east": 0, "south": 270, "west": 180}.get(side, 0)
 
 
-def _front_side(streets: list[dict], fp: list[int], front: str) -> Side | None:
-    """The corridor edge a building front stands on (shops have no setback)."""
+OUTWARD = {"s": (0, -1), "e": (1, 0), "n": (0, 1), "w": (-1, 0)}
+"""A footprint side's outward direction in the building's own frame."""
+
+
+def front_edge(building: dict[str, Any], front: str) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The footprint's `front` side in plan coordinates, running counter-clockwise."""
+    x0, y0, x1, y1 = building["footprint"]
+    a, b = {"s": ((x0, y0), (x1, y0)), "e": ((x1, y0), (x1, y1)),
+            "n": ((x1, y1), (x0, y1)), "w": ((x0, y1), (x0, y0))}[front]  # fmt: skip
+    return frame_point(building["frame"], *a), frame_point(building["frame"], *b)
+
+
+def frame_point(frame: dict[str, Any], x: int, y: int) -> tuple[int, int]:
+    """A point of a building's own frame in plan coordinates."""
+    return turn(*frame["origin"], frame["heading"], x, y)
+
+
+def _front_side(streets: list[dict], building: dict[str, Any], a, b, front: str) -> Side | None:
+    """The corridor edge a building front stands on (shops have no setback): the corridor
+    just beyond the middle of the front, on the side of its centre line facing it."""
+    ox, oy = OUTWARD[front]
+    mx, my = (a[0] + b[0]) // 2, (a[1] + b[1]) // 2
+    probe = turn(mx, my, building["frame"]["heading"], 1_000 * ox, 1_000 * oy)
     for entry in streets:
-        x0, y0, x1, y1 = entry["rect"]
-        if front == "s" and entry["axis"] == "x" and y1 == fp[1] and x0 <= fp[0] < x1:
-            return Side(entry, True)
-        if front == "n" and entry["axis"] == "x" and y0 == fp[3] and x0 <= fp[0] < x1:
-            return Side(entry, False)
-        if front == "e" and entry["axis"] == "y" and x0 == fp[2] and y0 <= fp[1] < y1:
-            return Side(entry, False)
-        if front == "w" and entry["axis"] == "y" and x1 == fp[0] and y0 <= fp[1] < y1:
-            return Side(entry, True)
+        if contains_point([tuple(p) for p in entry["polygon"]], probe, strict=True):
+            points = [tuple(p) for p in entry["points"]]
+            centre, direction = point_along(points, project(points, probe))
+            ahead = (centre[0] + direction[0], centre[1] + direction[1])
+            return Side(entry, orient(centre, ahead, probe) > 0)
     return None

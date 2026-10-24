@@ -10,6 +10,12 @@ All distance tests are exact integer arithmetic.
 from dataclasses import dataclass
 
 from merkle_city.core.geometry import Rect
+from merkle_city.core.poly import (
+    contains_point,
+    point_along,
+    polyline_length,
+    rect_polygon,
+)
 from merkle_city.core.rng import Stream
 
 SPAN_MM = 150_000
@@ -107,12 +113,16 @@ def point_near(river: River, point: tuple[int, int], margin: int = 0) -> bool:
 
 def rect_near(river: River, rect: Rect, margin: int = 0) -> bool:
     """Exactly: does the water (plus `margin`) touch the rectangle?"""
-    x0, y0, x1, y1 = rect
+    return polygon_near(river, rect_polygon(rect), margin)
+
+
+def polygon_near(river: River, polygon, margin: int = 0) -> bool:
+    """Exactly: does the water (plus `margin`) touch the polygon?"""
     radius = river.half + margin
-    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    corners = tuple(polygon)
     edges = list(zip(corners, corners[1:] + corners[:1], strict=True))
     for a, b in zip(river.points, river.points[1:], strict=False):
-        if x0 <= a[0] <= x1 and y0 <= a[1] <= y1:
+        if contains_point(corners, a):
             return True
         if any(_segments_cross(a, b, c, d) for c, d in edges):
             return True
@@ -134,6 +144,20 @@ def crossings(river: River, rect: Rect, axis: str, margin: int, step: int = 500)
     else:
         centre = (rect[1] + rect[3]) // 2
         positions, place = range(rect[0], rect[2] + 1, step), lambda u: (u, centre)
+    return _runs(river, positions, place, margin, step)
+
+
+def crossings_along(river: River, points, outline, margin: int,
+                    step: int = 500) -> list[list[int]]:  # fmt: skip
+    """Intervals `[start, end]` (mm along the centre line `points`, from its start) where
+    it runs within the water plus `margin`; `outline` is the corridor around it."""
+    if not polygon_near(river, outline, margin):
+        return []
+    positions = range(0, polyline_length(points) + 1, step)
+    return _runs(river, positions, lambda s: point_along(points, s)[0], margin, step)
+
+
+def _runs(river: River, positions, place, margin: int, step: int) -> list[list[int]]:
     runs: list[list[int]] = []
     for u in positions:
         if point_near(river, place(u), margin):
