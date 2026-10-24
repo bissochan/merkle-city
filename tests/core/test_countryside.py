@@ -37,7 +37,7 @@ def test_countryside_features_appear():
 
 def test_civic_buildings_and_skyscrapers_appear():
     kinds: Counter = Counter()
-    for i in range(40):
+    for i in range(80):
         plan = build_plan(dataset(i.to_bytes(2, "big"), 9 * 32))
         for block in plan["blocks"]:
             civic = [lot for lot in block["lots"] if lot.get("building", {}).get("type")
@@ -90,6 +90,6 @@ def test_country_roads_reach_the_slab_edge_on_every_land_side():
 def test_validator_reports_a_country_road_through_the_city():
     plan = build_plan(dataset(b"roads", 9))
     road = plan["countryside"]["roads"][0]
-    x0, y0, x1, y1 = bbox(plan["blocks"][0]["polygon"])
+    x0, y0, x1, y1 = bbox(plan["blocks"][0]["polygons"][0])
     road["rect"] = [x0, y0, x0 + 8_000, y1]
     assert any("crosses the city" in p for p in validate_plan(plan))

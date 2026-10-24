@@ -262,14 +262,15 @@ def _roof_use(top: Rect, keep_out: list[Rect], architecture: str, stream: Stream
     return {"kind": kind, "rect": list(free[stream.fork("half").below(len(free))])}
 
 
-def _special(kind: str, lot: Rect, block: Rect, ring: int, colour: int,
-             palette: dict[str, Any], stream: Stream, scale: int) -> dict[str, Any]:  # fmt: skip
+def _special(kind: str, lot: Rect, block: Rect | None, ring: int, colour: int,
+             palette: dict[str, Any], stream: Stream, scale: int,
+             fronts: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
     """A skyscraper or a civic building: one volume the builder shapes whole. A skyscraper
     stands on the largest square of its footprint; its `shape` is massing, from the block."""
     floor_range, centre_range, floor_height, setback, bay = TYPES[kind]
     floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
     floors += FLOOR_BONUS[kind][scale]
-    fronts = front_sides(lot, block)
+    fronts = fronts if fronts is not None else front_sides(lot, block)
     footprint = _footprint(lot, fronts, setback, lot == block)
     rect = footprint
     shape = None
@@ -313,14 +314,19 @@ def _special(kind: str, lot: Rect, block: Rect, ring: int, colour: int,
 
 
 def plan_building(
-    lot: Rect, lot_id: str, block: Rect, ring: int, colour: int, architecture: str,
+    lot: Rect, lot_id: str, block: Rect | None, ring: int, colour: int, architecture: str,
     palette: dict[str, Any], seed_stream: Stream, scale: int = 0, civic: str | None = None,
+    fronts: list[str] | None = None, lot_area: int | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    """The building on a lot; `civic` forces a church, cinema or theatre."""
+    """The building on a lot; `civic` forces a church, cinema or theatre. The lot is a
+    rectangle of the building's frame; its sides on the `block` rectangle face streets,
+    unless `fronts` names them (a lot on a polygonal block, which has no rectangle; then
+    `lot_area`, the whole lot's, sizes the building instead of the rectangle's)."""
     stream = seed_stream.fork("building").fork(lot_id)
     style = seed_stream.fork("style").fork(lot_id)
     whole_block = lot == block
-    size = "small" if area(lot) < SMALL_LOT_MM2 else "medium" if area(lot) < LARGE_LOT_MM2 else (
+    measure = area(lot) if lot_area is None else lot_area
+    size = "small" if measure < SMALL_LOT_MM2 else "medium" if measure < LARGE_LOT_MM2 else (
         "large_centre" if ring == 0 else "large")  # fmt: skip
     weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
                     for name, w in TYPE_WEIGHTS[size])  # fmt: skip
@@ -330,11 +336,11 @@ def plan_building(
             weights += (("skyscraper", base + per_scale * scale),)
     kind = civic or _pick(stream.fork("type"), weights)
     if kind in SPECIAL:
-        return _special(kind, lot, block, ring, colour, palette, stream, scale)
+        return _special(kind, lot, block, ring, colour, palette, stream, scale, fronts)
     floor_range, centre_range, floor_height, setback, bay = TYPES[kind]
     floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
     floors += FLOOR_BONUS[kind][scale]
-    fronts = front_sides(lot, block)
+    fronts = fronts if fronts is not None else front_sides(lot, block)
     footprint = _footprint(lot, fronts, setback, whole_block)
     plan, tiers = _wings(footprint, fronts, kind, floors, floor_height, stream.fork("wings"))
     if not tiers:

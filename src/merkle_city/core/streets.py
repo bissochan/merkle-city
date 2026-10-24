@@ -24,9 +24,15 @@ from typing import Any
 from merkle_city.core.clearance import heading_of
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import STREET_MM
-from merkle_city.core.network import Edge, grid_network
-from merkle_city.core.poly import offset, point_along, polyline_length
-from merkle_city.core.props import plan_lane
+from merkle_city.core.network import Edge, Network
+from merkle_city.core.poly import (
+    contains_point,
+    offset,
+    point_along,
+    polyline_length,
+    strip_polygon,
+)
+from merkle_city.core.props import plan_lane, vehicle_corners
 from merkle_city.core.river import BANK_MM, crossings_along, point_near, polygon_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import Water, intersection_on_canal, on_canal
@@ -51,9 +57,13 @@ TREE_ROWS_MM = {"boulevard": (-6_500, 0, 6_500), "lane": (-4_000, 4_000),
                 "pedestrian": (-5_000, 5_000), "canal": (-6_500, 6_500)}  # fmt: skip
 TREE_STEP_MM = 8_000
 TREE_START_MM = 4_000
-LAMP_POSITIONS_MM = ((8_000, 1), (24_000, -1), (40_000, 1))
-"""(distance along the corridor, side): lamps sit between the trees, alternating sides."""
+LAMP_START_MM = 8_000
+LAMP_STEP_MM = 16_000
+"""Lamps stand between the trees every 16 m from 8 m along, on alternating sides."""
+END_MM = 4_000
+"""Nothing is placed by distance closer than this to a corridor's end."""
 BOULEVARD_LINE = (1, 6)
+AVENUE_BOULEVARD = (1, 2)
 OUTER_KINDS = (("street", 80), ("lane", 20))
 INNER_KINDS = (("street", 45), ("lane", 15), ("pedestrian", 25), ("garden", 15))
 BRIDGE_MARGIN_MM = 2_000
@@ -76,18 +86,32 @@ def along(points):
     return place, heading
 
 
+def road_strips(points, kind: str) -> list:
+    """The carriageway strips of a corridor's cross-section, as polygons."""
+    out, low = [], -STREET_MM // 2
+    for surface, width in PROFILES[kind]:
+        if surface == "road":
+            out.append(strip_polygon(points, low, low + width))
+        low += width
+    return out
+
+
 def _pick(stream: Stream, table) -> str:
     return table[stream.weighted_index([w for _, w in table])][0]
 
 
-def corridor_kind(grid: str, i: int, j: int, inner: bool, water: Water, seed: bytes) -> str:
-    if on_canal(grid, (i, j), water):
+def corridor_kind(edge: Edge, inner: bool, water: Water, seed: bytes) -> str:
+    """A grid line on the canal is a canal; a whole line may be a boulevard; otherwise the
+    kind is drawn by the corridor's key, from those that suit its place. Diagonal avenues
+    are always driveable, and boulevards more often."""
+    if edge.grid and on_canal(edge.grid[0], edge.grid[1:], water):
         return "canal"
-    line = Stream(seed, "boulevard-lines").fork(f"{grid}{i if grid == 'v' else j}")
-    if line.chance(*BOULEVARD_LINE):
+    avenue = edge.line.startswith("diag")
+    line = Stream(seed, "boulevard-lines").fork(edge.line)
+    if line.chance(*(AVENUE_BOULEVARD if avenue else BOULEVARD_LINE)):
         return "boulevard"
-    choice = Stream(seed, "corridor-kind").fork(f"{grid}/{i}/{j}")
-    return _pick(choice, INNER_KINDS if inner else OUTER_KINDS)
+    choice = Stream(seed, "corridor-kind").fork(edge.key)
+    return _pick(choice, INNER_KINDS if inner and not avenue else OUTER_KINDS)
 
 
 def connect(kinds: dict[str, str], edges: list[Edge]) -> None:
@@ -126,22 +150,21 @@ def connect(kinds: dict[str, str], edges: list[Edge]) -> None:
 
 
 def plan_streets(
-    cells: list[tuple[int, int]], rings: dict[tuple[int, int], int], water: Water,
-    terrain_seed: bytes, scale: int = 0,
+    network: Network, rings: dict[tuple[int, int], int], water: Water, terrain_seed: bytes,
+    scale: int = 0,
 ) -> dict[str, Any]:  # fmt: skip
-    edges, nodes = grid_network(cells)
-    occupied = set(cells)
+    """Corridors, intersections and what stands along them, for a city's own network."""
+    edges, nodes = network.edges, network.nodes
+    occupied = set(rings)
     props = Stream(terrain_seed, "street-props")
     river = water.river
     entries, plants, lamps, vehicles, benches = [], [], [], [], []
     kinds = {}
     for edge in edges:
-        grid, i, j = edge.grid
         inner = all(c in occupied for c in edge.cells)
-        kinds[edge.id] = corridor_kind(grid, i, j, inner, water, terrain_seed)
+        kinds[edge.id] = corridor_kind(edge, inner, water, terrain_seed)
     connect(kinds, edges)
     for edge in edges:
-        grid, i, j = edge.grid
         corridor_id, kind = edge.id, kinds[edge.id]
         outline = edge.polygon
         spans = crossings_along(river, edge.points, outline, BRIDGE_MARGIN_MM) if river else []
@@ -158,7 +181,7 @@ def plan_streets(
         s = props.fork(corridor_id)
         place, heading_at = along(edge.points)
         length = polyline_length(edge.points)
-        species = Stream(terrain_seed, "street-species").fork(f"{grid}{i}{j}").below(4)
+        species = Stream(terrain_seed, "street-species").fork(edge.species).below(4)
         for row in TREE_ROWS_MM.get(kind, ()):
             for d in range(TREE_START_MM, length, TREE_STEP_MM):
                 point = place(d, row)
@@ -168,26 +191,34 @@ def plan_streets(
             half = STREET_MM // 2
             for side in (-1, 1):
                 lawn = (0, half - 6_500, length, half) if side > 0 else (0, -half, length, -1_500)
-                for x, y, variant, scale in scatter(lawn, 4_500, (1, 2), 1_200,
+                for x, y, variant, size in scatter(lawn, 4_500, (1, 2), 1_200,
                                                     s.fork(f"lawn{side}"), [], (2, 3)):  # fmt: skip
                     point = place(x, y)
                     if dry(x, point):
-                        plants.append([*point, variant, scale])
+                        plants.append([*point, variant, size])
             for d in (12_000, 36_000):
-                if dry(d, place(d, 0)):
+                if d < length - END_MM and dry(d, place(d, 0)):
                     benches.append([*place(d, 2_100), (heading_at(d) + 270) % 360])
         if kind == "pedestrian":
             for d in (16_000, 32_000):
-                if dry(d, place(d, 0)):
+                if d < length - END_MM and dry(d, place(d, 0)):
                     benches.append([*place(d, 2_500), (heading_at(d) + 270) % 360])
                     plants.append(bush(s.fork(f"bush{d}"), *place(d, -2_500)))
-        for d, side in LAMP_POSITIONS_MM:
+        for k, d in enumerate(range(LAMP_START_MM, length - END_MM, LAMP_STEP_MM)):
+            side = 1 if k % 2 == 0 else -1
             point = place(d, side * LAMP_OFFSET_MM[kind])
             if dry(d, point, 0):
                 # The arm reaches across the corridor, towards its centre line.
                 lamps.append([*point, (heading_at(d) + (270 if side > 0 else 90)) % 360])
         if kind in DRIVEABLE:
-            ring = min(rings.get(c, 9) for c in edge.cells)
+            ring = min(rings.get(c, 9) for c in edge.cells if c is not None)
+            roads = road_strips(edge.points, kind)
+
+            def on_road(car, strips=tuple(roads)) -> bool:
+                """Every corner on the carriageway: on a curve a long vehicle may not be."""
+                return any(all(contains_point(r, c) for c in vehicle_corners(car))
+                           for r in strips)  # fmt: skip
+
             for lane, across in enumerate(LANES_MM[kind]):
                 forward = across < 0  # right-hand traffic
 
@@ -200,15 +231,16 @@ def plan_streets(
                 cars = plan_lane(0, length, lane_point, lane_heading, ring, s.fork(f"lane{lane}"),
                                  scale)  # fmt: skip
                 vehicles += [
-                    v for v in cars if not river or not point_near(river, v[:2], CAR_CLEARANCE_MM)
-                ]
+                    v for v in cars
+                    if (not river or not point_near(river, v[:2], CAR_CLEARANCE_MM)) and on_road(v)
+                ]  # fmt: skip
     intersections = []
     for node in nodes:
-        wet = intersection_on_canal(*node.grid, water) or bool(
-            river and polygon_near(river, node.polygon)
-        )
+        canal = node.grid is not None and intersection_on_canal(*node.grid, water)
+        wet = canal or bool(river and polygon_near(river, node.polygon))
         intersections.append({"id": node.id, "point": list(node.point),
                               "polygon": [list(p) for p in node.polygon],
+                              "sidewalks": [[list(p) for p in w] for w in node.sidewalks],
                               "bridge": wet})  # fmt: skip
     return {"streets": entries, "intersections": intersections, "plants": plants, "lamps": lamps,
             "vehicles": vehicles, "benches": benches}  # fmt: skip

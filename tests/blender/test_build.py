@@ -111,7 +111,7 @@ def test_every_landmark_kind_and_season_builds(blender, tmp_path, group):
         block = plan["blocks"][index]
         plan["blocks"][index] = {**block, "kind": "landmark", "lots": []}
         landmarks.append({"id": f"lm_b{index}", "kind": kind, "block": index,
-                          "rect": list(bbox(block["polygon"])), "height": 30_000})  # fmt: skip
+                          "rect": list(bbox(block["polygons"][0])), "height": 30_000})  # fmt: skip
     x0, y0, x1, y1 = plan["site"]["rect"]
     corners = [(x0 + 4_000, y0 + 4_000), (x1 - 18_000, y0 + 4_000), (x0 + 4_000, y1 - 18_000),
                (x1 - 18_000, y1 - 18_000)]  # fmt: skip

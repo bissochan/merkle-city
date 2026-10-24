@@ -154,3 +154,15 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   root.
 - Inquadratura (planner/12): camera adattata alla geometria reale (margine 4 %) e
   vista dalla root tra quattro angoli (tratto `view`).
+
+## Strade non a griglia (planner/16–17) — decisioni confermate
+
+- Rete stradale come grafo (incroci = nodi, strade = polilinee larghe 16 m), isolati,
+  lotti e strade come poligoni interi che condividono i vertici e coprono esattamente il
+  sito; ogni edificio ha un proprio frame (origine e direzione a 1°).
+- Layout dalla prima foglia, così la rete resta stabile quando si aggiungono dati:
+  griglia, griglia deformata, organico, diagonali (isolati triangolari), radiale (piazza
+  tonda e spicchi). Canale e lungomare restano su griglia fino a una fase successiva.
+- Sugli isolati poligonali i lotti nascono da tagli successivi; gli edifici restano
+  rettangoli ruotati lungo la strada. Edifici a cuneo, facciate curve, piazze tonde o
+  triangolari, rotatorie e semafori più visibili sono le fasi successive.

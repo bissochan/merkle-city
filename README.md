@@ -4,7 +4,10 @@ Deterministic low-poly cities generated in Blender from the merkle root of a dat
 The same input always produces the same city; similar datasets produce similar cities.
 
 Status: early development. Each city is a colourful low-poly diorama of 1 to 9
-blocks: rowhouses, walkups, apartments, offices and shops, each in its own colour
+blocks, laid out as a grid, a warped grid, winding organic lanes, a grid cut by
+diagonal avenues into triangular blocks, or a radial plan with a round central
+square and wedge-shaped blocks, with buildings turned to face their streets:
+rowhouses, walkups, apartments, offices and shops, each in its own colour
 from a curated palette, with shop fronts and striped awnings, balconies, cornices
 and rooftop tanks; a street network that mixes streets, lanes, boulevards,
 pedestrian ways and linear gardens; parks; a winding river, a canal or a seafront,

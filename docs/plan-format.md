@@ -1,4 +1,4 @@
-# City plan format (plan_version 16, planner/16)
+# City plan format (plan_version 17, planner/17)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -61,42 +61,76 @@ stand-ins seed the blocks and the terrain. `leaf_count` counts the stand-ins.
 ## Streets
 
 The street network is a graph: intersections are its nodes and street corridors
-its edges. The layout draws the potential network of every cell a city may
-have, from the terrain seed only; a city keeps the corridors beside its blocks
-and the intersections they reach, so appending data never moves a street. The
-only layout so far is the grid.
+its edges. The layout (`traits.layout`, `core/layouts.py`) draws the potential
+network of all nine cells, from the terrain seed only: node centres, centre lines
+from one node's centre to another's, and the node cycles around each cell. A city
+keeps the corridors beside its blocks and the intersections they reach, so
+appending data never moves a street. Layouts:
 
-- `streets[]`: a corridor on every side of every block, `st_v_i_j` between
-  columns i and i+1 for row j (running north) or `st_h_i_j` between rows j and
-  j+1 for column i (running east); negative indices are written `m1`. `from` and
-  `to` name the intersections at its ends; `points` is its centre line, from the
-  edge of `from` to the edge of `to`; `polygon` its outline, 8 m either side of
-  the centre line. `bridges` lists `[start, end]` spans (mm along the centre line,
-  from its start) where it crosses the river.
-- `intersections[]`: where corridors meet, `x_i_j` (`i`, `j`: where columns i/i+1
-  and rows j/j+1 meet), with its centre `point` and its `polygon`; `bridge` is
-  true on the canal line or where the river passes.
+- `grid`: straight corridors between 48 m square blocks;
+- `warped`: the grid's intersections moved up to 6 m and its streets bowed up to
+  8 m (a Bézier curve sampled in 6 segments);
+- `organic`: moved up to 10 m and bowed both ways (an S curve in 8 segments), like
+  old lanes; a curve is flattened by thirds until neither edge of its corridor
+  folds back;
+- `diagonal`: the grid cut by the main diagonal (2), the other one (2) or both (1),
+  from corner to corner of the nine cells; the blocks it crosses split into two
+  triangles (four in the centre, where two diagonals cross at a new node `x_c`);
+- `radial`: a round centre block inside a ring road 35 m from the centre, eight
+  radial streets at 22.5 + 45 · k degrees, and an outer ring at 99 m; the other
+  eight cells are wedges, counter-clockwise from +x. Arcs are sampled every 4.5
+  degrees, as integer points along unit vectors from the whole-degree table.
+
+`core/network.py` turns the potential network into ground pieces that share every
+vertex they have in common, so they tile exactly. Each corridor is 16 m wide;
+around each intersection, the left edge of one corridor and the right edge of the
+next (counter-clockwise) meet at a corner (or, when they run on in a straight line,
+at the node's own offsets); a corridor ends at a cut across it as far from the node
+as its farther corner (on the corner itself, on that side); the intersection's
+polygon runs through the cuts and corners, and each block along the corridors and
+through their corners. Positions along an edge's offset lines are exact fractions,
+so every piece takes the same vertices of a shared edge.
+
+- `streets[]`: a corridor on every side of every block. On the grid, `st_v_i_j`
+  runs north between columns i and i+1 for row j and `st_h_i_j` east between
+  rows j and j+1 for column i (negative indices are written `m1`); diagonal
+  avenues are `st_dm_k` and `st_da_k`, radial streets `st_ri_k`, `st_rr_k` and
+  `st_ro_k` (inner ring, ray, outer ring). `from` and `to` name the intersections
+  at its ends; `points` is its centre line, from its cut at `from` to its cut at
+  `to`; `polygon` its outline, 8 m either side of the centre line, ending at the
+  cuts (aslant where corridors meet at an angle). `bridges` lists `[start, end]`
+  spans (mm along the centre line, from its start) where it crosses the river.
+- `intersections[]`: where corridors meet, with its centre `point`, its `polygon`
+  and `sidewalks`, a walkway square at each end of a corridor's edges, 3.5 m along
+  that edge into the intersection and 3.5 m along the next corridor's edge (or
+  across its own end when none follows); `bridge` is true on the canal line or
+  where the river passes. Grid intersections are `x_i_j` (`i`, `j`: where columns
+  i/i+1 and rows j/j+1 meet).
 - Not every corridor is a street, so the city is not a checkerboard. Kinds come
-  from the terrain seed and the corridor's grid position:
+  from the terrain seed and the corridor's line and id:
   - the outer ring (corridors beside one occupied block) is always driveable:
     `street` 80, `lane` 20;
   - corridors between two blocks: `street` 45, `pedestrian` 25, `lane` 15,
     `garden` 15 (a linear park that joins the two blocks into a superblock);
-  - a whole grid line is a `boulevard` (tree-lined median) with a chance of 1 in 6;
+  - a whole line (a grid line, a ring, a ray) is a `boulevard` (tree-lined median)
+    with a chance of 1 in 6, and a diagonal avenue with 1 in 2; an avenue that is
+    not a boulevard is a `street` or a `lane`, as on the outer ring;
   - the canal line is a `canal`;
   - if the driveable corridors still do not form one network (when the canal
     takes an outer corridor), pedestrian ways and gardens become streets, in id
     order, until they do.
 - `grid.profiles[kind]` is each kind's cross-section as `[surface, width]`
-  strips from the corridor's right edge to its left one, 16 m in total: `street` sidewalk 3.5 / road 9 / sidewalk 3.5;
+  strips from the corridor's right edge to its left one, 16 m in total: `street`
+  sidewalk 3.5 / road 9 / sidewalk 3.5;
   `boulevard` sidewalk 3 / road 3.5 / median 3 / road 3.5 / sidewalk 3; `lane`
   sidewalk 3 / verge 2 / road 6 / verge 2 / sidewalk 3; `pedestrian` paving 16;
   `garden` lawn 6.5 / paving 3 / lawn 6.5; `canal` quay 3 / water 10 / quay 3.
 - Things along a corridor are placed by distance along its centre line and
   offset across it. Trees line boulevards (both sidewalks and the median), lanes
   (verges), pedestrian ways and canal quays every 8 m, one species per line;
-  gardens are planted freely. Lamps stand between trees on alternating sides,
-  their arms reaching across the corridor. Pedestrian ways and gardens get
+  gardens are planted freely. Lamps stand every 16 m from 8 m along, between the
+  trees on alternating sides, their arms reaching across the corridor; nothing
+  placed by distance comes within 4 m of a corridor's end. Pedestrian ways and gardens get
   benches; only driveable kinds get traffic.
 - The builder draws curbs, zebra crossings at both ends of every carriageway, a
   dashed centre line (yellow on streets, white on lanes) and paving joints.
@@ -144,6 +178,7 @@ from `root`, so any data change changes the mood; terrain comes from
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
 | `view` | southeast, southwest, northwest, northeast, 25 each | root |
 | `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
+| `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal and seafront: grid) | terrain_seed |
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
 in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a
@@ -157,15 +192,26 @@ Each block's `kind` is drawn from its own seed:
 - `park` (1 in 6, never the centre block): lawn, two crossing 3 m paths
   (`park.paths`), an optional pond (`park.pond`, 1 in 2), two flower beds
   (`park.beds`), trees and bushes in the quadrants and benches facing the paths.
-- `buildings`: lots from a `template` on a 12 × 12 grid of 4 m units, possibly
-  transposed: `halves`, `quads`, `rows6`, `rows8`, `L3`, `court` (four buildings
-  around a courtyard garden) or `single` (one building on the whole block, set
-  back 10 m behind a tree-lined forecourt). Every built lot touches the block
-  edge. In templates of three or more lots, a lot may be a pocket `garden`
-  (1 in 9) with trees and a bench.
+- `buildings`: on the grid, lots from a `template` on a 12 × 12 grid of 4 m units,
+  possibly transposed: `halves`, `quads`, `rows6`, `rows8`, `L3`, `court` (four
+  buildings around a courtyard garden) or `single` (one building on the whole
+  block, set back 10 m behind a tree-lined forecourt). On other layouts
+  (`template` null), lots are cut from the block (`core/lots.py`): straight cuts
+  across the longer side of the smallest bounding box among the directions of its
+  edges, at 42–58 %, until a lot is at most 1800 m² (centre block) or 1200 m²,
+  keeping a cut only when both pieces are at least 150 m² with 8 m on the block's
+  edge. A cut's ends are rounded to the lattice point nearest the exact one on the
+  block's side of the edge, so lots never leave their block and cover it up to
+  slivers under a millimetre. Every built lot touches the block edge. In blocks of
+  three or more lots, a lot may be a pocket `garden` (1 in 9) with trees and a
+  bench; a lot no building fits in is a garden too.
 
-A block has its `polygon` (the cell's 48 m square so far) and its lots theirs.
-Ids: lots `b<block>_l<k>`, the courtyard `b<block>_court`.
+A block has its `polygons`: the cell's 48 m square on the grid, the cell's face
+otherwise (two triangles where a diagonal crosses it, four in the centre where two
+do). Its lots have theirs. A park or a landmark on a polygonal block takes the
+largest rectangle (square, for a landmark) that fits in its largest part, searched
+on a 1 m grid; the rest of the block is lawn or plaza. Ids: lots `b<block>_l<k>`,
+the courtyard `b<block>_court`.
 
 ## Buildings
 
@@ -186,8 +232,14 @@ Types are weighted by lot area (small < 450 m², large ≥ 1000 m²). Lot sides
 that face another lot are inset 0.6 m. A building is drawn in its own `frame`
 (`origin`, `heading`): its rectangles (`footprint`, tier and roof-use rects, roof
 props) and its sides (`s`, `e`, `n`, `w`) are in that frame, turned by the
-heading through the table of `core/clearance.py` and moved to the origin. On the
-grid the frame is the plan's own (`[0, 0]`, 0). Fields:
+heading through the table of `core/clearance.py` (in millionths, rounded down) and
+moved to the origin. On the grid the frame is the plan's own (`[0, 0]`, 0). On a
+polygonal lot, x runs along its longest side on the block's edge (from its start,
+the origin) and y into the lot; the lot as a rectangle of that frame is the largest
+one that fits with its south side on that edge, 0.3 m inside the lot; `s` faces the
+street, and so does any other side whose middle, 1.5 m out, lies outside the lot
+within 3 m of its street edge. The building's type follows the whole lot's area.
+Fields:
 
 - `fronts`: lot sides on the block edge (`s`, `e`, `n`, `w`), which face a street.
 - `footprint`: the lot minus its setbacks; every volume stands inside it.
@@ -322,8 +374,8 @@ the site, which grows with the city.
 quays, the corner squares of intersections, the promenade), each `[x, y,
 heading, ...]` with the heading facing the carriageway:
 
-- `traffic_lights`: at the corners of every dry intersection where three or more
-  driveable corridors meet, 2.8 m in from the corner along both of its sides,
+- `traffic_lights`: in each walkway square of every dry intersection where three or
+  more driveable corridors meet, 2.8 m in from its corner along both of its sides,
   pointing at the middle;
 - `bus_stops`: a shelter on one sidewalk of a third of the streets and
   boulevards, 16 m or 32 m along, between the lamps;
@@ -362,12 +414,14 @@ piers and jetties.
 
 `countryside`, from the terrain seed:
 
-- `roads`: country roads from the street grid out to the slab's edge, 1–2 on
-  every side that does not face the sea, each continuing a street line from one
-  of the outer intersections (not a bridge). A road is 8 m wide (a 6 m
-  carriageway between gravel shoulders), flat, `{side, axis, from, rect,
-  bridges}`, `from` being the intersection it leaves from; it bridges the river and the canal (a road that would run along the river for
-  more than 32 m is dropped) and crosses the railway on a level crossing. Its
+- `roads`: country roads from the street network out to the slab's edge, 1–2 on
+  every side that does not face the sea, each straight out from the middle of an
+  intersection within 12 m of the city's edge (not a bridge), from that
+  intersection's outermost point, clear of the city's other pieces. A road is 8 m
+  wide (a 6 m carriageway between gravel shoulders), flat, `{side, axis, from,
+  rect, bridges}`, `from` being the intersection it leaves from; it bridges the
+  river and the canal (a road that would run along the river for more than 32 m
+  is dropped) and crosses the railway on a level crossing. Its
   traffic joins `vehicles.items`, as on the city streets, clear of bridges and of
   the level crossing; the station keeps off the roads.
 - `railway` (3 cities in 4, when the border has room): two tracks on an 8 m bed
@@ -409,12 +463,16 @@ by kind in the order above.
 
 ## Site
 
-`site` is the diorama slab: the smallest square around the street grid with a
+`site` is the diorama slab: the smallest square around the street network with a
 30 m countryside border, widened on a seafront to show the promenade and 30 m
 of sea, and for a river so that it crosses the slab from edge to edge with 15 m
-of countryside beyond its outermost bend. Streets, intersections and blocks,
-`site.water`, `site.promenade` and `site.fill` (countryside) tile the slab
-exactly.
+of countryside beyond its outermost bend. On the grid, streets, intersections and
+blocks are rectangles, and the countryside (`site.fill`, rectangles) is the slab
+minus them. Any other city is cut out of its bounding box: `site.apron` holds the
+flat grass between the city's outline (the edges of its pieces that no other piece
+shares) and the box, as polygons, with meadow trees, and `site.fill` is the slab
+minus the box. Streets, intersections, blocks, `site.apron`, `site.water`,
+`site.promenade` and `site.fill` tile the slab exactly.
 
 `site.relief` gives the countryside soft hills while the city stays flat:
 `heights[j][i]` (mm) at `origin + (i, j) · step`, with `step` 4 m, over the
@@ -472,8 +530,10 @@ lights) are not exported.
 `core/validate.py` checks a whole plan, with exact polygon tests: the ground
 pieces tile the site (their areas add up to the slab's and no two overlap); the
 driveable network (streets, lanes and boulevards, through the intersections they
-join, and the country roads from theirs) is connected; the city has a landmark; built lots tile their block, face
-a corridor, stay off the river and its bank, and hold their building;
+join, and the country roads from theirs) is connected; the city has a landmark;
+lots cover their block (up to slivers under a millimetre on polygonal blocks)
+without overlapping, face a corridor, stay off the river and its bank, and hold
+their building;
 countryside landmarks stand on the meadow, clear of the river; vehicles stay on
 carriageways (every corner of their footprint), out of the river and without
 overlapping; lamps stand beside the

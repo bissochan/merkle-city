@@ -14,23 +14,22 @@ intersection.
 
 from typing import Any
 
-from merkle_city.core.clearance import (
-    SHAPES,
-    Clearance,
-    circle_overlaps_rect,
-    circles,
-    heading_of,
-    turn,
-)
+from merkle_city.core.clearance import SHAPES, Clearance, circles, heading_of, turn
 from merkle_city.core.geometry import Rect
 from merkle_city.core.greenery import TREE_VARIANTS
 from merkle_city.core.layout import STREET_MM
+from merkle_city.core.lots import from_frame
 from merkle_city.core.poly import (
+    Polygon,
+    bbox,
+    circle_overlaps_polygon,
     contains_point,
     orient,
     point_along,
     polyline_length,
     project,
+    rect_polygon,
+    strip_polygon,
     toward,
 )
 from merkle_city.core.props import PAINTS
@@ -61,6 +60,8 @@ RACK_SLOTS_MM = (20_000, 28_000)
 BIKE_SPACING_MM = 800
 TRAFFIC_LIGHT_INSET_MM = 2_800
 """From the outer corner of an intersection to its signal post (0.7 m from the roads)."""
+SIDEWALK_MM = 3_500
+"""The side of an intersection's walkway squares (core/network.py)."""
 BRIDGE_CLEAR_MM = 5_000
 
 
@@ -96,6 +97,48 @@ def _dry(entry: dict[str, Any], d: int, point, water: Water) -> bool:
     return not (water.river and point_near(water.river, point, BANK_MM + 1_000))
 
 
+class Shapes:
+    """Polygons with their bounding boxes, for quick point and overlap tests."""
+
+    def __init__(self, polygons) -> None:
+        self.items = [(bbox(p), p) for p in polygons]
+
+    def holding(self, point, strict: bool = False) -> bool:
+        x, y = point
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and contains_point(p, point, strict)
+                   for b, p in self.items)  # fmt: skip
+
+    def circle_hits(self, x: int, y: int, r: int) -> bool:
+        return any(b[0] - r < x < b[2] + r and b[1] - r < y < b[3] + r
+                   and circle_overlaps_polygon(x, y, r, p) for b, p in self.items)  # fmt: skip
+
+
+def strips(entry: dict[str, Any], profiles: dict[str, list]) -> list[tuple[str, Polygon]]:
+    """The corridor's cross-section as (surface, polygon) strips, from its right edge."""
+    points = tuple(tuple(p) for p in entry["points"])
+    result = []
+    low = -STREET_MM // 2
+    for surface, width in profiles[entry["kind"]]:
+        result.append((surface, strip_polygon(points, low, low + width)))
+        low += width
+    return result
+
+
+def ground_rules(streets, intersections, blocks, promenade, water_rects, blocked):
+    """Where furniture may stand (walkways) and what it may not reach (roads, water,
+    piers, blocks), as the validator checks them."""
+    sections = [strips(s, PROFILES) for s in streets]
+    walks = [r for cs in sections for surface, r in cs if surface in WALKS]
+    walks += [rect_polygon(tuple(r)) for r in promenade]
+    for crossing in intersections:
+        if not crossing["bridge"]:
+            walks += [tuple(tuple(p) for p in square) for square in crossing["sidewalks"]]
+    solid = [r for cs in sections for surface, r in cs if surface == "road"]
+    solid += [rect_polygon(tuple(r)) for r in list(blocked) + list(water_rects)]
+    solid += [tuple(tuple(p) for p in part) for b in blocks for part in b["polygons"]]
+    return Shapes(walks), Shapes(solid)
+
+
 def obstacles(lamps, plants, benches) -> Clearance:
     """The clearance index seeded with what the city already holds on its walkways."""
     clearance = Clearance()
@@ -119,11 +162,18 @@ def plan_furniture(
     items: dict[str, list] = {k: [] for k in ("traffic_lights", "bus_stops", "hydrants", "dehors",
                                               "kiosks", "planters", "bicycles")}  # fmt: skip
 
+    walkways, solid = ground_rules(streets, intersections, blocks, promenade, water.rects,
+                                   blocked)  # fmt: skip
+
+    def fits(footprint, x: int, y: int) -> bool:
+        if water.river and point_near(water.river, (x, y), BANK_MM):
+            return False
+        return (clearance.free(footprint) and walkways.holding((x, y))
+                and not any(solid.circle_hits(cx, cy, r) for cx, cy, r in footprint))  # fmt: skip
+
     def place(kind: str, x: int, y: int, heading: int, *extra: int, key: str = "") -> bool:
         footprint = circles(SHAPES[kind], x, y, heading)
-        if not clearance.free(footprint):
-            return False
-        if any(circle_overlaps_rect(cx, cy, r, b) for cx, cy, r in footprint for b in blocked):
+        if not fits(footprint, x, y):
             return False
         clearance.add(footprint)
         items[key or f"{kind}s"].append([x, y, heading, *extra])
@@ -131,19 +181,17 @@ def plan_furniture(
 
     driveable = [s for s in streets if s["kind"] in DRIVEABLE]
 
-    # Traffic lights at the corners of crossings where three or more roads meet, set in
-    # from each corner along both of its sides, facing the middle.
+    # Traffic lights where three or more roads meet: one in each walkway square at the
+    # corridors' ends, 2.8 m in along both of its sides, facing the middle.
     for crossing in intersections:
         arms = [s for s in driveable if crossing["id"] in (s["from"], s["to"])]
         if crossing["bridge"] or len(arms) < 3:
             continue
-        corners = [tuple(p) for p in crossing["polygon"]]
         cx, cy = crossing["point"]
-        i = TRAFFIC_LIGHT_INSET_MM
-        for k, corner in enumerate(corners):
-            ax, ay = toward(corner, corners[(k + 1) % len(corners)], i)
-            bx, by = toward(corner, corners[k - 1], i)
-            x, y = ax + bx - corner[0], ay + by - corner[1]
+        for square in crossing["sidewalks"]:
+            (px, py), _, (qx, qy), _ = square
+            x = px + (qx - px) * TRAFFIC_LIGHT_INSET_MM // SIDEWALK_MM
+            y = py + (qy - py) * TRAFFIC_LIGHT_INSET_MM // SIDEWALK_MM
             place("traffic_light", x, y, heading_of(cx - x, cy - y))
 
     sides = [(s, left) for s in streets for left in (False, True)]
@@ -236,8 +284,18 @@ def plan_furniture(
             offset = (2 * k - (count - 1)) * BIKE_SPACING_MM // 2
             bikes.append((*side.point(d + offset, depth), s.below(len(PAINTS))))
         heading = side.heading(d)
-        footprint = [c for x, y, _ in bikes for c in circles(SHAPES["bicycle"], x, y, heading)]
-        if _dry(entry, d, bikes[0][:2], water) and clearance.free(footprint):
+        racked = [circles(SHAPES["bicycle"], x, y, heading) for x, y, _ in bikes]
+        footprint = [c for bike in racked for c in bike]
+        # On a curve the bikes of a rack draw together: they must not touch.
+        apart = Clearance()
+        for bike in racked:
+            apart = apart if apart.free(bike) else None
+            if apart is None:
+                break
+            apart.add(bike)
+        placed = zip(racked, bikes, strict=True)
+        if (apart is not None and _dry(entry, d, bikes[0][:2], water)
+                and all(fits(bike, x, y) for bike, (x, y, _) in placed)):  # fmt: skip
             clearance.add(footprint)
             items["bicycles"] += [[x, y, heading, paint] for x, y, paint in bikes]
     return items
@@ -261,7 +319,7 @@ def front_edge(building: dict[str, Any], front: str) -> tuple[tuple[int, int], t
 
 def frame_point(frame: dict[str, Any], x: int, y: int) -> tuple[int, int]:
     """A point of a building's own frame in plan coordinates."""
-    return turn(*frame["origin"], frame["heading"], x, y)
+    return from_frame(tuple(frame["origin"]), frame["heading"], (x, y))
 
 
 def _front_side(streets: list[dict], building: dict[str, Any], a, b, front: str) -> Side | None:

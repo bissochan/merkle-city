@@ -19,7 +19,7 @@ def test_most_cities_have_hills_and_a_flat_centre():
         relief = plan["site"]["relief"]
         hilly += max(map(max, relief["heights"])) > 3_000
         for block in plan["blocks"]:
-            x0, y0, x1, y1 = bbox(block["polygon"])
+            x0, y0, x1, y1 = bbox(block["polygons"][0])
             for x, y in ((x0, y0), (x1, y1), ((x0 + x1) // 2, (y0 + y1) // 2)):
                 assert height_at(relief, x, y) == 0
     assert hilly >= 25
@@ -42,6 +42,6 @@ def test_validator_reports_a_hill_in_the_city():
     assert validate_plan(plan) == []
     relief = plan["site"]["relief"]
     x0, y0 = relief["origin"]
-    bx, by = bbox(plan["blocks"][0]["polygon"])[:2]
+    bx, by = bbox(plan["blocks"][0]["polygons"][0])[:2]
     relief["heights"][(by - y0) // STEP_MM + 2][(bx - x0) // STEP_MM + 2] = 1_000
     assert any("not flat" in problem for problem in validate_plan(plan))

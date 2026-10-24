@@ -13,19 +13,23 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # Regression goldens: a change here means every city changes. Update them only
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
 # (count, first leaf index) -> plan hash. Nine leaves from 0, 1, 3 and 5 give a canal,
-# a seafront, a three-bend river and an inland city.
+# a seafront, a three-bend river and an inland city (the last two on warped grids); from
+# 7, 9 and 10, a radial, a diagonal and an organic layout.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "1bf8dabee7c4dd9204a48da9009d1ee62ca941272a2af9bf7650b82a5209bc49",
-    (9, 0): "56739209603554963c83874396f0e06b25c7aed4b865c43e065f6903f04c35e9",
-    (9, 1): "be18087568de5a9b5cbc7c326626d9510283b4575eb632de9536100874e027ac",
-    (9, 3): "0e2776cb4013c77167120917481c503b10054ad43fa7f80d01116ac729ea12fb",
-    (9, 5): "ef9f9495f99fa86546f0e92fbcb4e99fc78eeae34ea225e3a73ef9950936f770",
+    (1, 0): "dd6bf23412980dbfa63d8723090c0fb1e0e27575d0c14ca687d768420d2efade",
+    (9, 0): "9920d64fb9ebb180aca6e6ebe480edc3a9001781c6ccbfa56fb07a203308d017",
+    (9, 1): "66c7466191b0832ab0c056dc16cecce78133e15168301a56656f0cb31208fbb2",
+    (9, 3): "4aa0bf158b5505e9f276e35557853f64c7fcfb2ef448da70765c9de0f6415fea",
+    (9, 5): "25cc18e2180dfd964ce1ef408c1ec944e79160f3efd73dfb4b714cf9bf608250",
+    (9, 7): "e9622709d0f9c17d8243b1260407ca9742775d10cb6e8fc9ca54b2b25d39316e",
+    (9, 9): "209a48eccbddc9d65ee5eb18519cb7e850646a267cfdddc7c0b5590ac3e2a068",
+    (9, 10): "3d8de514163034bccc95b99d0e27c23cfb84b6b3ccb1cf052f6bc3d5a519e289",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (16, "planner/16")
+    assert (PLAN_VERSION, ALGORITHM) == (17, "planner/17")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
@@ -70,6 +74,6 @@ def test_canonical_json_round_trips():
 
 def test_floats_are_rejected():
     plan = build_plan(leaves(1))
-    plan["blocks"][0]["polygon"][0][0] = 0.5
-    with pytest.raises(TypeError, match=r"blocks\[0\]\.polygon\[0\]\[0\]"):
+    plan["blocks"][0]["polygons"][0][0][0] = 0.5
+    with pytest.raises(TypeError, match=r"blocks\[0\]\.polygons\[0\]\[0\]\[0\]"):
         canonical_json(plan)

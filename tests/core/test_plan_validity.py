@@ -80,3 +80,10 @@ def test_a_fallback_landmark_keeps_its_plaza_trees_out_of_the_river():
     plan = build_plan(dataset(b'\x8b\xa9\x00\xbd"\t\x95\xbb', 1))
     assert plan["water"]["kind"] == "river"
     assert validate_plan(plan) == []
+
+
+def test_traffic_lights_keep_off_the_river_bank():
+    # A warped intersection by the river: its walkway square reaches the bank.
+    plan = build_plan(dataset(b"\x86\x10\xef\x87", 1))
+    assert plan["water"]["kind"] == "river"
+    assert validate_plan(plan) == []

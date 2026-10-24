@@ -17,6 +17,9 @@ TERRAIN = (("inland", 30), ("river", 35), ("canal", 15), ("seafront", 20))
 FOG_CHANCE = (1, 6)
 VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
 """The corner of the slab the camera looks from."""
+LAYOUTS = (("grid", 30), ("warped", 18), ("diagonal", 18), ("radial", 17), ("organic", 17))
+"""Street layouts (core/layouts.py); canals and seafronts keep to the grid."""
+FREE_LAYOUT_TERRAINS = ("inland", "river")
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,
 # balconies), roof, trim (window frames, cornices: light then dark).
@@ -80,6 +83,7 @@ def palette(name: str) -> dict[str, Any]:
 
 def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
     atmosphere = Stream(root, "atmosphere")
+    terrain = _pick(Stream(terrain_seed, "terrain"), TERRAIN)
     return {
         "time_of_day": _pick(atmosphere.fork("time_of_day"), TIME_OF_DAY),
         "season": _pick(atmosphere.fork("season"), SEASON),
@@ -87,5 +91,8 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
         "architecture": _pick(atmosphere.fork("architecture"), ARCHITECTURE),
         "palette": palette(_pick(atmosphere.fork("palette"), PALETTE_WEIGHTS)),
         "view": _pick(atmosphere.fork("view"), VIEW),
-        "terrain": _pick(Stream(terrain_seed, "terrain"), TERRAIN),
+        "terrain": terrain,
+        "layout": _pick(Stream(terrain_seed, "layout"), LAYOUTS)
+        if terrain in FREE_LAYOUT_TERRAINS
+        else "grid",
     }

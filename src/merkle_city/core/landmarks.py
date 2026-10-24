@@ -18,7 +18,7 @@ from typing import Any
 from merkle_city.core.geometry import Rect, overlaps
 from merkle_city.core.greenery import tree
 from merkle_city.core.layout import Block
-from merkle_city.core.river import BANK_MM, rect_near
+from merkle_city.core.river import BANK_MM, polygon_near, rect_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import Water, pier
 
@@ -56,20 +56,32 @@ def _pick(stream: Stream, table) -> str:
     return table[stream.weighted_index([w for _, w in table])][0]
 
 
-def choose_major(root: bytes, blocks: list[Block], water: Water,
-                 scale: int = 0) -> dict[str, Any] | None:  # fmt: skip
-    """The major landmark and its block, decided before blocks are planned."""
+def choose_major(
+    root: bytes, blocks: list[Block], water: Water, scale: int = 0,
+    sites: dict[int, tuple[Rect, list]] | None = None,
+) -> dict[str, Any] | None:  # fmt: skip
+    """The major landmark and its block, decided before blocks are planned. `sites` gives
+    each block's landmark rectangle and its polygons when it is not its cell's square."""
     stream = Stream(root, "landmarks")
-    dry = [b for b in blocks if not (water.river and rect_near(water.river, b.rect, BANK_MM))]
+
+    def wet(b: Block) -> bool:
+        if not water.river:
+            return False
+        if sites is None:
+            return rect_near(water.river, b.rect, BANK_MM)
+        return any(polygon_near(water.river, part, BANK_MM) for part in sites[b.index][1])
+
+    dry = [b for b in blocks if not wet(b)]
     chance = (1, 1) if scale >= BIG_CITY_SCALE else MAJOR_CHANCE
     if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*chance):
         return None
-    return _major(stream, dry[0])
+    return _major(stream, dry[0], sites)
 
 
-def _major(stream: Stream, block: Block) -> dict[str, Any]:
+def _major(stream: Stream, block: Block, sites=None) -> dict[str, Any]:
     kind = _pick(stream.fork("major-kind"), MAJOR)
-    return {"id": "lm_major", "kind": kind, "block": block.index, "rect": list(block.rect),
+    rect = sites[block.index][0] if sites else block.rect
+    return {"id": "lm_major", "kind": kind, "block": block.index, "rect": list(rect),
             "height": stream.fork("major-height").between(*HEIGHT_MM[kind])}  # fmt: skip
 
 
@@ -136,6 +148,6 @@ def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bo
     return landmarks
 
 
-def fallback_major(root: bytes, blocks: list[Block]) -> dict[str, Any]:
+def fallback_major(root: bytes, blocks: list[Block], sites=None) -> dict[str, Any]:
     """When nothing else could be placed, the first block carries a major landmark."""
-    return _major(Stream(root, "landmarks-fallback"), blocks[0])
+    return _major(Stream(root, "landmarks-fallback"), blocks[0], sites)

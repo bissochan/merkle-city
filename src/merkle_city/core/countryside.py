@@ -13,7 +13,7 @@ from typing import Any
 
 from merkle_city.core.geometry import Rect, intersection, overlaps
 from merkle_city.core.greenery import scatter
-from merkle_city.core.poly import bbox
+from merkle_city.core.poly import bbox, polygons_overlap, rect_polygon
 from merkle_city.core.props import plan_lane
 from merkle_city.core.river import BANK_MM, crossings, rect_near
 from merkle_city.core.rng import Stream
@@ -52,16 +52,19 @@ COUNTRY_ROAD_MM = 8_000
 COUNTRY_CARRIAGEWAY_MM = 6_000
 COUNTRY_LANES_MM = (-1_500, 1_500)
 COUNTRY_ROADS = (1, 2)
+EDGE_REACH_MM = 12_000
+"""Intersections this close to the city's edge may send a road out."""
 """Roads leaving the city on each side that does not face the sea."""
 MAX_BRIDGE_MM = 32_000
 """A road that would run along the river for longer than this is not built."""
 
 
 def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect], water: Water,
-                       terrain_seed: bytes) -> list[dict[str, Any]]:  # fmt: skip
-    """Roads from the outer intersections of the street grid straight out to the slab's
-    edge, one or two on every side that does not face the sea, each continuing a street
-    line. They bridge the river and the canal where they cross them."""
+                       terrain_seed: bytes, city=()) -> list[dict[str, Any]]:  # fmt: skip
+    """Roads from the outer intersections of the street network straight out to the slab's
+    edge, one or two on every side that does not face the sea, each from the middle of an
+    intersection near the city's edge and clear of the city's other pieces (`city`).
+    They bridge the river and the canal where they cross them."""
     stream = Stream(terrain_seed, "country-roads")
     half = COUNTRY_ROAD_MM // 2
     roads = []
@@ -77,16 +80,17 @@ def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect]
         }[side]
         index = {"north": 3, "south": 1, "east": 2, "west": 0}[side]
         corners = [x for x in intersections
-                   if bbox(x["polygon"])[index] == edge and not x["bridge"]]  # fmt: skip
+                   if abs(bbox(x["polygon"])[index] - edge) <= EDGE_REACH_MM
+                   and not x["bridge"]]  # fmt: skip
         s = stream.fork(side)
         wanted = s.fork("count").between(*COUNTRY_ROADS)
         for corner in s.fork("order").shuffled(corners):
             if sum(1 for r in roads if r["side"] == side) == wanted:
                 break
-            x0, y0, x1, y1 = bbox(corner["polygon"])
-            centre = (y0 + y1) // 2 if along_x else (x0 + x1) // 2
+            start = bbox(corner["polygon"])[index]
+            centre = corner["point"][1] if along_x else corner["point"][0]
             far = {"north": site[3], "south": site[1], "east": site[2], "west": site[0]}[side]
-            low, high = min(edge, far), max(edge, far)
+            low, high = min(start, far), max(start, far)
             if high - low < 4_000:
                 continue
             rect = (low, centre - half, high, centre + half) if along_x else (
@@ -100,6 +104,8 @@ def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect]
                     a, b = (cut[0], cut[2]) if along_x else (cut[1], cut[3])
                     bridges.append([a - 3_000, b + 3_000])
             if water.promenade and overlaps(rect, water.promenade):
+                continue
+            if any(polygons_overlap(rect_polygon(rect), piece) for piece in city):
                 continue
             vehicles = []
             for lane, offset in enumerate(COUNTRY_LANES_MM):

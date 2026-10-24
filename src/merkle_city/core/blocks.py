@@ -6,14 +6,22 @@ block seed picks the template, the lots' uses, the buildings, and the wall
 colours, which are distinct within a block.
 """
 
+from dataclasses import replace
 from typing import Any
 
 from merkle_city.core.buildings import CIVIC, CIVIC_CHANCE, plan_building
 from merkle_city.core.geometry import Rect, area
 from merkle_city.core.greenery import bush, scatter, tree
 from merkle_city.core.layout import Block
-from merkle_city.core.poly import rect_polygon
-from merkle_city.core.river import BANK_MM, River, point_near, rect_near
+from merkle_city.core.lots import fit, inscribed_rect, subdivide
+from merkle_city.core.poly import (
+    area2,
+    bbox,
+    contains_point,
+    rect_polygon,
+    segment_point_within,
+)
+from merkle_city.core.river import BANK_MM, River, point_near, polygon_near, rect_near
 from merkle_city.core.rng import Stream
 
 UNIT_MM = 4_000
@@ -43,6 +51,7 @@ CIVIC_MIN_LOT_MM2 = 500_000_000
 """Chance that a lot of a template with three or more lots is a small garden instead."""
 PATH_MM = 3_000
 POND_CHANCE = (1, 2)
+MIN_POND_MM = 4_000
 
 
 def _rect(block: Rect, cells: tuple[int, int, int, int], transpose: bool) -> Rect:
@@ -73,9 +82,13 @@ def plan_park(block: Block, stream: Stream) -> tuple[dict[str, Any], list, list]
     if stream.fork("pond").chance(*POND_CHANCE):
         q = quadrants[order[0]]
         pond = (q[0] + 4_000, q[1] + 4_000, q[2] - 4_000, q[3] - 4_000)
+        if min(pond[2] - pond[0], pond[3] - pond[1]) < MIN_POND_MM:
+            pond = None  # a small park on a polygonal block has no room for it
     q = quadrants[order[1]]
     beds = [(q[0] + 3_000, q[1] + 3_000, q[0] + 9_000, q[1] + 6_000),
             (q[2] - 9_000, q[3] - 6_000, q[2] - 3_000, q[3] - 3_000)]  # fmt: skip
+    if q[2] - q[0] < 18_000 or q[3] - q[1] < 12_000:
+        beds = beds[:1] if q[2] - q[0] >= 12_000 and q[3] - q[1] >= 9_000 else []
     avoid = paths + beds + ([pond] if pond else [])
     grown = [(r[0] - 1_500, r[1] - 1_500, r[2] + 1_500, r[3] + 1_500) for r in avoid]
     plants = []
@@ -93,10 +106,17 @@ def plan_park(block: Block, stream: Stream) -> tuple[dict[str, Any], list, list]
 
 
 def plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
-               river: River | None = None, scale: int = 0) -> dict[str, Any]:  # fmt: skip
+               river: River | None = None, scale: int = 0,
+               parts: list | None = None) -> dict[str, Any]:  # fmt: skip
     """The block's plan entry plus the plants and benches it adds to the city. Nothing is
-    planted, seated or built on the river or its banks."""
-    entry, plants, benches = _plan_block(block, architecture, palette, landmark, river, scale)
+    planted, seated or built on the river or its banks. `parts` are the block's polygons
+    on a layout other than the grid; a grid block is its cell's square."""
+    if parts is None:
+        entry, plants, benches = _plan_block(block, architecture, palette, landmark, river,
+                                             scale)  # fmt: skip
+    else:
+        entry, plants, benches = _plan_polygon_block(block, parts, architecture, palette,
+                                                     landmark, river, scale)  # fmt: skip
     if river:
         plants = [p for p in plants if not point_near(river, (p[0], p[1]), BANK_MM)]
         benches = [b for b in benches if not point_near(river, (b[0], b[1]), BANK_MM)]
@@ -117,7 +137,7 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
         "seed": block.seed.hex(),
         "cell": list(block.cell),
         "ring": block.ring,
-        "polygon": [list(p) for p in rect_polygon(block.rect)],
+        "polygons": [[list(p) for p in rect_polygon(block.rect)]],
     }
     if landmark:
         return {**entry, "kind": "landmark", "lots": []}, [], []
@@ -198,3 +218,91 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
                                     ((x0 + x1) // 2, y1 - 4_000))):  # fmt: skip
             plants.append(tree(f.fork(str(k)), x, y))
     return {**entry, "kind": "buildings", "template": template, "lots": lots}, plants, benches
+
+
+LOT_AREA_MM2 = (1_800_000_000, 1_200_000_000)
+"""Largest lot cut on a polygonal block, on the centre block and further out."""
+MIN_LOT_MM2 = 150_000_000
+MIN_FRONT_MM = 8_000
+
+
+def largest(parts: list) -> tuple:
+    return max(parts, key=lambda p: (area2(p), p))
+
+
+def scatter_inside(polygon, spacing: int, keep, inset: int, stream: Stream, bushes):
+    """`scatter` over the polygon's bounding box, keeping what lies at least `inset`
+    inside the polygon."""
+    edges = list(zip(polygon, list(polygon[1:]) + [polygon[0]], strict=True))
+    kept = []
+    for plant in scatter(bbox(polygon), spacing, keep, 0, stream, [], bushes):
+        point = (plant[0], plant[1])
+        if contains_point(polygon, point, strict=True) and not any(
+            segment_point_within(a, b, point, inset) for a, b in edges
+        ):
+            kept.append(plant)
+    return kept
+
+
+def _wet_polygon(river: River | None, polygon) -> bool:
+    return bool(river) and polygon_near(river, polygon, BANK_MM)
+
+
+def _plan_polygon_block(block: Block, parts: list, architecture: str, palette: dict[str, Any],
+                        landmark: bool, river: River | None, scale: int):  # fmt: skip
+    """A block of any outline: lots cut from its parts, each with a building in its own
+    frame, or a park or a landmark on the largest rectangle that fits."""
+    stream = Stream(block.seed, "block")
+    entry: dict[str, Any] = {
+        "index": block.index,
+        "leaves": [block.leaf_start, block.leaf_end],
+        "complete": block.complete,
+        "seed": block.seed.hex(),
+        "cell": list(block.cell),
+        "ring": block.ring,
+        "polygons": [[list(p) for p in part] for part in parts],
+    }
+    if landmark:
+        return {**entry, "kind": "landmark", "lots": []}, [], []
+    all_wet = all(_wet_polygon(river, part) for part in parts)
+    park_chance = (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
+        rect = inscribed_rect(largest(parts))
+        park, plants, benches = plan_park(replace(block, rect=rect), stream.fork("park-layout"))
+        if park["pond"] and _wet(river, park["pond"]):
+            park["pond"] = None
+        return {**entry, "kind": "park", "park": park, "lots": []}, plants, benches
+
+    pieces = []
+    for k, part in enumerate(parts):
+        lots = subdivide(part, stream.fork(f"lots{k}"), LOT_AREA_MM2[min(block.ring, 1)],
+                         MIN_LOT_MM2, MIN_FRONT_MM)  # fmt: skip
+        pieces += [(lot, part) for lot in lots]
+    fits = [None if _wet_polygon(river, lot) else fit(lot, part) for lot, part in pieces]
+    colours = stream.fork("colours").shuffled(range(len(palette["walls"])))
+    civic_stream = stream.fork("civic")
+    civic_lot, civic_kind = None, None
+    larger = [k for k, f in enumerate(fits) if f and area(f[1]) >= CIVIC_MIN_LOT_MM2]
+    if larger and civic_stream.chance(*CIVIC_CHANCE):
+        civic_lot = civic_stream.choice(larger)
+        civic_kind = CIVIC[civic_stream.weighted_index([w for _, w in CIVIC])][0]
+    gardens = stream.fork("gardens")
+    lots, plants, benches = [], [], []
+    for k, ((polygon, _), found) in enumerate(zip(pieces, fits, strict=True)):
+        lot_id = f"b{block.index}_l{k}"
+        pocket = len(pieces) >= 3 and gardens.chance(*POCKET_GARDEN) and k < len(pieces) - 1
+        pocket = pocket and k != civic_lot
+        shape = [list(p) for p in polygon]
+        if found is None or pocket:
+            # A riverside lawn, a pocket garden, or a lot no building fits.
+            lots.append({"id": lot_id, "use": "garden", "polygon": shape})
+            plants += scatter_inside(polygon, 5_000, (1, 2), 1_800, gardens.fork(lot_id), (2, 3))
+            continue
+        frame, rect, fronts = found
+        colour = colours[k % len(colours)]
+        building = plan_building(rect, lot_id, None, block.ring, colour, architecture, palette,
+                                 stream, scale, civic_kind if k == civic_lot else None,
+                                 fronts, area2(polygon) // 2)  # fmt: skip
+        building["frame"] = frame
+        lots.append({"id": lot_id, "use": "build", "polygon": shape, "building": building})
+    return {**entry, "kind": "buildings", "template": None, "lots": lots}, plants, benches

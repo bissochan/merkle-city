@@ -7,21 +7,19 @@ exact integer arithmetic.
 
 from typing import Any
 
-from merkle_city.core.clearance import SHAPES, Clearance, circle_overlaps_rect, circles, turn
-from merkle_city.core.furniture import WALKS, obstacles
+from merkle_city.core.clearance import SHAPES, Clearance, circle_overlaps_rect, circles
+from merkle_city.core.furniture import WALKS, Shapes, obstacles, strips
 from merkle_city.core.geometry import Rect, contains
-from merkle_city.core.layout import STREET_MM
+from merkle_city.core.lots import from_frame
 from merkle_city.core.poly import (
     Polygon,
     area2,
     bbox,
-    circle_overlaps_polygon,
     contains_point,
+    length,
     polygon_within,
     polygons_overlap,
     rect_polygon,
-    strip_polygon,
-    toward,
 )
 from merkle_city.core.props import vehicle_circles, vehicle_corners
 from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, STEP_MM, flat_grid
@@ -45,48 +43,15 @@ def _poly(points) -> Polygon:
     return tuple(tuple(p) for p in points)
 
 
-class Shapes:
-    """Polygons with their bounding boxes, for quick point and overlap tests."""
-
-    def __init__(self, polygons) -> None:
-        self.items = [(bbox(p), p) for p in polygons]
-
-    def holding(self, point, strict: bool = False) -> bool:
-        x, y = point
-        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and contains_point(p, point, strict)
-                   for b, p in self.items)  # fmt: skip
-
-    def circle_hits(self, x: int, y: int, r: int) -> bool:
-        return any(b[0] - r < x < b[2] + r and b[1] - r < y < b[3] + r
-                   and circle_overlaps_polygon(x, y, r, p) for b, p in self.items)  # fmt: skip
-
-
-def strips(entry: dict[str, Any], profiles: dict[str, list]) -> list[tuple[str, Polygon]]:
-    """The corridor's cross-section as (surface, polygon) strips, from its right edge."""
-    points = _poly(entry["points"])
-    result = []
-    low = -STREET_MM // 2
-    for surface, width in profiles[entry["kind"]]:
-        result.append((surface, strip_polygon(points, low, low + width)))
-        low += width
-    return result
-
-
 def tier_polygon(building: dict[str, Any], rect) -> Polygon:
     """A rectangle of the building's own frame as a polygon of the plan."""
-    ox, oy = building["frame"]["origin"]
+    origin = tuple(building["frame"]["origin"])
     heading = building["frame"]["heading"]
-    return tuple(turn(ox, oy, heading, x, y) for x, y in rect_polygon(tuple(rect)))
+    return tuple(from_frame(origin, heading, p) for p in rect_polygon(tuple(rect)))
 
 
-def corner_squares(polygon: Polygon, side: int) -> list[Polygon]:
-    """The walkway squares at the corners of an intersection, `side` mm along each edge."""
-    squares = []
-    for k, corner in enumerate(polygon):
-        a = toward(corner, polygon[(k + 1) % len(polygon)], side)
-        b = toward(corner, polygon[k - 1], side)
-        squares.append((corner, a, (a[0] + b[0] - corner[0], a[1] + b[1] - corner[1]), b))
-    return squares
+def _perimeter(poly: Polygon) -> int:
+    return sum(length(a, b) for a, b in zip(poly, poly[1:] + poly[:1], strict=True))
 
 
 def _river(plan: dict[str, Any]) -> River | None:
@@ -124,7 +89,7 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     profiles = plan["grid"]["profiles"]
     streets = [_poly(s["polygon"]) for s in plan["streets"]]
     crossings = [_poly(x["polygon"]) for x in plan["intersections"]]
-    blocks = [_poly(b["polygon"]) for b in plan["blocks"]]
+    blocks = [_poly(p) for b in plan["blocks"] for p in b["polygons"]]
     site = tuple(plan["site"]["rect"])
     site_polygon = rect_polygon(site)
     river = _river(plan)
@@ -134,6 +99,7 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     tiles = streets + crossings + blocks
     tiles += [rect_polygon(r) for key in ("water", "promenade", "fill")
               for r in _rects(plan["site"][key])]  # fmt: skip
+    tiles += [_poly(a) for a in plan["site"]["apron"]]
     if any(not polygon_within(site_polygon, tile) for tile in tiles):
         problems.append("a ground piece leaves the site")
     if sum(map(area2, tiles)) != area2(site_polygon) or any(
@@ -148,14 +114,20 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     if not plan["landmarks"]:
         problems.append("the city has no landmark")
     solid: list[Polygon] = []
-    for block, outline in zip(plan["blocks"], blocks, strict=True):
+    for block in plan["blocks"]:
         if block["kind"] == "landmark" and block["index"] not in landmark_blocks:
             problems.append(f"block {block['index']} is a landmark block without a landmark")
+        parts = [_poly(p) for p in block["polygons"]]
         lots = [_poly(lot["polygon"]) for lot in block["lots"]]
-        if block["kind"] == "buildings" and sum(map(area2, lots)) != area2(outline):
+        # Lots cut from a polygonal block may leave slivers under a millimetre wide.
+        missing = sum(map(area2, parts)) - sum(map(area2, lots))
+        slack = 2 * sum(map(_perimeter, parts)) if len(parts) > 1 or len(parts[0]) != 4 else 0
+        if block["kind"] == "buildings" and not 0 <= missing <= slack:
             problems.append(f"block {block['index']}: lots do not tile the block")
+        if any(polygons_overlap(a, b) for i, a in enumerate(lots) for b in lots[:i]):
+            problems.append(f"block {block['index']}: lots overlap")
         for lot, lot_polygon in zip(block["lots"], lots, strict=True):
-            if not polygon_within(outline, lot_polygon):
+            if not any(polygon_within(part, lot_polygon) for part in parts):
                 problems.append(f"{lot['id']} leaves its block")
             if lot["use"] != "build":
                 continue
@@ -237,8 +209,8 @@ def _countryside(plan: dict[str, Any]) -> list[str]:
     problems: list[str] = []
     site = tuple(plan["site"]["rect"])
     country = plan["countryside"]
-    city = [_poly(item["polygon"]) for key in ("streets", "intersections", "blocks")
-            for item in plan[key]]  # fmt: skip
+    city = [_poly(item["polygon"]) for key in ("streets", "intersections") for item in plan[key]]
+    city += [_poly(p) for b in plan["blocks"] for p in b["polygons"]]
     city += [rect_polygon(tuple(lm["rect"])) for lm in plan["landmarks"] if lm["block"] is None]
     railway = country["railway"]
     rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
@@ -299,8 +271,9 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     problems = []
     if any(not 0 <= h <= MAX_HEIGHT_MM for row in heights for h in row):
         problems.append("a relief height is out of range")
-    flat = [bbox(item["polygon"]) for key in ("streets", "intersections", "blocks")
-            for item in plan[key]]  # fmt: skip
+    flat = [bbox(item["polygon"]) for key in ("streets", "intersections") for item in plan[key]]
+    flat += [bbox(p) for b in plan["blocks"] for p in b["polygons"]]
+    flat += [bbox(a) for a in plan["site"]["apron"]]
     flat += _rects(plan["site"]["water"]) + _rects(plan["site"]["promenade"])
     flat += [tuple(lm["rect"]) for lm in plan["landmarks"]]
     flat += _rects(plan["water_life"]["jetties"])
@@ -334,7 +307,7 @@ def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> l
     site = tuple(plan["site"]["rect"])
     piers = _rects(life["jetties"])
     piers += [tuple(lm["rect"]) for lm in plan["landmarks"] if lm["kind"] == "lighthouse"]
-    blocks = [_poly(b["polygon"]) for b in plan["blocks"]]
+    blocks = [_poly(p) for b in plan["blocks"] for p in b["polygons"]]
     ground = [_poly(s["polygon"]) for s in plan["streets"]]
     ground += [_poly(x["polygon"]) for x in plan["intersections"]] + blocks
     for jetty in life["jetties"]:
@@ -378,10 +351,9 @@ def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> l
 
     walks = [r for cs in cross_sections for surface, r in cs if surface in WALKS]
     walks += [rect_polygon(r) for r in _rects(plan["site"]["promenade"])]
-    sidewalk = plan["grid"]["sidewalk"]
     for crossing in plan["intersections"]:
         if not crossing["bridge"]:
-            walks += corner_squares(_poly(crossing["polygon"]), sidewalk)
+            walks += [_poly(square) for square in crossing["sidewalks"]]
     walkways = Shapes(walks)
     roads = [r for cs in cross_sections for surface, r in cs if surface == "road"]
     solid = Shapes(roads + [rect_polygon(r) for r in piers + _rects(plan["site"]["water"])]

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any
 
-from merkle_city.core.blocks import plan_block
+from merkle_city.core.blocks import largest, plan_block, scatter_inside
 from merkle_city.core.countryside import plan_country_roads, plan_farmland, plan_railway
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
@@ -24,8 +24,11 @@ from merkle_city.core.layout import (
     city_scale,
     group_size,
 )
+from merkle_city.core.layouts import plan_layout
+from merkle_city.core.lots import inscribed_rect
 from merkle_city.core.merkle import merkle_root
-from merkle_city.core.poly import bbox
+from merkle_city.core.network import build_network, city_network
+from merkle_city.core.poly import area2, bbox
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
@@ -35,9 +38,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 16
+PLAN_VERSION = 17
 """Schema of the JSON document."""
-ALGORITHM = "planner/16"
+ALGORITHM = "planner/17"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -121,10 +124,10 @@ def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
             "promenade": [list(p) for p in promenade], "fill": [list(p) for p in fill]}  # fmt: skip
 
 
-def _meadow(fill, landmarks, water: Water, terrain_seed: bytes,
-            keep_clear: list[Rect]) -> list[list[int]]:  # fmt: skip
+def _meadow(fill, landmarks, water: Water, terrain_seed: bytes, keep_clear: list[Rect],
+            apron=()) -> list[list[int]]:  # fmt: skip
     """Countryside trees and bushes, clear of landmarks, the railway, farmland and woods,
-    and the river's banks."""
+    and the river's banks; and on the grass between a city and its bounding box."""
     meadow = Stream(terrain_seed, "meadow")
     m = 3_000
     rects = [lm["rect"] for lm in landmarks] + list(keep_clear)
@@ -136,7 +139,68 @@ def _meadow(fill, landmarks, water: Water, terrain_seed: bytes,
                              MEADOW_BUSHES):  # fmt: skip
             if not (water.river and point_near(water.river, (plant[0], plant[1]), BANK_MM)):
                 plants.append(plant)
+    for k, piece in enumerate(apron):
+        stream = meadow.fork(f"apron{k}")
+        for plant in scatter_inside(piece, MEADOW_SPACING_MM, MEADOW_KEEP, 1_500, stream,
+                                    MEADOW_BUSHES):  # fmt: skip
+            x, y = plant[0], plant[1]
+            if any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in avoid):
+                continue
+            if not (water.river and point_near(water.river, (x, y), BANK_MM)):
+                plants.append(plant)
     return plants
+
+
+def city_apron(pieces: list, box: Rect) -> list[tuple]:
+    """The parts of the box outside the city: between the city's outline (the edges of
+    its pieces that no other piece shares) and the box, as counter-clockwise polygons."""
+    edges = {(p, q) for piece in pieces for p, q in zip(piece, piece[1:] + piece[:1], strict=True)}
+    after = {p: q for p, q in edges if (q, p) not in edges}
+    outline, seen = None, set()
+    for start in sorted(after):
+        if start in seen:
+            continue
+        ring, p = [], start
+        while p not in seen:
+            seen.add(p)
+            ring.append(p)
+            p = after[p]
+        if outline is None or area2(ring) > area2(outline):
+            outline = ring
+    x0, y0, x1, y1 = box
+    perimeter = 2 * (x1 - x0) + 2 * (y1 - y0)
+
+    def place(p):
+        """Distance counter-clockwise along the box from its south-west corner, or None."""
+        x, y = p
+        if y == y0:
+            return x - x0
+        if x == x1:
+            return (x1 - x0) + (y - y0)
+        if y == y1:
+            return (x1 - x0) + (y1 - y0) + (x1 - x)
+        if x == x0:
+            return 2 * (x1 - x0) + (y1 - y0) + (y1 - y)
+        return None
+
+    corners = [((x0, y0), 0), ((x1, y0), x1 - x0), ((x1, y1), (x1 - x0) + (y1 - y0)),
+               ((x0, y1), 2 * (x1 - x0) + (y1 - y0))]  # fmt: skip
+    touching = [k for k, p in enumerate(outline) if place(p) is not None]
+    found = []
+    for n, k in enumerate(touching):
+        m = touching[(n + 1) % len(touching)]
+        chain = outline[k : m + 1] if m > k else outline[k:] + outline[: m + 1]
+        a, b = place(chain[0]), place(chain[-1])
+        span = (b - a) % perimeter
+        if span == 0 and len(touching) == 1:
+            span = perimeter
+        # Back along the box from the chain's start to its end, then back along the chain.
+        between = sorted(((at - a) % perimeter, c) for c, at in corners
+                         if 0 < (at - a) % perimeter < span)  # fmt: skip
+        polygon = tuple([chain[0], *(c for _, c in between), *chain[::-1][:-1]])
+        if len(polygon) >= 3 and area2(polygon) > 0:
+            found.append(polygon)
+    return found
 
 
 ROOT_LEAF_DOMAIN = b"merkle-city/root-leaf/v1"
@@ -165,17 +229,28 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     city = blocks(leaves)
     scale = city_scale(group_size(len(leaves)))
 
-    streets = plan_streets([b.cell for b in city], {b.cell: b.ring for b in city}, water,
-                           terrain_seed, scale)  # fmt: skip
+    grid = traits["layout"] == "grid"
+    network = city_network(build_network(plan_layout(traits["layout"], terrain_seed)),
+                           [b.cell for b in city])  # fmt: skip
+    streets = plan_streets(network, {b.cell: b.ring for b in city}, water, terrain_seed, scale)
     plants, benches = list(streets["plants"]), list(streets["benches"])
-    # The grid's streets, intersections and blocks are rectangles: the countryside is the
-    # slab minus them.
-    ground = [bbox(s["polygon"]) for s in streets["streets"]]
-    ground += [bbox(x["polygon"]) for x in streets["intersections"]]
-    ground += [b.rect for b in city]
+    pieces = [tuple(map(tuple, s["polygon"])) for s in streets["streets"]]
+    pieces += [tuple(map(tuple, x["polygon"])) for x in streets["intersections"]]
+    pieces += [part for b in city for part in network.faces[b.cell]]
+    if grid:
+        # The grid's streets, intersections and blocks are rectangles: the countryside is
+        # the slab minus them.
+        ground = [bbox(p) for p in pieces]
+        apron = []
+    else:
+        # Any other city is cut out of its bounding box, and grass fills the rest of it.
+        box = bbox([p for piece in pieces for p in piece])
+        ground = [box]
+        apron = city_apron(pieces, box)
     site = _site(ground, water)
+    site["apron"] = [[list(p) for p in a] for a in apron]
     country_roads = plan_country_roads(tuple(site["rect"]), streets["intersections"], ground,
-                                       water, terrain_seed)  # fmt: skip
+                                       water, terrain_seed, pieces)  # fmt: skip
     roads = [tuple(r["rect"]) for r in country_roads]
     railway = plan_railway(tuple(site["rect"]), ground, water, terrain_seed, roads)
     if railway:
@@ -192,10 +267,14 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     farms = [tuple(r[:4]) for k in ("fields", "orchards", "woods") for r in farmland[k]]
 
     # Landmarks: a major one on a block, countryside ones, and always at least one.
-    major = choose_major(root, city, water, scale)
+    sites = None
+    if not grid:
+        sites = {b.index: (inscribed_rect(largest(network.faces[b.cell]), square=True),
+                           network.faces[b.cell]) for b in city}  # fmt: skip
+    major = choose_major(root, city, water, scale, sites)
     landmarks = choose_minor(root, site["fill"], water, major is not None, scale, rails + farms)
     if major is None and not landmarks:
-        major = fallback_major(root, city)
+        major = fallback_major(root, city, sites)
     if major:
         landmarks.insert(0, major)
         dressing_plants, dressing_benches = plaza_dressing(major, Stream(root, "plaza"))
@@ -211,13 +290,19 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     for block in city:
         is_landmark = major is not None and block.index == major["block"]
         entry, block_plants, block_benches = plan_block(
-            block, traits["architecture"], traits["palette"], is_landmark, water.river, scale
+            block,
+            traits["architecture"],
+            traits["palette"],
+            is_landmark,
+            water.river,
+            scale,
+            None if grid else network.faces[block.cell],
         )
         entries.append(entry)
         plants += block_plants
         benches += block_benches
     plants += farmland["plants"]
-    plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms)
+    plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms, apron)
 
     # Water life first (its jetties block the promenade), then street furniture, all
     # clear of lamps, plants, benches and each other.
