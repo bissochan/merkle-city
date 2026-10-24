@@ -88,6 +88,8 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
         problems.append("the ground pieces do not tile the site")
 
     roads = [tuple(s["rect"]) for s in plan["streets"] if s["kind"] in DRIVEABLE]
+    country_roads = [tuple(r["rect"]) for r in plan["countryside"]["roads"]]
+    roads += country_roads
     junctions = [c for c in crossings if any(touches(c, r) for r in roads)]
     if not _connected(roads + junctions):
         problems.append("the street network is not connected")
@@ -138,6 +140,7 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
 
     cross_sections = [strips(s, profiles) for s in plan["streets"]]
     drive = [r for cs in cross_sections for surface, r in cs if surface == "road"]
+    drive += [country_carriageway(r) for r in plan["countryside"]["roads"]]
     for vehicle in plan["vehicles"]["items"]:
         footprint = vehicle_footprint(vehicle)
         if not any(contains(road, footprint) for road in drive):
@@ -174,6 +177,14 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     return problems
 
 
+def country_carriageway(road: dict[str, Any]) -> Rect:
+    """The 6 m carriageway down the middle of an 8 m country road."""
+    x0, y0, x1, y1 = road["rect"]
+    if road["axis"] == "x":
+        return (x0, y0 + 1_000, x1, y1 - 1_000)
+    return (x0 + 1_000, y0, x1 - 1_000, y1)
+
+
 def _countryside(plan: dict[str, Any]) -> list[str]:
     """The railway, farmland and the port stay off the city and the landmarks, inside the
     slab, and keep plants out of the tracks, fields and orchards."""
@@ -197,10 +208,16 @@ def _countryside(plan: dict[str, Any]) -> list[str]:
     for rect in plots + woods:
         if not any(contains(f, rect) for f in fill):
             problems.append(f"farmland {list(rect)} is not on the countryside")
-    pieces = plots + woods + rails[:1]
+    pieces = plots + woods + ([tuple(railway["rect"])] if railway else [])
+    roads = [tuple(r["rect"]) for r in country["roads"]]
+    for road in roads:
+        if not contains(site, road) or any(overlaps(road, c) for c in city + landmarks):
+            problems.append(f"country road {list(road)} leaves the site or crosses the city")
+        if any(overlaps(road, piece) for piece in plots + woods + rails[1:]):
+            problems.append(f"country road {list(road)} crosses farmland or the station")
     if any(overlaps(a, b) for i, a in enumerate(pieces) for b in pieces[i + 1 :]):
         problems.append("farmland, woods or the railway overlap")
-    bare = rails + plots
+    bare = rails + plots + roads
     for x, y, *_ in plan["plants"]["items"]:
         if any(contains(r, (x, y, x, y)) for r in bare):
             problems.append(f"plant at {x}, {y} stands on the railway or farmland")
@@ -235,6 +252,7 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     flat += _rects(plan["water_life"]["jetties"])
     country = plan["countryside"]
     railway = country["railway"]
+    flat += [tuple(r["rect"]) for r in country["roads"]]
     flat += [tuple(railway[k]) for k in ("rect", "station", "platform")
              if railway and railway[k]]  # fmt: skip
     flat += [tuple(r[:4]) for r in country["fields"] + country["orchards"]]
@@ -276,6 +294,7 @@ def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> l
     decks += [tuple(s["rect"]) for s in plan["streets"] if s["bridges"]]
     decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks] + piers
     railway = plan["countryside"]["railway"]
+    decks += [tuple(r["rect"]) for r in plan["countryside"]["roads"] if r["bridges"]]
     if railway and railway["bridges"]:
         decks.append(tuple(railway["rect"]))
     if life["port"]:

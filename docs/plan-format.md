@@ -1,4 +1,4 @@
-# City plan format (plan_version 14, planner/14)
+# City plan format (plan_version 15, planner/15)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -334,6 +334,14 @@ piers and jetties.
 
 `countryside`, from the terrain seed:
 
+- `roads`: country roads from the street grid out to the slab's edge, 1–2 on
+  every side that does not face the sea, each continuing a street line from one
+  of the outer intersections (not a bridge). A road is 8 m wide (a 6 m
+  carriageway between gravel shoulders), flat, `{side, axis, rect, bridges}`;
+  it bridges the river and the canal (a road that would run along the river for
+  more than 32 m is dropped) and crosses the railway on a level crossing. Its
+  traffic joins `vehicles.items`, as on the city streets, clear of bridges and of
+  the level crossing; the station keeps off the roads.
 - `railway` (3 cities in 4, when the border has room): two tracks on an 8 m bed
   along one side of the city that does not face the sea, from edge to edge of the
   slab, stopping at the promenade. From the city's outer ground edge: 1 m of
@@ -442,7 +450,9 @@ carriageway; plants stand on the site, clear of buildings, water, the river and
 carriageways; furniture stands on a walkway without reaching a road, water, a
 pier or a block; boats lie in the water and in the site, clear of bridges and
 piers; ducks swim; jetties stay off the city; no footprint overlaps another
-one, a lamp, a plant or a bench; and the relief grid covers the slab and is flat
+one, a lamp, a plant or a bench; vehicles may also drive on country roads, which
+belong to the driveable network, stay off the city, farmland and the station,
+and keep plants off; and the relief grid covers the slab and is flat
 wherever the city, the water, a landmark, the railway, farmland or the port
 stands; the railway, farmland, woods and the port stay inside the slab and off
 the city and the landmarks, plants keep off the tracks, fields and orchards, and

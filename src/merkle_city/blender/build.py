@@ -1781,6 +1781,7 @@ def build_props(plan, materials, scene_collection) -> None:
 
     vehicles = collection("vehicles")
     catalogue = plan["vehicles"]
+    country = [r["rect"] for r in plan["countryside"]["roads"]]
     meshes = {}
     for k, (x, y, heading, kind, paint) in enumerate(catalogue["items"]):
         name, length, width, height = catalogue["types"][kind]
@@ -1789,7 +1790,9 @@ def build_props(plan, materials, scene_collection) -> None:
         if key not in meshes:
             meshes[key] = vehicle_mesh(f"vehicle_{name}_{key[1]}", name, length * MM, width * MM,
                                        height * MM, oklch(colour), lit, materials)  # fmt: skip
-        place(f"vehicle_{k:04d}", meshes[key], vehicles, x, y, 0.0, heading)
+        z = COUNTRY_ROAD_TOP if any(r[0] <= x <= r[2] and r[1] <= y <= r[3]
+                                    for r in country) else 0.0  # fmt: skip
+        place(f"vehicle_{k:04d}", meshes[key], vehicles, x, y, z, heading)
 
 
 # ------------------------------------------------------------------ furniture and water
@@ -2561,8 +2564,72 @@ def port(bm, layer, plan) -> None:
                   EMISSIVE)  # fmt: skip
 
 
+COUNTRY_ROAD_TOP = 0.14
+"""Country roads sit just above the meadow (0.1)."""
+GRAVEL = (0.66, 0.62, 0.55)
+CROSSING_TOP = 0.58
+"""A level crossing raises the road to the railway's sleepers, between short ramps."""
+
+
+def country_roads(bm, layer, plan) -> None:
+    """Asphalt with a dashed centre line between gravel shoulders, out to the slab's edge;
+    stone bridges over water and level crossings over the railway."""
+    rail = plan["countryside"]["railway"]
+    rail_rect = rect_m(rail["rect"]) if rail else None
+    for road in plan["countryside"]["roads"]:
+        rect = rect_m(road["rect"])
+        axis = road["axis"]
+        strip = Strip(rect, axis, True)
+        lo, hi = (rect[0], rect[2]) if axis == "x" else (rect[1], rect[3])
+        spans = [(a * MM, b * MM) for a, b in road["bridges"]]
+        crossing = []
+        if rail_rect:
+            cut = (max(rect[0], rail_rect[0]), max(rect[1], rail_rect[1]),
+                   min(rect[2], rail_rect[2]), min(rect[3], rail_rect[3]))  # fmt: skip
+            if cut[0] < cut[2] and cut[1] < cut[3]:
+                crossing = [(cut[0], cut[2]) if axis == "x" else (cut[1], cut[3])]
+        top = COUNTRY_ROAD_TOP
+        for a0, a1 in _runs(lo, hi, spans + [(a - 4.0, b + 4.0) for a, b in crossing]):
+            strip.box(bm, layer, a0, a1, 0.0, 1.0, 0.0, top - 0.02, GRAVEL, GRAVEL)
+            strip.box(bm, layer, a0, a1, 7.0, 8.0, 0.0, top - 0.02, GRAVEL, GRAVEL)
+            strip.box(bm, layer, a0, a1, 1.0, 7.0, 0.0, top, ASPHALT, ASPHALT)
+            a = a0 + 1.0
+            while a + 2.0 <= a1 - 1.0:
+                strip.box(bm, layer, a, a + 2.0, 3.9, 4.1, top, top + MARK, LINE_WHITE, LINE_WHITE)
+                a += 4.5
+        for a0, a1 in spans:
+            a0, a1 = max(lo, a0), min(hi, a1)
+            strip.box(bm, layer, a0, a1, 0.0, 8.0, -0.7, CURB, STONE, SIDEWALK)
+            strip.box(bm, layer, a0, a1, 1.0, 7.0, CURB, CURB + 0.02, ASPHALT, ASPHALT)
+            for d in (0.0, 7.6):
+                strip.box(bm, layer, a0, a1, d, d + 0.4, CURB, CURB + 1.0, STONE, STONE)
+            for pier in (a0, a1 - 1.0):
+                strip.box(bm, layer, pier, pier + 1.0, 0.5, 7.5, RIVER_BED, -0.7, STONE, STONE)
+        for a0, a1 in crossing:
+            strip.box(bm, layer, a0, a1, 0.0, 8.0, 0.0, CROSSING_TOP, CURB_SIDE, ASPHALT)
+            for start, end, rising in ((a0 - 4.0, a0, True), (a1, a1 + 4.0, False)):
+                ramp(bm, layer, strip, start, end, rising)
+            for d, a in ((0.3, a0 - 2.0), (7.4, a1 + 1.7)):
+                strip.box(bm, layer, a, a + 0.3, d, d + 0.3, 0.0, 2.2, (0.95, 0.95, 0.95),
+                          BEACON, EMISSIVE if plan["lighting"]["lamps_on"] else BASE)  # fmt: skip
+
+
+def ramp(bm, layer, strip: Strip, a0, a1, rising: bool) -> None:
+    """A sloping asphalt quad from the road up to a level crossing (or back down)."""
+    z0, z1 = (COUNTRY_ROAD_TOP, CROSSING_TOP) if rising else (CROSSING_TOP, COUNTRY_ROAD_TOP)
+    x0, y0, x1, y1 = strip.rect
+    if strip.along_x:
+        corners = ((a0, y0 + 1.0, z0), (a1, y0 + 1.0, z1), (a1, y1 - 1.0, z1), (a0, y1 - 1.0, z0))
+    else:
+        corners = ((x1 - 1.0, a0, z0), (x1 - 1.0, a1, z1), (x0 + 1.0, a1, z1), (x0 + 1.0, a0, z0))
+    add_face(bm, layer, corners, ASPHALT)
+
+
 def build_countryside(plan, materials, collection) -> None:
     lit = plan["lighting"]["lamps_on"]
+    bm, layer = new_bmesh()
+    country_roads(bm, layer, plan)
+    new_object("country_roads", bm, materials, collection)
     bm, layer = new_bmesh()
     railway(bm, layer, plan, lit)
     new_object("railway", bm, materials, collection)

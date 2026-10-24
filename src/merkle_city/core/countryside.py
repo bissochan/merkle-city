@@ -1,5 +1,5 @@
-"""The countryside around the city: a railway with a station, striped fields, orchards
-and dense woods.
+"""The countryside around the city: roads out to the slab's edge, a railway with a
+station, striped fields, orchards and dense woods.
 
 All of it comes from the terrain seed, so appending data keeps it, except where a
 new block takes the ground. The railway runs along one side of the city that does
@@ -13,6 +13,7 @@ from typing import Any
 
 from merkle_city.core.geometry import Rect, intersection, overlaps
 from merkle_city.core.greenery import scatter
+from merkle_city.core.props import plan_lane
 from merkle_city.core.river import BANK_MM, crossings, rect_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.water import SIDES, Water
@@ -45,6 +46,77 @@ WOOD_SPACING_MM = 3_200
 WOOD_KEEP = (9, 10)
 
 
+COUNTRY_ROAD_MM = 8_000
+"""A country road: a 6 m carriageway between two 1 m shoulders."""
+COUNTRY_CARRIAGEWAY_MM = 6_000
+COUNTRY_LANES_MM = (-1_500, 1_500)
+COUNTRY_ROADS = (1, 2)
+"""Roads leaving the city on each side that does not face the sea."""
+MAX_BRIDGE_MM = 32_000
+"""A road that would run along the river for longer than this is not built."""
+
+
+def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect], water: Water,
+                       terrain_seed: bytes) -> list[dict[str, Any]]:  # fmt: skip
+    """Roads from the outer intersections of the street grid straight out to the slab's
+    edge, one or two on every side that does not face the sea, each continuing a street
+    line. They bridge the river and the canal where they cross them."""
+    stream = Stream(terrain_seed, "country-roads")
+    half = COUNTRY_ROAD_MM // 2
+    roads = []
+    for side in SIDES:
+        if side == water.side:
+            continue
+        along_x = side in ("east", "west")
+        edge = {
+            "north": max(r[3] for r in ground),
+            "south": min(r[1] for r in ground),
+            "east": max(r[2] for r in ground),
+            "west": min(r[0] for r in ground),
+        }[side]
+        index = {"north": 3, "south": 1, "east": 2, "west": 0}[side]
+        corners = [x for x in intersections if x["rect"][index] == edge and not x["bridge"]]
+        s = stream.fork(side)
+        wanted = s.fork("count").between(*COUNTRY_ROADS)
+        for corner in s.fork("order").shuffled(corners):
+            if sum(1 for r in roads if r["side"] == side) == wanted:
+                break
+            x0, y0, x1, y1 = corner["rect"]
+            centre = (y0 + y1) // 2 if along_x else (x0 + x1) // 2
+            far = {"north": site[3], "south": site[1], "east": site[2], "west": site[0]}[side]
+            low, high = min(edge, far), max(edge, far)
+            if high - low < 4_000:
+                continue
+            rect = (low, centre - half, high, centre + half) if along_x else (
+                centre - half, low, centre + half, high)  # fmt: skip
+            axis = "x" if along_x else "y"
+            bridges = crossings(water.river, rect, axis, 3_000) if water.river else []
+            if sum(b - a for a, b in bridges) > MAX_BRIDGE_MM:
+                continue
+            for w in water.rects if water.kind == "canal" else ():
+                if cut := intersection(rect, w):
+                    a, b = (cut[0], cut[2]) if along_x else (cut[1], cut[3])
+                    bridges.append([a - 3_000, b + 3_000])
+            if water.promenade and overlaps(rect, water.promenade):
+                continue
+            vehicles = []
+            for lane, offset in enumerate(COUNTRY_LANES_MM):
+                forward = offset < 0  # as on the city streets
+                heading = (0 if forward else 180) if along_x else (90 if forward else 270)
+
+                def place(d, o=offset, start=low, c=centre, ax=along_x):
+                    return (start + d, c + o) if ax else (c + o, start + d)
+
+                cars = plan_lane(0, high - low, place, heading, 1, s.fork(f"lane{lane}/{centre}"))
+                for car in cars:
+                    position = car[0] if along_x else car[1]
+                    if not any(a - 6_000 <= position <= b + 6_000 for a, b in bridges):
+                        vehicles.append(car)
+            roads.append({"side": side, "axis": axis, "rect": list(rect), "bridges": bridges,
+                          "vehicles": vehicles})  # fmt: skip
+    return roads
+
+
 def _span(side: str, ground: list[Rect], low: int, high: int) -> tuple[int, int]:
     """(inner, outer) coordinates across the strip `low`..`high` mm out from the city."""
     if side == "north":
@@ -66,8 +138,8 @@ def _strip(side: str, across: tuple[int, int], along: tuple[int, int]) -> Rect:
     return (b0, a0, b1, a1) if side in ("north", "south") else (a0, b0, a1, b1)
 
 
-def plan_railway(site: Rect, ground: list[Rect], water: Water,
-                 terrain_seed: bytes) -> dict[str, Any] | None:  # fmt: skip
+def plan_railway(site: Rect, ground: list[Rect], water: Water, terrain_seed: bytes,
+                 roads: list[Rect] = ()) -> dict[str, Any] | None:  # fmt: skip
     stream = Stream(terrain_seed, "railway")
     if not stream.fork("exists").chance(*RAILWAY_CHANCE):
         return None
@@ -111,6 +183,8 @@ def plan_railway(site: Rect, ground: list[Rect], water: Water,
         if not lo <= offset - PLATFORM_LENGTH_MM // 2 < offset + PLATFORM_LENGTH_MM // 2 <= hi:
             continue
         if water.river and rect_near(water.river, deck, BANK_MM):
+            continue
+        if any(overlaps(deck, r) or overlaps(building, r) for r in roads):
             continue
         if any(overlaps(deck, w) or overlaps(building, w) for w in water.rects):
             continue

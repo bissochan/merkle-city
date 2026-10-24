@@ -10,9 +10,9 @@ from hashlib import sha256
 from typing import Any
 
 from merkle_city.core.blocks import plan_block
-from merkle_city.core.countryside import plan_farmland, plan_railway
+from merkle_city.core.countryside import plan_country_roads, plan_farmland, plan_railway
 from merkle_city.core.furniture import obstacles, plan_furniture
-from merkle_city.core.geometry import Rect, intersection, subtract_all
+from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
 from merkle_city.core.landmarks import choose_major, choose_minor, fallback_major, plaza_dressing
 from merkle_city.core.layout import (
@@ -25,7 +25,7 @@ from merkle_city.core.layout import (
     group_size,
 )
 from merkle_city.core.merkle import merkle_root
-from merkle_city.core.props import catalogue
+from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
@@ -34,9 +34,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 14
+PLAN_VERSION = 15
 """Schema of the JSON document."""
-ALGORITHM = "planner/14"
+ALGORITHM = "planner/15"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -171,9 +171,20 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     ground += [tuple(x["rect"]) for x in streets["intersections"]]
     ground += [b.rect for b in city]
     site = _site(ground, water)
-    railway = plan_railway(tuple(site["rect"]), ground, water, terrain_seed)
+    country_roads = plan_country_roads(tuple(site["rect"]), streets["intersections"], ground,
+                                       water, terrain_seed)  # fmt: skip
+    roads = [tuple(r["rect"]) for r in country_roads]
+    railway = plan_railway(tuple(site["rect"]), ground, water, terrain_seed, roads)
+    if railway:
+        # No car waits on a level crossing or its ramps.
+        x0, y0, x1, y1 = railway["rect"]
+        crossing = (x0 - 5_000, y0 - 5_000, x1 + 5_000, y1 + 5_000)
+        for road in country_roads:
+            road["vehicles"] = [
+                v for v in road["vehicles"] if not overlaps(vehicle_footprint(v), crossing)
+            ]
     rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
-             if railway and railway[k]]  # fmt: skip
+             if railway and railway[k]] + roads  # fmt: skip
     farmland = plan_farmland(site["fill"], ground + rails, water, terrain_seed)
     farms = [tuple(r[:4]) for k in ("fields", "orchards", "woods") for r in farmland[k]]
 
@@ -211,7 +222,9 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     taken = ground + [tuple(lm["rect"]) for lm in landmarks] + rails + farms
     water_life = plan_water_life(water, site, streets["streets"], streets["intersections"],
                                  entries, landmarks, taken, clearance, terrain_seed,
-                                 rails[:1] if railway and railway["bridges"] else [])  # fmt: skip
+                                 ([tuple(railway["rect"])] if railway and railway["bridges"]
+                                  else []) + [tuple(r["rect"]) for r in country_roads
+                                              if r["bridges"]])  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
     piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
@@ -268,9 +281,13 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         "plants": {"variants": plan_variants(terrain_seed), "items": plants},
         "benches": benches,
         "lamps": streets["lamps"],
-        "vehicles": {**catalogue(), "items": streets["vehicles"]},
+        "vehicles": {
+            **catalogue(),
+            "items": streets["vehicles"] + [v for r in country_roads for v in r["vehicles"]],
+        },
         "furniture": furniture,
         "countryside": {
+            "roads": [{k: v for k, v in r.items() if k != "vehicles"} for r in country_roads],
             "railway": railway,
             "fields": farmland["fields"],
             "orchards": farmland["orchards"],

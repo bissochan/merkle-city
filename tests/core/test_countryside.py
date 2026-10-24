@@ -70,3 +70,25 @@ def test_validator_reports_plants_on_the_railway():
     x0, y0, x1, y1 = plan["countryside"]["railway"]["rect"]
     plan["plants"]["items"].append([(x0 + x1) // 2, (y0 + y1) // 2, 0, 1000])
     assert any("railway or farmland" in p for p in validate_plan(plan))
+
+
+def test_country_roads_reach_the_slab_edge_on_every_land_side():
+    for i in range(30):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), 9))
+        site = plan["site"]["rect"]
+        roads = plan["countryside"]["roads"]
+        sides = {road["side"] for road in roads}
+        land = {"north", "south", "east", "west"} - {plan["water"]["side"]}
+        assert len(sides) >= len(land) - 1, (i, sides)
+        for road in roads:
+            x0, y0, x1, y1 = road["rect"]
+            assert x0 == site[0] or y0 == site[1] or x1 == site[2] or y1 == site[3]
+    assert validate_plan(plan) == []
+
+
+def test_validator_reports_a_country_road_through_the_city():
+    plan = build_plan(dataset(b"roads", 9))
+    road = plan["countryside"]["roads"][0]
+    x0, y0, x1, y1 = plan["blocks"][0]["rect"]
+    road["rect"] = [x0, y0, x0 + 8_000, y1]
+    assert any("crosses the city" in p for p in validate_plan(plan))
