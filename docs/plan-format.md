@@ -1,4 +1,4 @@
-# City plan format (plan_version 17, planner/17)
+# City plan format (plan_version 18, planner/18)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -189,22 +189,33 @@ in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a
 Each block's `kind` is drawn from its own seed:
 
 - `landmark`: the centre block, when the root places a landmark (see below).
-- `park` (1 in 6, never the centre block): lawn, two crossing 3 m paths
-  (`park.paths`), an optional pond (`park.pond`, 1 in 2), two flower beds
+- `park` (1 in 6, never the centre block): on the grid, lawn, two crossing 3 m
+  paths (`park.paths`), an optional pond (`park.pond`, 1 in 2), two flower beds
   (`park.beds`), trees and bushes in the quadrants and benches facing the paths.
+  On other layouts the park follows its block: 3 m `walks` (`[start, end]`) from the
+  centroid of its largest part out to its edge, three in a triangle and four
+  otherwise, square to its longest edge; an 8 × 6 m pond on the centroid (1 in 2,
+  with 3 m of lawn around it); trees and bushes clear of the walks and the pond;
+  benches beside the walks. `paths` and `beds` are then empty, and `walks` is empty
+  on the grid.
 - `buildings`: on the grid, lots from a `template` on a 12 × 12 grid of 4 m units,
   possibly transposed: `halves`, `quads`, `rows6`, `rows8`, `L3`, `court` (four
   buildings around a courtyard garden) or `single` (one building on the whole
   block, set back 10 m behind a tree-lined forecourt). On other layouts
   (`template` null), lots are cut from the block (`core/lots.py`): straight cuts
   across the longer side of the smallest bounding box among the directions of its
-  edges, at 42–58 %, until a lot is at most 1800 m² (centre block) or 1200 m²,
+  edges, at 42–58 %, until a lot is at most 1800 m² (centre block) or 1200 m²
+  (on a radial city, 1200 m² or 520 m², so a wedge fills with several buildings),
   keeping a cut only when both pieces are at least 150 m² with 8 m on the block's
   edge. A cut's ends are rounded to the lattice point nearest the exact one on the
   block's side of the edge, so lots never leave their block and cover it up to
   slivers under a millimetre. Every built lot touches the block edge. In blocks of
   three or more lots, a lot may be a pocket `garden` (1 in 9) with trees and a
-  bench; a lot no building fits in is a garden too.
+  bench; a lot no building fits in is a garden too. A block part smaller than
+  450 m², and a triangle (up to five corners) smaller than 800 m² half the time, is
+  not cut but becomes a `plaza` lot: paving, a `feature` (`kind`: `fountain` 30,
+  `statue` 25, `tree` 30, `obelisk` 15; `point`: the part's centroid), trees half way
+  to its farthest corners and two benches facing the middle.
 
 A block has its `polygons`: the cell's 48 m square on the grid, the cell's face
 otherwise (two triangles where a diagonal crosses it, four in the centre where two
@@ -238,7 +249,39 @@ polygonal lot, x runs along its longest side on the block's edge (from its start
 the origin) and y into the lot; the lot as a rectangle of that frame is the largest
 one that fits with its south side on that edge, 0.3 m inside the lot; `s` faces the
 street, and so does any other side whose middle, 1.5 m out, lies outside the lot
-within 3 m of its street edge. The building's type follows the whole lot's area.
+within 3 m of its street edge. The frame faces the chord of the lot's longest run of
+street edges that turn less than 30° from one to the next, so a front along a
+curve faces the street as a whole (or its longest street edge, when the lot lies
+behind that chord); the rectangle's south side may stand from 2 m in front of to 8
+m behind the chord, and a rectangle narrower than 6 m does not count. The
+building's type follows the whole lot's area, up to one and a half times the
+rectangle's.
+
+Buildings are squared off as a rule: on a lot its rectangle fills poorly, the rest
+is paving. A building's footprint is a polygon (`plan` `polygon`) only:
+
+- on a lot with no rectangle, or, from a stream forked by the lot id, on a lot whose
+  rectangle fills less than 76 % of it (a wedge) with a chance of 2 in 3 on a
+  diagonal city, 1 in 5 on a radial or organic one and 1 in 8 on a warped one: the
+  footprint follows the lot;
+- otherwise, on a lot with a front of three or more street edges that turns more than
+  12° end to end (along a curved street), with a chance of 1 in 3 (organic), 1 in 4
+  (radial, diagonal) or 1 in 6 (warped): the lot's rectangle with its street side
+  following the lot, squared off on its other three sides.
+
+The lot is first inset, its street edges 5 cm and its other edges 0.6 m (each edge
+moved along its own normal, corners where neighbours meet). A footprint that
+follows the lot then has corners sharper than 60° cut back 2.5 m along both edges
+into a blunt prow; a curved front keeps the part of the inset lot within the sides
+and back of the rectangle. It is
+a `walkup` or `shop` (small lot), `walkup`, `apartment` or `shop` (medium),
+or `apartment` or `office` (large), with a `flat` or `garden` roof (classic 80/20,
+mixed 65/35, modern 60/40; offices flat). Its `footprint` and its tiers'
+`polygon`s are in plan coordinates (an identity `frame`); `fronts` are the indices
+of the footprint's edges on the street (edge k runs from vertex k); an office of 9
+floors or more may step back once, every edge 2.5–4 m in. It has no wings, tower,
+roof use or mural; roof props stand at least 2 m inside the roof.
+
 Fields:
 
 - `fronts`: lot sides on the block edge (`s`, `e`, `n`, `w`), which face a street.
@@ -315,7 +358,8 @@ street lights (a real spot light under every lamp head, in the render only, not
 in the glb), shop fronts and signs, and landmark lights.
 
 The builder fits `round(length / bay)` bays per wall. Windows are numbered from
-0 per building: tier by tier from the ground, walls south, east, north, west,
+0 per building: tier by tier from the ground, walls south, east, north, west
+(on a polygonal footprint, its edges in order),
 floors bottom-up, bays along the wall (a `pair` bay counts two windows, a
 `band` floor one, a `curtain` cell one; shop and door ground floors on a front
 count none, and so does a mural wall). Window `k` is lit when

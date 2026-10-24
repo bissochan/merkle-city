@@ -25,10 +25,13 @@ from merkle_city.core.poly import (
     bbox,
     contains_point,
     length,
+    offset,
     orient,
     polygon_within,
     rect_polygon,
     segment_point_at_most,
+    segments_cross,
+    toward,
 )
 from merkle_city.core.rng import Stream
 
@@ -183,12 +186,12 @@ def _slice(poly: Sequence[Point], y: int) -> tuple[int, int] | None:
     return -floor(-min(xs)), floor(max(xs))
 
 
-def inscribed_rect(poly: Sequence[Point], square: bool = False, bottom: int | None = None,
+def inscribed_rect(poly: Sequence[Point], square: bool = False, bottoms=None,
                    step: int = INSCRIBED_STEP_MM) -> Rect | None:  # fmt: skip
     """A large axis-aligned rectangle (or square) inside the polygon, searched on a grid
-    of `step`; with `bottom`, its lower side lies on that line."""
+    of `step`; with `bottoms`, its lower side lies on one of those lines."""
     _, y_low, _, y_high = bbox(poly)
-    lows = [bottom] if bottom is not None else list(range(y_low, y_high, step))
+    lows = list(bottoms) if bottoms is not None else list(range(y_low, y_high, step))
     candidates = []
     for y0 in lows:
         s0 = _slice(poly, y0)
@@ -232,27 +235,96 @@ SIDES = {"s": ((0, -1), 1), "e": ((1, 0), 2), "n": ((0, 1), 3), "w": ((-1, 0), 0
 """A rectangle side's outward direction and the coordinate it lies on."""
 
 
+MIN_FIT_MM = 6_000
+"""A lot whose largest rectangle is narrower than this gets no rectangular building."""
+FIT_BACK_MM = 8_000
+"""A building's lot rectangle may stand this far back from the street chord, behind a
+curved front."""
+
+
+RUN_TURN_PERMILLE = 577
+"""tan(30 degrees): a street edge that turns more than this from the previous one starts a
+new run (a corner), one that turns less carries on along a curve."""
+
+
+def front_runs(lot: Sequence[Point], block: Sequence[Point]) -> list[list[tuple]]:
+    """The lot's street edges in runs that bend gently from one edge to the next."""
+    return _runs(lot, _fronts(lot, block))
+
+
+def _fronts(lot: Sequence[Point], block: Sequence[Point]) -> list[tuple]:
+    """(length, start, end) of the lot's edges on the block's edge, hence on a street."""
+    out = []
+    edges = list(_edges(block))
+    for p, q in _edges(lot):
+        near = [(a, b) for a, b in edges if segment_point_at_most(a, b, p, SLIVER_MM)]
+        if any(segment_point_at_most(a, b, q, SLIVER_MM) for a, b in near):
+            out.append((length(p, q), p, q))
+    return out
+
+
+def _left_of(p: Point, q: Point, lot: Sequence[Point]) -> bool:
+    """Most of the lot (its vertices' mean) lies on the left of p-q."""
+    n = len(lot)
+    mean = (sum(v[0] for v in lot) // n, sum(v[1] for v in lot) // n)
+    return orient(p, q, mean) > 0
+
+
+def _longest_run(lot: Sequence[Point], fronts) -> tuple[Point, Point]:
+    """The ends of the longest run of consecutive street edges that bend gently from one
+    to the next, end to end."""
+    runs = [(run[0][0], run[-1][1]) for run in _runs(lot, fronts)]
+    return max(runs, key=lambda r: (length(*r), r))
+
+
+def _runs(lot: Sequence[Point], fronts) -> list[list[tuple]]:
+    on = {(p, q) for _, p, q in fronts}
+    edges = list(_edges(lot))
+    n = len(edges)
+
+    def joins(k: int) -> bool:
+        """Edge k carries on the run of edge k - 1."""
+        (a, b), (c, d) = edges[k - 1], edges[k]
+        if (a, b) not in on or (c, d) not in on:
+            return False
+        u, v = (b[0] - a[0], b[1] - a[1]), (d[0] - c[0], d[1] - c[1])
+        dot, cross = u[0] * v[0] + u[1] * v[1], u[0] * v[1] - u[1] * v[0]
+        return dot > 0 and abs(cross) * 1000 <= RUN_TURN_PERMILLE * dot
+
+    starts = [k for k in range(n) if edges[k] in on and not joins(k)]
+    if not starts:  # the whole outline bends gently: each edge on its own
+        return [[(p, q)] for _, p, q in fronts]
+    runs = []
+    for k in starts:
+        run, j = [edges[k]], k
+        while joins((j + 1) % n) and (j + 1) % n != k:
+            j = (j + 1) % n
+            run.append(edges[j])
+        runs.append(run)
+    return runs
+
+
 def fit(lot: Sequence[Point], block: Sequence[Point]) -> tuple[dict, Rect, list[str]] | None:
     """The frame of a building on the lot (its x along the lot's longest frontage), the
     lot as a rectangle of that frame, and the rectangle's sides that face a street."""
-    fronts = []
-    for p, q in _edges(lot):
-        if any(
-            segment_point_at_most(a, b, p, SLIVER_MM) and segment_point_at_most(a, b, q, SLIVER_MM)
-            for a, b in _edges(block)
-        ):
-            fronts.append((length(p, q), p, q))
+    fronts = _fronts(lot, block)
     if not fronts:
         return None
-    _, p, q = max(fronts, key=lambda f: (f[0], f[1], f[2]))
+    # The frame runs along the chord of the longest run of street edges, so a front that
+    # follows a curve faces the street as a whole.
+    p, q = _longest_run(lot, fronts)
+    if not _left_of(p, q, lot):
+        # A front that curls round the lot (a half moon) leaves the lot behind its chord:
+        # face the longest street edge instead.
+        _, p, q = max(fronts, key=lambda f: (f[0], f[1], f[2]))
     heading = heading_of(q[0] - p[0], q[1] - p[1])
     local = [to_frame(p, heading, v) for v in lot]
-    rect = inscribed_rect(local, bottom=max(0, max(to_frame(p, heading, q)[1], 0)))
+    rect = inscribed_rect(local, bottoms=range(-FIT_BACK_MM // 4, FIT_BACK_MM + 1, 500))
     if rect is None:
         return None
     m = LOT_MARGIN_MM
     rect = (rect[0] + m, rect[1] + m, rect[2] - m, rect[3] - m)
-    if rect[2] <= rect[0] or rect[3] <= rect[1]:
+    if min(rect[2] - rect[0], rect[3] - rect[1]) < MIN_FIT_MM:
         return None
     local_fronts = [(to_frame(p, heading, a), to_frame(p, heading, b)) for _, a, b in fronts]
     sides = ["s"]
@@ -268,3 +340,112 @@ def fit(lot: Sequence[Point], block: Sequence[Point]) -> tuple[dict, Rect, list[
             sides.append(name)
     order = [s for s in "senw" if s in sides]
     return {"origin": list(p), "heading": heading}, rect, order
+
+
+# ------------------------------------------------------------------- polygonal outlines
+
+
+def _meet(p0: Point, d0: Point, p1: Point, d1: Point) -> Point | None:
+    """Where the lines p0 + t·d0 and p1 + s·d1 meet, rounded, or None if parallel."""
+    cross = d0[0] * d1[1] - d0[1] * d1[0]
+    if cross == 0:
+        return None
+    num = (p1[0] - p0[0]) * d1[1] - (p1[1] - p0[1]) * d1[0]
+    return (p0[0] + round(Fraction(num * d0[0], cross)),
+            p0[1] + round(Fraction(num * d0[1], cross)))  # fmt: skip
+
+
+def is_simple(poly: Sequence[Point]) -> bool:
+    """No two edges that do not share a vertex cross or touch."""
+    edges = list(_edges(poly))
+    n = len(edges)
+    for i in range(n):
+        for j in range(i + 1, n):
+            if j == i + 1 or (i == 0 and j == n - 1):
+                continue
+            (a, b), (c, d) = edges[i], edges[j]
+            if (
+                segments_cross(a, b, c, d)
+                or any(segment_point_at_most(c, d, p, 0) for p in (a, b))
+                or any(segment_point_at_most(a, b, p, 0) for p in (c, d))
+            ):
+                return False
+    return True
+
+
+def inset_edges(poly: Sequence[Point], distances: Sequence[int]) -> Polygon | None:
+    """The counter-clockwise polygon with edge k moved `distances[k]` mm inwards, its
+    corners where neighbouring edges meet; None when that undoes the polygon."""
+    n = len(poly)
+    lines = []
+    for k in range(n):
+        a, b = poly[k], poly[(k + 1) % n]
+        d = (b[0] - a[0], b[1] - a[1])
+        lines.append((offset(a, d, distances[k]), d))
+    out = []
+    for k in range(n):
+        (p0, d0), (p1, d1) = lines[k - 1], lines[k]
+        met = _meet(p0, d0, p1, d1)
+        out.append(met if met is not None else p1)
+    result = tuple(out)
+    if len(set(result)) != n or area2(result) <= 0 or not is_simple(result):
+        return None
+    for k in range(n):
+        # Every edge keeps its direction: an inset past a short edge turns it round.
+        a, b = poly[k], poly[(k + 1) % n]
+        c, d = result[k], result[(k + 1) % n]
+        if (b[0] - a[0]) * (d[0] - c[0]) + (b[1] - a[1]) * (d[1] - c[1]) <= 0:
+            return None
+    if not polygon_within(poly, result):
+        return None
+    return result
+
+
+def chamfer(poly: Sequence[Point], cut_mm: int, sharp_permille: int) -> Polygon:
+    """The polygon with every corner sharper than acos(sharp/1000) cut back `cut_mm` along
+    both of its edges, as flatiron buildings blunt their prows."""
+    n = len(poly)
+    out: list[Point] = []
+    for k in range(n):
+        prev, here, nxt = poly[k - 1], poly[k], poly[(k + 1) % n]
+        u = (prev[0] - here[0], prev[1] - here[1])
+        w = (nxt[0] - here[0], nxt[1] - here[1])
+        dot = u[0] * w[0] + u[1] * w[1]
+        lu, lw = length(here, prev), length(here, nxt)
+        sharp = dot > 0 and dot * 1000 > sharp_permille * lu * lw
+        if sharp and lu > 3 * cut_mm and lw > 3 * cut_mm and orient(prev, here, nxt) > 0:
+            out += [toward(here, prev, cut_mm), toward(here, nxt, cut_mm)]
+        else:
+            out.append(here)
+    return tuple(out)
+
+
+def keep_left(poly: Sequence[Point], m: Point, u: Point) -> Polygon | None:
+    """The part of the polygon on the left of the line through m along u (all of it, or
+    None when it lies wholly on the right)."""
+    values = [u[0] * (p[1] - m[1]) - u[1] * (p[0] - m[0]) for p in poly]
+    if all(v >= 0 for v in values):
+        return tuple(poly)
+    if all(v <= 0 for v in values):
+        return None
+    for nudge in range(4):  # step off a vertex the line would touch
+        found = cut(poly, (m[0] + nudge * u[1], m[1] - nudge * u[0]), u)
+        if found:
+            return found[0]
+    return None
+
+
+def front_on_rect(outline: Sequence[Point], frame: dict, rect: Rect) -> Polygon | None:
+    """The outline (a lot inset from its sides) cut by the sides and back of a rectangle of
+    the frame: a building squared off behind, its street front following the lot."""
+    origin, heading = tuple(frame["origin"]), frame["heading"]
+    local = tuple(to_frame(origin, heading, p) for p in outline)
+    x0, _, x1, y1 = rect
+    for m, u in (((x0, 0), (0, -1)), ((x1, 0), (0, 1)), ((0, y1), (-1, 0))):
+        local = keep_left(local, m, u)
+        if local is None:
+            return None
+    world = tuple(from_frame(origin, heading, p) for p in local)
+    if len(set(world)) != len(world) or area2(world) <= 0 or not is_simple(world):
+        return None
+    return world

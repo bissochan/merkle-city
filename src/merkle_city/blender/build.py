@@ -241,7 +241,11 @@ def add_face(bm, layer, corners, colour, material: int = BASE) -> None:
 
 
 def add_box(bm, layer, rect, z0, z1, side, top, material: int = BASE) -> None:
-    """Box without a bottom face, coloured per face through corner colours."""
+    """Box without a bottom face, coloured per face through corner colours. `rect` may also
+    be an outline (a list of points), drawn as a prism."""
+    if isinstance(rect[0], (tuple, list)):
+        add_slab(bm, layer, rect, z0, z1, side, top, material)
+        return
     x0, y0, x1, y1 = rect
     if x1 <= x0 or y1 <= y0 or z1 <= z0:
         return
@@ -335,7 +339,11 @@ def add_blob(bm, layer, centre, z0, z1, radius, segments, colour) -> None:
 
 
 def add_ring(bm, layer, rect, z0, z1, out, side, top) -> None:
-    """A band of `out` metres around a rectangle, without overlapping corners."""
+    """A band of `out` metres around a rectangle, without overlapping corners (or around an
+    outline, a list of points)."""
+    if isinstance(rect[0], (tuple, list)):
+        add_band(bm, layer, rect, z0, z1, out, side, top)
+        return
     x0, y0, x1, y1 = rect
     add_box(bm, layer, (x0 - out, y0 - out, x1 + out, y0), z0, z1, side, top)
     add_box(bm, layer, (x0 - out, y1, x1 + out, y1 + out), z0, z1, side, top)
@@ -397,6 +405,10 @@ def add_slab(bm, layer, polygon, z0, z1, side, top, material: int = BASE) -> Non
     outline, with the same vertex order on a rectangle."""
     if z1 <= z0 or len(polygon) < 3:
         return
+    ring = zip(polygon, [*polygon[1:], polygon[0]], strict=True)
+    twice = sum(a[0] * b[1] - b[0] * a[1] for a, b in ring)
+    if twice < 0:
+        polygon = polygon[::-1]
     low = [bm.verts.new((x, y, z0)) for x, y in polygon]
     high = [bm.verts.new((x, y, z1)) for x, y in polygon]
     faces = [(high, top)]
@@ -482,16 +494,11 @@ class Wall:
                  colour, material)  # fmt: skip
 
     def slab(self, t0, t1, out0, out1):
-        """Axis-aligned rectangle in front of the wall between t0..t1 and out0..out1 metres."""
-        x0, y0, x1, y1 = self.rect
-        w, h = x1 - x0, y1 - y0
-        if self.name == "s":
-            return (x0 + t0 * w, y0 - out1, x0 + t1 * w, y0 - out0)
-        if self.name == "n":
-            return (x1 - t1 * w, y1 + out0, x1 - t0 * w, y1 + out1)
-        if self.name == "e":
-            return (x1 + out0, y0 + t0 * h, x1 + out1, y0 + t1 * h)
-        return (x0 - out1, y1 - t1 * h, x0 - out0, y1 - t0 * h)
+        """The outline in front of the wall between t0..t1 along it and out0..out1 metres
+        out (for `add_box`)."""
+        corners = (self.point(t0, 0.0, out0), self.point(t1, 0.0, out0),
+                   self.point(t1, 0.0, out1), self.point(t0, 0.0, out1))  # fmt: skip
+        return [(x, y) for x, y, _ in corners]
 
 
 def walls(rect) -> list[Wall]:
@@ -792,6 +799,61 @@ def local_lot(lot, frame: Frame) -> tuple[float, float, float, float]:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+def add_band(bm, layer, outline, z0, z1, out, side, top) -> None:
+    """A band of `out` metres around an outline, like `add_ring` for any shape."""
+    outer = inset_polygon(outline, -out)
+    n = len(outline)
+    for k in range(n):
+        j = (k + 1) % n
+        add_slab(bm, layer, [outline[k], outline[j], outer[j], outer[k]], z0, z1, side, top)
+
+
+def polygon_building(bm, layer, b, colours, palette, base: float, grass, windows) -> None:
+    """A building whose footprint follows its lot: a prism per tier, with a facade on
+    every edge (the street ones, `fronts`, carry the ground floor), bands, a cornice and a
+    flat or planted roof."""
+    floor_h = b["floor_height"] * MM
+    tiers = b["tiers"]
+    for n_tier, tier in enumerate(tiers):
+        outline = poly_m(tier["polygon"])
+        z0, z1 = (base + v * MM for v in tier["z"])
+        covered = n_tier + 1 < len(tiers)
+        add_slab(bm, layer, outline, z0, z1, colours["wall"], FLAT_ROOF)
+        if b["facade"] == "two_tone" and tier["z"][0] == 0:
+            band = oklch(palette["walls"][b["colour2"]])
+            add_band(bm, layer, outline, z0, z0 + min(2, tier["floors"]) * floor_h, 0.02, band,
+                     band)  # fmt: skip
+        for k in range(len(outline)):
+            wall = Wall(str(k), None, outline[k], outline[(k + 1) % len(outline)])
+            front = tier["z"][0] == 0 and k in b["fronts"]
+            facade(bm, layer, b, wall, tier, colours, windows, base, front)
+        if b["string_course"]:
+            for floor in range(1, tier["floors"]):
+                z = z0 + floor * floor_h
+                add_band(bm, layer, outline, z - 0.11, z + 0.11, 0.12, colours["trim"],
+                         colours["trim"])  # fmt: skip
+        if covered:
+            add_band(bm, layer, outline, z1 - 0.3, z1, 0.25, colours["trim"], colours["trim"])
+            continue
+        if b["cornice"]:
+            add_band(bm, layer, outline, z1 - 0.55, z1, 0.4, colours["trim"], colours["trim"])
+        if b["parapet"] or b["roof"] == "garden":
+            add_band(bm, layer, inset_polygon(outline, 0.3), z1, z1 + 0.9, 0.3, colours["wall"],
+                     colours["trim"])  # fmt: skip
+        if b["roof"] == "garden":
+            bed = inset_polygon(outline, 1.0)
+            add_slab(bm, layer, bed, z1, z1 + 0.35, (0.36, 0.25, 0.14), grass)
+            cx = sum(p[0] for p in bed) / len(bed)
+            cy = sum(p[1] for p in bed) / len(bed)
+            for k, p in enumerate(bed):
+                x, y = p[0] + (cx - p[0]) * 0.35, p[1] + (cy - p[1]) * 0.35
+                size = 0.7 + 0.25 * (k % 3)
+                add_blob(bm, layer, (x, y), z1 + 0.35, z1 + 0.35 + size * 1.6, size, 6,
+                         (0.14, 0.42, 0.10) if k % 2 else (0.24, 0.52, 0.14))  # fmt: skip
+        for kind_, x, y in b["roof_props"]:
+            roof_prop(bm, layer, kind_, x * MM, y * MM, z1)
+
+
 def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
     """A building in its own frame; `lot` is its lot as a rectangle of that frame."""
     colours = {
@@ -804,6 +866,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b["plan"] == "polygon":
+        polygon_building(bm, layer, b, colours, palette, base, grass, windows)
+        return
     if b["type"] in SPECIAL_SHAPES:
         SPECIAL_SHAPES[b["type"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
                                   windows)  # fmt: skip
@@ -1192,12 +1257,47 @@ def river_water(bm, layer, river, season, site) -> None:
                         WATER_LEVEL, WATER_LEVEL + h + 0.1 * j, reed, reed)  # fmt: skip
 
 
+def plaza(ground, ground_layer, bm, layer, lot, palette) -> None:
+    """A small paved plaza with its centrepiece: a fountain, a statue or an obelisk (a big
+    tree is a plant)."""
+    add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, CURB + 0.05, PLAZA_RING,
+             PLAZA)  # fmt: skip
+    x, y = (v * MM for v in lot["feature"]["point"])
+    z = CURB + 0.05
+    kind = lot["feature"]["kind"]
+    if kind == "fountain":
+        add_prism(bm, layer, (x, y), z, z + 0.5, 2.6, 2.6, 16, STONE)
+        add_prism(bm, layer, (x, y), z + 0.5, z + 0.45, 2.3, 2.3, 16, WATER, GLOSS)
+        add_prism(bm, layer, (x, y), z, z + 1.6, 0.35, 0.25, 8, STONE)
+        add_prism(bm, layer, (x, y), z + 1.6, z + 1.8, 0.9, 0.9, 12, STONE)
+    elif kind == "statue":
+        add_box(bm, layer, (x - 1.0, y - 1.0, x + 1.0, y + 1.0), z, z + 1.6, STONE, STONE)
+        add_prism(bm, layer, (x, y), z + 1.6, z + 3.2, 0.35, 0.3, 8, COPPER)
+        add_blob(bm, layer, (x, y), z + 3.1, z + 3.8, 0.35, 8, COPPER)
+    elif kind == "obelisk":
+        add_box(bm, layer, (x - 1.1, y - 1.1, x + 1.1, y + 1.1), z, z + 0.8, STONE, STONE)
+        add_prism(bm, layer, (x, y), z + 0.8, z + 8.0, 0.7, 0.45, 4, STONE, rotation=math.pi / 4)
+        add_prism(bm, layer, (x, y), z + 8.0, z + 9.0, 0.45, 0.0, 4, STONE, rotation=math.pi / 4)
+
+
+def walk(bm, layer, start_mm, end_mm, width: float, z0, z1, colour) -> None:
+    """A straight path between two points."""
+    a = (start_mm[0] * MM, start_mm[1] * MM)
+    b = (end_mm[0] * MM, end_mm[1] * MM)
+    n = _left((b[0] - a[0], b[1] - a[1]), width / 2)
+    add_slab(bm, layer, [(a[0] - n[0], a[1] - n[1]), (b[0] - n[0], b[1] - n[1]),
+                         (b[0] + n[0], b[1] + n[1]), (a[0] + n[0], a[1] + n[1])], z0, z1,
+             colour, colour)  # fmt: skip
+
+
 def park(bm, layer, entry, season) -> None:
     grass = GRASS_BY_SEASON[season]
     for part in entry["polygons"]:
         add_slab(bm, layer, poly_m(part), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
     for path in entry["park"]["paths"]:
         add_box(bm, layer, rect_m(path), GRASS, GRASS + 0.03, PAVING, PAVING)
+    for start, end in entry["park"].get("walks", []):
+        walk(bm, layer, start, end, 3.0, GRASS, GRASS + 0.03, PAVING)
     if entry["park"]["pond"]:
         pond = rect_m(entry["park"]["pond"])
         add_box(bm, layer, (pond[0] - 0.5, pond[1] - 0.5, pond[2] + 0.5, pond[3] + 0.5), GRASS,
@@ -1768,7 +1868,9 @@ def build_blocks(plan, materials, collection) -> list:
                 add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE,
                          LOT_PAVING)  # fmt: skip
             for lot in entry["lots"]:
-                if lot["use"] == "garden":
+                if lot["use"] == "plaza":
+                    plaza(ground, ground_layer, bm, layer, lot, palette)
+                elif lot["use"] == "garden":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
                              CURB_SIDE, grass)  # fmt: skip
                 else:
@@ -2863,6 +2965,10 @@ def frame_points(plan) -> list[Vector]:
                 continue
             frame = Frame(lot["building"]["frame"])
             for tier in lot["building"]["tiers"]:
+                if "polygon" in tier:
+                    z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
+                    points += [Vector((x, y, z)) for x, y in poly_m(tier["polygon"])]
+                    continue
                 rx0, ry0, rx1, ry1 = rect_m(tier["rect"])
                 z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
                 points += [Vector((*frame.world(x, y), z)) for x in (rx0, rx1)

@@ -14,7 +14,7 @@ intersection.
 
 from typing import Any
 
-from merkle_city.core.clearance import SHAPES, Clearance, circles, heading_of, turn
+from merkle_city.core.clearance import SHAPES, Clearance, circles, heading_of
 from merkle_city.core.geometry import Rect
 from merkle_city.core.greenery import TREE_VARIANTS
 from merkle_city.core.layout import STREET_MM
@@ -24,6 +24,7 @@ from merkle_city.core.poly import (
     bbox,
     circle_overlaps_polygon,
     contains_point,
+    offset,
     orient,
     point_along,
     polyline_length,
@@ -231,7 +232,7 @@ def plan_furniture(
                 if not s.chance(*DEHORS):
                     continue
                 a, b = front_edge(building, front)
-                found = _front_side(streets, building, a, b, front)
+                found = _front_side(streets, a, b)
                 if found is None or found.surface not in WALKS:
                     continue
                 for t in range(2_000, polyline_length([a, b]) - 1_999, DEHORS_STEP_MM):
@@ -254,8 +255,8 @@ def plan_furniture(
         x0, y0, x1, y1 = rect
         along_x = x1 - x0 > y1 - y0
         sea_heading = _sea_heading(water.side)
-        for k, offset in enumerate(PROMENADE_KIOSKS_MM):
-            x, y = (offset, (y0 + y1) // 2) if along_x else ((x0 + x1) // 2, offset)
+        for k, spot in enumerate(PROMENADE_KIOSKS_MM):
+            x, y = (spot, (y0 + y1) // 2) if along_x else ((x0 + x1) // 2, spot)
             if x0 + 3_000 <= x <= x1 - 3_000 and y0 + 3_000 <= y <= y1 - 3_000:
                 place("kiosk", x, y, sea_heading, stream.fork(f"promenade/{k}").below(accents))
 
@@ -305,12 +306,12 @@ def _sea_heading(side: str) -> int:
     return {"north": 90, "east": 0, "south": 270, "west": 180}.get(side, 0)
 
 
-OUTWARD = {"s": (0, -1), "e": (1, 0), "n": (0, 1), "w": (-1, 0)}
-"""A footprint side's outward direction in the building's own frame."""
-
-
-def front_edge(building: dict[str, Any], front: str) -> tuple[tuple[int, int], tuple[int, int]]:
-    """The footprint's `front` side in plan coordinates, running counter-clockwise."""
+def front_edge(building: dict[str, Any], front) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The footprint's `front` side in plan coordinates, running counter-clockwise: a side
+    name of a rectangular footprint, or an edge index of a polygonal one."""
+    if building["plan"] == "polygon":
+        outline = building["footprint"]
+        return tuple(outline[front]), tuple(outline[(front + 1) % len(outline)])
     x0, y0, x1, y1 = building["footprint"]
     a, b = {"s": ((x0, y0), (x1, y0)), "e": ((x1, y0), (x1, y1)),
             "n": ((x1, y1), (x0, y1)), "w": ((x0, y1), (x0, y0))}[front]  # fmt: skip
@@ -322,12 +323,12 @@ def frame_point(frame: dict[str, Any], x: int, y: int) -> tuple[int, int]:
     return from_frame(tuple(frame["origin"]), frame["heading"], (x, y))
 
 
-def _front_side(streets: list[dict], building: dict[str, Any], a, b, front: str) -> Side | None:
-    """The corridor edge a building front stands on (shops have no setback): the corridor
-    just beyond the middle of the front, on the side of its centre line facing it."""
-    ox, oy = OUTWARD[front]
-    mx, my = (a[0] + b[0]) // 2, (a[1] + b[1]) // 2
-    probe = turn(mx, my, building["frame"]["heading"], 1_000 * ox, 1_000 * oy)
+def _front_side(streets: list[dict], a, b) -> Side | None:
+    """The corridor edge a building front a-b stands on (shops have no setback): the
+    corridor 1 m beyond the middle of the front (on its right, out of a counter-clockwise
+    footprint), on the side of its centre line facing it."""
+    mid = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+    probe = offset(mid, (b[0] - a[0], b[1] - a[1]), -1_000)
     for entry in streets:
         if contains_point([tuple(p) for p in entry["polygon"]], probe, strict=True):
             points = [tuple(p) for p in entry["points"]]

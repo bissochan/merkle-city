@@ -10,6 +10,17 @@ given by the block, which keeps colours distinct within a block.
 from typing import Any
 
 from merkle_city.core.geometry import Rect, area, height, overlaps, width
+from merkle_city.core.lots import chamfer, front_on_rect, inset_edges
+from merkle_city.core.poly import (
+    area2,
+    contains_point,
+    polygon_within,
+    segment_point_at_most,
+    segment_point_within,
+)
+from merkle_city.core.poly import (
+    bbox as poly_bbox,
+)
 from merkle_city.core.rng import Stream
 
 # type -> (floors, ring-0 floors, floor height, front setback, window bay) in mm
@@ -325,7 +336,9 @@ def plan_building(
     stream = seed_stream.fork("building").fork(lot_id)
     style = seed_stream.fork("style").fork(lot_id)
     whole_block = lot == block
-    measure = area(lot) if lot_area is None else lot_area
+    # A lot's own area sizes its building, as long as the rectangle that fits is not much
+    # smaller (a long thin rectangle on a big wedge is no place for a tower).
+    measure = area(lot) if lot_area is None else min(lot_area, area(lot) * 3 // 2)
     size = "small" if measure < SMALL_LOT_MM2 else "medium" if measure < LARGE_LOT_MM2 else (
         "large_centre" if ring == 0 else "large")  # fmt: skip
     weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
@@ -410,6 +423,154 @@ def plan_building(
         }
         if facade == "mural"
         else None,
+        "shape": None,
+        "lit_seed": stream.fork("lights").below(1 << 32),
+    }
+
+
+POLYGON_TYPES = {
+    "small": (("walkup", 55), ("shop", 45)),
+    "medium": (("walkup", 40), ("apartment", 35), ("shop", 25)),
+    "large": (("apartment", 55), ("office", 45)),
+}
+"""Buildings that fill an odd lot: no rowhouses, towers or wings."""
+POLYGON_ROOFS = {"classic": (("flat", 80), ("garden", 20)),
+                 "mixed": (("flat", 65), ("garden", 35)),
+                 "modern": (("flat", 60), ("garden", 40))}  # fmt: skip
+PROW_CUT_MM = 2_500
+PROW_PERMILLE = 500
+"""Corners sharper than 60 degrees are cut back into a blunt prow."""
+SETBACK_MM = (2_500, 4_000)
+FRONT_INSET_MM = 50
+"""Street fronts stand 5 cm back, so rounding never pushes a corner out of the lot."""
+FRONT_SLIVER_MM = 2
+
+
+def _edges_of(poly):
+    return list(zip(poly, list(poly[1:]) + [poly[0]], strict=True))
+
+
+def polygon_footprint(lot, fronts: list[bool]):
+    """The lot inset by the party gap on its sides off the street, with its sharp
+    corners blunted; and which of its edges face the street. None if nothing fits."""
+    inset = inset_edges(lot, [FRONT_INSET_MM if f else PARTY_GAP_MM for f in fronts])
+    if inset is None:
+        return None
+    street = [e for e, f in zip(_edges_of(inset), fronts, strict=True) if f]
+    blunt = chamfer(inset, PROW_CUT_MM, PROW_PERMILLE)
+    faces = [any(segment_point_at_most(a, b, p, FRONT_SLIVER_MM)
+                 and segment_point_at_most(a, b, q, FRONT_SLIVER_MM) for a, b in street)
+             for p, q in _edges_of(blunt)]  # fmt: skip
+    return blunt, [k for k, f in enumerate(faces) if f]
+
+
+def _polygon_roof_props(top, stream: Stream) -> list[list]:
+    """Props on free spots of a coarse grid, at least ROOF_PROP_INSET inside the roof."""
+    x0, y0, x1, y1 = poly_bbox(top)
+    i = ROOF_PROP_INSET_MM
+    edges = _edges_of(top)
+    spots = [(x, y) for x in range(x0 + i, x1 - i + 1, ROOF_PROP_STEP_MM)
+             for y in range(y0 + i, y1 - i + 1, ROOF_PROP_STEP_MM)
+             if contains_point(top, (x, y), strict=True)
+             and not any(segment_point_within(a, b, (x, y), i) for a, b in edges)]  # fmt: skip
+    count = min(len(spots), stream.between(*ROOF_PROP_COUNT))
+    return [[_pick(stream, ROOF_PROPS), x, y] for x, y in stream.shuffled(spots)[:count]]
+
+
+def curved_front_footprint(lot, fronts: list[bool], frame: dict, rect) -> tuple | None:
+    """A building squared off on three sides by the lot's rectangle (in its frame), whose
+    street front follows the lot (along a curved street); and its edges on the street."""
+    inset = inset_edges(lot, [FRONT_INSET_MM if f else PARTY_GAP_MM for f in fronts])
+    if inset is None:
+        return None
+    outline = front_on_rect(inset, frame, rect)
+    if outline is None or not polygon_within(lot, outline):
+        return None
+    street = [e for e, f in zip(_edges_of(lot), fronts, strict=True) if f]
+    reach = FRONT_INSET_MM + FRONT_SLIVER_MM
+    faces = [any(segment_point_at_most(a, b, p, reach) and segment_point_at_most(a, b, q, reach)
+                 for a, b in street) for p, q in _edges_of(outline)]  # fmt: skip
+    if not any(faces):
+        return None
+    return outline, [k for k, f in enumerate(faces) if f]
+
+
+def plan_polygon_building(
+    lot, fronts: list[bool], lot_id: str, ring: int, colour: int, architecture: str,
+    palette: dict[str, Any], seed_stream: Stream, scale: int = 0, shaped=None,
+) -> dict[str, Any] | None:  # fmt: skip
+    """A building whose footprint is a polygon: the lot inset 0.6 m off the street and
+    blunted at sharp corners (a wedge, a flatiron), or `shaped`, a (footprint, fronts)
+    already made (a curved front). Its fronts are the indices of the footprint's edges on
+    the street."""
+    found = shaped or polygon_footprint(lot, fronts)
+    if found is None:
+        return None
+    footprint, front_edges = found
+    stream = seed_stream.fork("building").fork(lot_id)
+    style = seed_stream.fork("style").fork(lot_id)
+    lot_area = area2(lot) // 2
+    size = "small" if lot_area < SMALL_LOT_MM2 else "medium" if lot_area < LARGE_LOT_MM2 else (
+        "large")  # fmt: skip
+    weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
+                    for name, w in POLYGON_TYPES[size])  # fmt: skip
+    kind = _pick(stream.fork("type"), weights)
+    floor_range, centre_range, floor_height, _, bay = TYPES[kind]
+    floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))
+    floors += FLOOR_BONUS[kind][scale]
+    tiers = [{"polygon": [list(p) for p in footprint], "z": [0, floors * floor_height],
+              "floors": floors, "part": "body"}]  # fmt: skip
+    top = footprint
+    if kind == "office" and floors >= 9 and stream.fork("tiers").chance(1, 2):
+        lower = stream.fork("tier-floors").between(floors // 2, floors - 3)
+        upper = inset_edges(footprint, [stream.fork("setback").between(*SETBACK_MM)]
+                            * len(footprint))  # fmt: skip
+        if upper is not None:
+            split = lower * floor_height
+            tiers = [{"polygon": [list(p) for p in footprint], "z": [0, split], "floors": lower,
+                      "part": "body"},
+                     {"polygon": [list(p) for p in upper], "z": [split, floors * floor_height],
+                      "floors": floors - lower, "part": "setback"}]  # fmt: skip
+            top = upper
+    cornice, string_course, balconies, shop = ORNAMENT[kind]
+    bonus = CLASSIC_BONUS[architecture]
+    roof = _pick(style.fork("roof"), POLYGON_ROOFS[architecture]) if kind != "office" else "flat"
+    ground = "shop" if _percent(stream.fork("ground"), shop) else "lobby"
+    facade = _pick(style.fork("facade"), FACADES)
+    facade = "plain" if facade == "mural" else facade
+    walls = len(palette["walls"])
+    accents = len(palette["accents"])
+    return {
+        "type": kind,
+        "floors": floors,
+        "floor_height": floor_height,
+        "fronts": front_edges,
+        "footprint": [list(p) for p in footprint],
+        "plan": "polygon",
+        "tiers": tiers,
+        "frame": {"origin": [0, 0], "heading": 0},
+        "colour": colour,
+        "accent": stream.fork("accent").below(accents),
+        "trim": 1 if _percent(style.fork("trim"), DARK_TRIM) else 0,
+        "windows": _pick(style.fork("windows"), WINDOWS[kind]),
+        "bay": bay,
+        "cornice": _percent(style.fork("cornice"), cornice + bonus),
+        "string_course": _percent(style.fork("string"), string_course + bonus),
+        "balconies": _percent(style.fork("balconies"), balconies),
+        "ground": ground,
+        "awning": ("striped" if _percent(style.fork("awning"), STRIPED_AWNING) else "plain")
+        if ground == "shop"
+        else None,
+        "roof": roof,
+        "parapet": roof == "flat" and _percent(style.fork("parapet"), PARAPET),
+        "roof_props": _polygon_roof_props(top, stream.fork("roof-props")) if roof == "flat" else [],
+        "roof_use": None,
+        "tower_cap": None,
+        "facade": facade,
+        "colour2": (colour + 1 + style.fork("colour2").below(walls - 1)) % walls
+        if facade == "two_tone"
+        else None,
+        "mural": None,
         "shape": None,
         "lit_seed": stream.fork("lights").below(1 << 32),
     }

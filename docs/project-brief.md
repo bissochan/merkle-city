@@ -166,3 +166,16 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Sugli isolati poligonali i lotti nascono da tagli successivi; gli edifici restano
   rettangoli ruotati lungo la strada. Edifici a cuneo, facciate curve, piazze tonde o
   triangolari, rotatorie e semafori più visibili sono le fasi successive.
+
+## Lotti e edifici che seguono le strade (planner/18) — decisioni confermate
+
+- Gli edifici restano squadrati come regola: sulle strade deformate lasciano più
+  marciapiede o cortile. Solo alcuni seguono il lotto (cunei, spicchi, "flatiron" con la
+  prua smussata, più spesso sui triangoli delle diagonali) e alcuni hanno la sola
+  facciata su strada che segue la curva, squadrati sugli altri tre lati.
+- Nella città radiale gli spicchi si dividono in lotti più piccoli, riempiti da più
+  edifici squadrati di altezze diverse.
+- I pezzi d'isolato piccoli e i triangoli tagliati dalle diagonali diventano piazzette
+  (fontana, statua, obelisco o un grande albero); i parchi seguono la forma
+  dell'isolato con viali dal centro.
+- Gli edifici rettangolari si orientano sulla corda dell'intero fronte su strada.

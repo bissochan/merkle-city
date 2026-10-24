@@ -7,7 +7,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from merkle_city.core.landmarks import MAJOR, MINOR
-from merkle_city.core.plan import build_plan
+from merkle_city.core.plan import build_plan, root_leaves
 from merkle_city.core.validate import validate_plan
 
 
@@ -87,3 +87,20 @@ def test_traffic_lights_keep_off_the_river_bank():
     plan = build_plan(dataset(b"\x86\x10\xef\x87", 1))
     assert plan["water"]["kind"] == "river"
     assert validate_plan(plan) == []
+
+
+def test_odd_lots_get_buildings_that_follow_them_and_plazas_appear():
+    seen: Counter = Counter()
+    for i in range(80):
+        root = sha256(b"odd" + i.to_bytes(2, "big")).digest()
+        plan = build_plan(root_leaves(root), root)
+        for block in plan["blocks"]:
+            for lot in block["lots"]:
+                if lot["use"] == "plaza":
+                    seen["plaza"] += 1
+                elif lot["use"] == "build" and lot["building"]["plan"] == "polygon":
+                    seen["polygon"] += 1
+                    assert all(isinstance(k, int) for k in lot["building"]["fronts"])
+            if block["kind"] == "park" and block["park"]["walks"]:
+                seen["walks"] += 1
+    assert seen["plaza"] and seen["polygon"] and seen["walks"], seen

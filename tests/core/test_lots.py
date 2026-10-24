@@ -3,7 +3,17 @@ from hashlib import sha256
 import pytest
 
 from merkle_city.core.layouts import plan_layout
-from merkle_city.core.lots import cut, fit, from_frame, frontage, inscribed_rect, subdivide
+from merkle_city.core.lots import (
+    chamfer,
+    cut,
+    fit,
+    from_frame,
+    frontage,
+    inscribed_rect,
+    inset_edges,
+    is_simple,
+    subdivide,
+)
 from merkle_city.core.network import build_network
 from merkle_city.core.poly import area2, polygon_within, polygons_overlap, rect_polygon
 from merkle_city.core.rng import Stream
@@ -52,3 +62,15 @@ def test_inscribed_squares():
     rect = inscribed_rect(triangle)
     assert polygon_within(triangle, rect_polygon(rect))
     assert (rect[2] - rect[0]) * (rect[3] - rect[1]) >= 200_000_000
+
+
+def test_insets_and_blunt_prows():
+    square = rect_polygon((0, 0, 10_000, 10_000))
+    # Edge k runs from vertex k: the east and west sides move 0.6 m in.
+    assert inset_edges(square, [0, 600, 0, 600]) == (
+        (600, 0), (9_400, 0), (9_400, 10_000), (600, 10_000))  # fmt: skip
+    assert inset_edges(square, [6_000] * 4) is None
+    sharp = ((0, 0), (40_000, 0), (0, 12_000))
+    blunt = chamfer(sharp, 2_500, 500)
+    assert len(blunt) == 4 and polygon_within(sharp, blunt)
+    assert is_simple(blunt) and not is_simple(((0, 0), (10, 10), (10, 0), (0, 10)))

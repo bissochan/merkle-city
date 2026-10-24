@@ -136,11 +136,19 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
             if river and polygon_near(river, lot_polygon, bank):
                 problems.append(f"{lot['id']} is built on the river or its bank")
             building = lot["building"]
+            shapes = []
             for tier in building["tiers"]:
-                tier_shape = tier_polygon(building, tier["rect"])
+                tier_shape = (_poly(tier["polygon"]) if "polygon" in tier
+                              else tier_polygon(building, tier["rect"]))  # fmt: skip
+                shapes.append(tier_shape)
                 solid.append(tier_shape)
                 if not polygon_within(lot_polygon, tier_shape):
                     problems.append(f"{lot['id']} building leaves its lot")
+            if building["plan"] == "polygon":
+                # A setback stands on its body; there are no towers or roof uses.
+                if any(not polygon_within(shapes[0], s) for s in shapes[1:]):
+                    problems.append(f"{lot['id']} setback leaves its body")
+                continue
             stack = [t for t in building["tiers"] if t["part"] in ("body", "setback")]
             top = tuple(stack[-1]["rect"])
             for tower in (t for t in building["tiers"] if t["part"] == "tower"):
