@@ -187,3 +187,10 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   un'isola grande. Isola con fontana, aiuole, albero o statua; auto che girano in senso
   antiorario; niente semafori.
 - Semafori più visibili: palo alto con braccio sopra la strada e luci accese.
+
+## Lungomare e strade di campagna (planner/20) — decisioni confermate
+
+- Il lungomare vale per tutti i layout: il mare comincia dove finisce la rete potenziale
+  su quel lato. Il canale resta sulla griglia, di cui segue le linee.
+- Nella città radiale i raggi proseguono in campagna fino al bordo della zolla; le
+  strade di campagna sono polilinee e il traffico tiene la destra anche lì.

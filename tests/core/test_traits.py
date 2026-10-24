@@ -13,10 +13,11 @@ def test_atmosphere_follows_root_and_terrain_follows_first_leaf():
     base = city_traits(seed(1), seed(2))
     other_root = city_traits(seed(3), seed(2))
     other_terrain = city_traits(seed(1), seed(4))
-    assert {k: v for k, v in base.items() if k != "terrain"} == {
-        k: v for k, v in other_terrain.items() if k != "terrain"
+    land = ("terrain", "layout")
+    assert {k: v for k, v in base.items() if k not in land} == {
+        k: v for k, v in other_terrain.items() if k not in land
     }
-    assert base["terrain"] == other_root["terrain"]
+    assert [base[k] for k in land] == [other_root[k] for k in land]
 
 
 def test_time_of_day_matches_its_rarity_table():

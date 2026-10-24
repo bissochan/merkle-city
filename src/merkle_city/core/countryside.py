@@ -9,14 +9,27 @@ the canal. Fields, orchards and woods are rectangles carved out of countryside
 pieces, clear of the railway, the river's bank and each other.
 """
 
+from fractions import Fraction
+from math import isqrt
 from typing import Any
 
 from merkle_city.core.geometry import Rect, intersection, overlaps
 from merkle_city.core.greenery import scatter
-from merkle_city.core.poly import bbox, polygons_overlap, rect_polygon
+from merkle_city.core.poly import (
+    bbox,
+    point_along,
+    polygon_within,
+    polygons_overlap,
+    polyline_length,
+    project,
+    rect_polygon,
+    strip_polygon,
+    toward,
+)
 from merkle_city.core.props import plan_lane
-from merkle_city.core.river import BANK_MM, crossings, rect_near
+from merkle_city.core.river import BANK_MM, crossings, crossings_along, rect_near
 from merkle_city.core.rng import Stream
+from merkle_city.core.streets import along
 from merkle_city.core.water import SIDES, Water
 
 RAILWAY_CHANCE = (3, 4)
@@ -52,6 +65,12 @@ COUNTRY_ROAD_MM = 8_000
 COUNTRY_CARRIAGEWAY_MM = 6_000
 COUNTRY_LANES_MM = (-1_500, 1_500)
 COUNTRY_ROADS = (1, 2)
+RAY_ROADS = (3, 5)
+"""Rays of a radial city carried on as country roads."""
+RAY_START_MM = 8_000
+"""A ray's road starts this far out from its outer intersection's middle."""
+ROAD_BOX_MM = 6_000
+ROAD_MIN_MM = 8_000
 EDGE_REACH_MM = 12_000
 """Intersections this close to the city's edge may send a road out."""
 """Roads leaving the city on each side that does not face the sea."""
@@ -59,15 +78,48 @@ MAX_BRIDGE_MM = 32_000
 """A road that would run along the river for longer than this is not built."""
 
 
-def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect], water: Water,
-                       terrain_seed: bytes, city=()) -> list[dict[str, Any]]:  # fmt: skip
-    """Roads from the outer intersections of the street network straight out to the slab's
-    edge, one or two on every side that does not face the sea, each from the middle of an
-    intersection near the city's edge and clear of the city's other pieces (`city`).
+def plan_country_roads(
+    site: Rect, intersections: list[dict], ground: list[Rect], water: Water, terrain_seed: bytes,
+    city=(), rays=None,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """Roads out to the slab's edge, clear of the city's pieces (`city`): one or two on
+    every side that does not face the sea, each straight out from the middle of an
+    intersection near the city's edge, or, given `rays` (a radial city: its outer
+    intersections and the directions of its rays), some of the rays carried on out.
     They bridge the river and the canal where they cross them."""
     stream = Stream(terrain_seed, "country-roads")
-    half = COUNTRY_ROAD_MM // 2
-    roads = []
+    roads: list[dict[str, Any]] = []
+    if rays is not None:
+        s = stream.fork("rays")
+        wanted = s.fork("count").between(*RAY_ROADS)
+        for node, direction in s.fork("order").shuffled(sorted(rays.items())):
+            if len(roads) == wanted:
+                break
+            corner = next(x for x in intersections if x["id"] == node)
+            if corner["bridge"]:
+                continue
+            centre = tuple(corner["point"])
+            # Start where the intersection ends along the ray.
+            norm = isqrt(direction[0] ** 2 + direction[1] ** 2)
+            reach = max(((v[0] - centre[0]) * direction[0] + (v[1] - centre[1]) * direction[1])
+                        // norm for v in corner["polygon"])  # fmt: skip
+            start = _ahead(centre, direction, max(reach + 1, RAY_START_MM))
+            end = _exit(site, start, direction)
+            # A slanting road's square end would poke out of the slab: draw it back.
+            half = COUNTRY_ROAD_MM // 2
+            while end is not None and not polygon_within(
+                rect_polygon(site), strip_polygon((start, end), -half, half)
+            ):
+                end = toward(end, start, 1_000)
+                if polyline_length((start, end)) < ROAD_MIN_MM:
+                    end = None
+            if end is None:
+                continue
+            road = _road(_compass(direction), node, start, end, None, water, city,
+                         s.fork(node))  # fmt: skip
+            if road:
+                roads.append(road)
+        return roads
     for side in SIDES:
         if side == water.side:
             continue
@@ -90,39 +142,93 @@ def plan_country_roads(site: Rect, intersections: list[dict], ground: list[Rect]
             start = bbox(corner["polygon"])[index]
             centre = corner["point"][1] if along_x else corner["point"][0]
             far = {"north": site[3], "south": site[1], "east": site[2], "west": site[0]}[side]
-            low, high = min(start, far), max(start, far)
-            if high - low < 4_000:
+            if abs(far - start) < 4_000:
                 continue
-            rect = (low, centre - half, high, centre + half) if along_x else (
-                centre - half, low, centre + half, high)  # fmt: skip
-            axis = "x" if along_x else "y"
-            bridges = crossings(water.river, rect, axis, 3_000) if water.river else []
-            if sum(b - a for a, b in bridges) > MAX_BRIDGE_MM:
-                continue
-            for w in water.rects if water.kind == "canal" else ():
-                if cut := intersection(rect, w):
-                    a, b = (cut[0], cut[2]) if along_x else (cut[1], cut[3])
-                    bridges.append([a - 3_000, b + 3_000])
-            if water.promenade and overlaps(rect, water.promenade):
-                continue
-            if any(polygons_overlap(rect_polygon(rect), piece) for piece in city):
-                continue
-            vehicles = []
-            for lane, offset in enumerate(COUNTRY_LANES_MM):
-                forward = offset < 0  # as on the city streets
-                heading = (0 if forward else 180) if along_x else (90 if forward else 270)
-
-                def place(d, o=offset, start=low, c=centre, ax=along_x):
-                    return (start + d, c + o) if ax else (c + o, start + d)
-
-                cars = plan_lane(0, high - low, place, heading, 1, s.fork(f"lane{lane}/{centre}"))
-                for car in cars:
-                    position = car[0] if along_x else car[1]
-                    if not any(a - 6_000 <= position <= b + 6_000 for a, b in bridges):
-                        vehicles.append(car)
-            roads.append({"side": side, "axis": axis, "from": corner["id"], "rect": list(rect),
-                          "bridges": bridges, "vehicles": vehicles})  # fmt: skip
+            a, b = ((start, centre), (far, centre)) if along_x else ((centre, start), (centre, far))
+            road = _road(side, corner["id"], a, b, "x" if along_x else "y", water, city,
+                         s.fork(f"lane/{centre}"))  # fmt: skip
+            if road:
+                roads.append(road)
     return roads
+
+
+def _road(side: str, node: str, a, b, axis, water: Water, city, s: Stream) -> dict | None:
+    """A road from a to b: its outline, bridges (mm along it) and traffic; None if it
+    would run along the river, reach the promenade or cross the city."""
+    points = (tuple(a), tuple(b))
+    half = COUNTRY_ROAD_MM // 2
+    outline = strip_polygon(points, -half, half)
+    if water.promenade and polygons_overlap(outline, rect_polygon(water.promenade)):
+        return None
+    if any(polygons_overlap(outline, piece) for piece in city):
+        return None
+    bridges = crossings_along(water.river, points, outline, 3_000) if water.river else []
+    if sum(e - f for f, e in bridges) > MAX_BRIDGE_MM:
+        return None
+    length = polyline_length(points)
+    for w in water.rects if water.kind == "canal" else ():
+        if cut := intersection(bbox(outline), w):
+            ends = [project(points, c) for c in rect_polygon(cut)]
+            bridges.append([max(0, min(ends) - 3_000), min(length, max(ends) + 3_000)])
+    place, heading = along(points)
+    vehicles = []
+    for lane, offset in enumerate(COUNTRY_LANES_MM):
+        forward = offset < 0  # right-hand traffic, as on the city streets
+
+        def lane_point(d, o=offset):
+            return place(d, o)
+
+        def lane_heading(d, ahead=forward):
+            return heading(d) if ahead else (heading(d) + 180) % 360
+
+        for car in plan_lane(0, length, lane_point, lane_heading, 1, s.fork(f"lane{lane}")):
+            d = project(points, (car[0], car[1]))
+            if not any(f - 6_000 <= d <= e + 6_000 for f, e in bridges):
+                vehicles.append(car)
+    return {"side": side, "axis": axis, "from": node, "points": [list(a), list(b)],
+            "polygon": [list(p) for p in outline], "rect": list(bbox(outline)),
+            "bridges": bridges, "vehicles": vehicles}  # fmt: skip
+
+
+def road_boxes(road: dict) -> list[Rect]:
+    """Rectangles that cover a road: itself when it runs along an axis, else short pieces
+    of it (for the relief, farmland and boats to keep clear of)."""
+    if road["axis"]:
+        return [tuple(road["rect"])]
+    points = [tuple(p) for p in road["points"]]
+    length = polyline_length(points)
+    half = COUNTRY_ROAD_MM // 2
+    boxes = []
+    for d in range(0, length, ROAD_BOX_MM):
+        piece = (point_along(points, d)[0], point_along(points, min(length, d + ROAD_BOX_MM))[0])
+        boxes.append(bbox(strip_polygon(piece, -half, half)))
+    return boxes
+
+
+def _ahead(p, direction, distance: int):
+    return toward(p, (p[0] + direction[0], p[1] + direction[1]), distance)
+
+
+def _exit(site: Rect, start, direction):
+    """Where the ray from `start` along `direction` leaves the site (clamped to it), or None
+    when that leaves too short a road."""
+    x0, y0, x1, y1 = site
+    dx, dy = direction
+    steps = []
+    if dx:
+        steps.append(Fraction((x1 if dx > 0 else x0) - start[0], dx))
+    if dy:
+        steps.append(Fraction((y1 if dy > 0 else y0) - start[1], dy))
+    t = min(steps)
+    end = (min(x1, max(x0, round(start[0] + dx * t))), min(y1, max(y0, round(start[1] + dy * t))))
+    return end if polyline_length((start, end)) >= ROAD_MIN_MM else None
+
+
+def _compass(direction) -> str:
+    dx, dy = direction
+    if abs(dx) >= abs(dy):
+        return "east" if dx > 0 else "west"
+    return "north" if dy > 0 else "south"
 
 
 def _span(side: str, ground: list[Rect], low: int, high: int) -> tuple[int, int]:

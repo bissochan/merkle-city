@@ -18,8 +18,8 @@ FOG_CHANCE = (1, 6)
 VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
 """The corner of the slab the camera looks from."""
 LAYOUTS = (("grid", 30), ("warped", 18), ("diagonal", 18), ("radial", 17), ("organic", 17))
-"""Street layouts (core/layouts.py); canals and seafronts keep to the grid."""
-FREE_LAYOUT_TERRAINS = ("inland", "river")
+"""Street layouts (core/layouts.py); a canal keeps to the grid, whose lines it follows."""
+FREE_LAYOUT_TERRAINS = ("inland", "river", "seafront")
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,
 # balconies), roof, trim (window frames, cornices: light then dark).

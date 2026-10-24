@@ -8,6 +8,7 @@ exact integer arithmetic.
 from typing import Any
 
 from merkle_city.core.clearance import SHAPES, Clearance, circle_overlaps_rect, circles
+from merkle_city.core.countryside import road_boxes
 from merkle_city.core.furniture import WALKS, Shapes, obstacles, strips
 from merkle_city.core.geometry import Rect, contains
 from merkle_city.core.lots import from_frame
@@ -20,6 +21,7 @@ from merkle_city.core.poly import (
     polygon_within,
     polygons_overlap,
     rect_polygon,
+    strip_polygon,
 )
 from merkle_city.core.props import vehicle_circles, vehicle_corners
 from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, STEP_MM, flat_grid
@@ -170,7 +172,7 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
 
     cross_sections = [strips(s, profiles) for s in plan["streets"]]
     drive = [r for cs in cross_sections for surface, r in cs if surface == "road"]
-    drive += [rect_polygon(country_carriageway(r)) for r in plan["countryside"]["roads"]]
+    drive += [country_carriageway(r) for r in plan["countryside"]["roads"]]
     roads = Shapes(drive)
     rings = [(x["point"], x["roundabout"]) for x in plan["intersections"] if x["roundabout"]]
 
@@ -217,12 +219,9 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     return problems
 
 
-def country_carriageway(road: dict[str, Any]) -> Rect:
+def country_carriageway(road: dict[str, Any]) -> Polygon:
     """The 6 m carriageway down the middle of an 8 m country road."""
-    x0, y0, x1, y1 = road["rect"]
-    if road["axis"] == "x":
-        return (x0, y0 + 1_000, x1, y1 - 1_000)
-    return (x0 + 1_000, y0, x1 - 1_000, y1)
+    return strip_polygon(_poly(road["points"]), -3_000, 3_000)
 
 
 def _countryside(plan: dict[str, Any]) -> list[str]:
@@ -253,17 +252,19 @@ def _countryside(plan: dict[str, Any]) -> list[str]:
         if not any(contains(f, rect) for f in fill):
             problems.append(f"farmland {list(rect)} is not on the countryside")
     pieces = plots + woods + ([tuple(railway["rect"])] if railway else [])
-    roads = [tuple(r["rect"]) for r in country["roads"]]
+    roads = [_poly(r["polygon"]) for r in country["roads"]]
     for road in roads:
-        if not contains(site, road) or on_city(road):
-            problems.append(f"country road {list(road)} leaves the site or crosses the city")
-        if any(_overlap(road, piece) for piece in plots + woods + rails[1:]):
-            problems.append(f"country road {list(road)} crosses farmland or the station")
+        if not polygon_within(rect_polygon(site), road) or any(
+            polygons_overlap(road, c) for c in city
+        ):
+            problems.append(f"country road {list(road[0])} leaves the site or crosses the city")
+        if any(polygons_overlap(road, rect_polygon(p)) for p in plots + woods + rails[1:]):
+            problems.append(f"country road {list(road[0])} crosses farmland or the station")
     if any(_overlap(a, b) for i, a in enumerate(pieces) for b in pieces[i + 1 :]):
         problems.append("farmland, woods or the railway overlap")
-    bare = rails + plots + roads
+    bare = Shapes([rect_polygon(r) for r in rails + plots] + roads)
     for x, y, *_ in plan["plants"]["items"]:
-        if any(contains(r, (x, y, x, y)) for r in bare):
+        if bare.holding((x, y)):
             problems.append(f"plant at {x}, {y} stands on the railway or farmland")
     port = plan["water_life"]["port"]
     if port:
@@ -301,7 +302,7 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     flat += _rects(plan["water_life"]["jetties"])
     country = plan["countryside"]
     railway = country["railway"]
-    flat += [tuple(r["rect"]) for r in country["roads"]]
+    flat += [b for r in country["roads"] for b in road_boxes(r)]
     flat += [tuple(railway[k]) for k in ("rect", "station", "platform")
              if railway and railway[k]]  # fmt: skip
     flat += [tuple(r[:4]) for r in country["fields"] + country["orchards"]]
@@ -343,7 +344,7 @@ def _street_life(plan: dict[str, Any], cross_sections, river: River | None) -> l
     decks += [bbox(s["polygon"]) for s in plan["streets"] if s["bridges"]]
     decks = [(r[0] - m, r[1] - m, r[2] + m, r[3] + m) for r in decks] + piers
     railway = plan["countryside"]["railway"]
-    decks += [tuple(r["rect"]) for r in plan["countryside"]["roads"] if r["bridges"]]
+    decks += [b for r in plan["countryside"]["roads"] if r["bridges"] for b in road_boxes(r)]
     if railway and railway["bridges"]:
         decks.append(tuple(railway["rect"]))
     if life["port"]:

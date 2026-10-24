@@ -1,4 +1,4 @@
-# City plan format (plan_version 19, planner/19)
+# City plan format (plan_version 20, planner/20)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -175,8 +175,11 @@ data never moves it:
   `["v", i]` with i, j in {-1, 0}) becomes a canal: its corridors are 3 m quays
   either side of 10 m of water, and its intersections are stone bridges. The
   canal continues across the countryside.
-- `seafront`: the sea lies on one `side` beyond the corridors of a full 3 × 3
-  city and an 8 m promenade (`site.promenade`).
+- `seafront`: the sea lies on one `side` beyond an 8 m promenade
+  (`site.promenade`) that starts where the whole potential street network of the
+  layout ends on that side (on the grid, beyond the corridors of a full 3 × 3 city),
+  so it never moves when data is appended. The canal keeps to the grid, whose lines
+  it follows.
 
 `water.rects` holds the water; `site.water` the part outside the street corridors.
 
@@ -195,7 +198,7 @@ from `root`, so any data change changes the mood; terrain comes from
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
 | `view` | southeast, southwest, northwest, northeast, 25 each | root |
 | `terrain` | river 35, inland 30, seafront 20, canal 15 | terrain_seed |
-| `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal and seafront: grid) | terrain_seed |
+| `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal: grid) | terrain_seed |
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
 in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a
@@ -476,15 +479,23 @@ piers and jetties.
 `countryside`, from the terrain seed:
 
 - `roads`: country roads from the street network out to the slab's edge, 1–2 on
-  every side that does not face the sea, each straight out from the middle of an
-  intersection within 12 m of the city's edge (not a bridge), from that
-  intersection's outermost point, clear of the city's other pieces. A road is 8 m
-  wide (a 6 m carriageway between gravel shoulders), flat, `{side, axis, from,
-  rect, bridges}`, `from` being the intersection it leaves from; it bridges the
-  river and the canal (a road that would run along the river for more than 32 m
-  is dropped) and crosses the railway on a level crossing. Its
-  traffic joins `vehicles.items`, as on the city streets, clear of bridges and of
-  the level crossing; the station keeps off the roads.
+  every side that does not face the sea, each straight out along an axis from the
+  middle of an intersection within 12 m of the city's edge (not a bridge), from
+  that intersection's outermost point, clear of the city's other pieces. In a
+  radial city, 3–5 of the rays carry on out instead, from their outer intersection
+  (from where it ends along the ray, at least 8 m out) to the slab's edge, drawn
+  back a metre at a time until the road's square end lies on the slab; such a
+  slanting road is not built where it would meet the railway (a level crossing is
+  square to the tracks). A road is 8 m wide (a 6 m carriageway between gravel
+  shoulders), flat, `{side, axis, from, points, polygon, rect, bridges}`: `from`
+  the intersection it leaves from, `points` its centre line, `polygon` its outline,
+  `rect` the outline's bounding box, `axis` `x`, `y` or null when it slants,
+  `bridges` spans in mm along it. It bridges the river and the canal (a road that
+  would run along the river for more than 32 m is dropped) and crosses the railway
+  on a level crossing. Farmland, the relief and boats keep clear of a slanting road
+  through 6 m pieces of it, each with its bounding box. Its
+  traffic joins `vehicles.items`, right-hand as on the city streets, clear of
+  bridges and of the level crossing; the station keeps off the roads.
 - `railway` (3 cities in 4, when the border has room): two tracks on an 8 m bed
   along one side of the city that does not face the sea, from edge to edge of the
   slab, stopping at the promenade. From the city's outer ground edge: 1 m of

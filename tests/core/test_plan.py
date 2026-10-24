@@ -16,20 +16,20 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # a seafront, a three-bend river and an inland city (the last two on warped grids); from
 # 7, 9 and 10, a radial, a diagonal and an organic layout.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "a34a294eab5f06a9ff55bb6b8d3329e982ca52b41dc5ef5e59a19d783a81dc70",
-    (9, 0): "c5ff67e640c284aa0c82d58883e8b828927bbbab8d9545dc16d62f0b3f14cd79",
-    (9, 1): "ceb63f118a40caf0601ef3ed5ce480168d64a81cc63b481f5d7109ea8351c56d",
-    (9, 3): "9ae8670aa808238308c17a82c986866faa600e880f340bdfe52457802950c78f",
-    (9, 5): "1a84b5603ae130052a211f89d58ddd84346f4c2370a11b76c86f531eca3967a3",
-    (9, 7): "caae9a9f1eaed471a9b870a3d4d9bf58ddcd5742b15804ce3c5b49d25266ae26",
-    (9, 9): "e2334e43af978f8594d988172fabe44e1b9f04e47eccef2f55411a1225b42f9e",
-    (9, 10): "8d75bd4b798fba4da7621b200ed60b29fcfc1566f3de2e31c59a78e929dd32a6",
+    (1, 0): "c04bd3e32359395e643b69c914ea06d28f32e5f95a98cb71356ed7d9b6dff93e",
+    (9, 0): "9ddd349fd7753fe745f8597987c726ef169e335492c91dc5c1c29bd98d1947c3",
+    (9, 1): "e79c50d5ce9a848a65232108829ebc8aceae1a9e62699d4148cf3a7ea00dd1d2",
+    (9, 3): "84005654d4861d0a99e62565dddd9b30baad4d274f56a3f7e49fe95d60542962",
+    (9, 5): "1d8d70b20feb254ab9b1038df0108de85d2cd9c60d490173ab36cdc2a57efa23",
+    (9, 7): "61961253a9de627fb6e549ac15c0e3561efded7c6292ba0329db29149d1e66d1",
+    (9, 9): "270e65315e8c4619da7698bad70e664f6c6893c69c7b25eb05aeaaf709ba18d5",
+    (9, 10): "3fe4dcdcd43a13171a329ca8ef1a94a3eb43dcf70625f723181ef2deb1f15e95",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (19, "planner/19")
+    assert (PLAN_VERSION, ALGORITHM) == (20, "planner/20")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 

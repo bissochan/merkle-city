@@ -10,7 +10,12 @@ from hashlib import sha256
 from typing import Any
 
 from merkle_city.core.blocks import largest, plan_block, scatter_inside
-from merkle_city.core.countryside import plan_country_roads, plan_farmland, plan_railway
+from merkle_city.core.countryside import (
+    plan_country_roads,
+    plan_farmland,
+    plan_railway,
+    road_boxes,
+)
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
@@ -28,7 +33,7 @@ from merkle_city.core.layouts import choose_roundabouts, plan_layout
 from merkle_city.core.lots import inscribed_rect
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.network import build_network, city_network
-from merkle_city.core.poly import area2, as_rect, bbox
+from merkle_city.core.poly import area2, as_rect, bbox, polygons_overlap, rect_polygon
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
@@ -38,16 +43,15 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import (
     PROMENADE_MM,
     QUAY_MM,
-    SEA_START_MM,
     Water,
     intersection_on_canal,
     plan_water,
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 19
+PLAN_VERSION = 20
 """Schema of the JSON document."""
-ALGORITHM = "planner/19"
+ALGORITHM = "planner/20"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -112,7 +116,7 @@ def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
                 cx - side // 2 + side,
                 cy - side // 2 + side,
             )
-    reach = SEA_START_MM + SEA_VIEW_MM
+    reach = water.sea_start + SEA_VIEW_MM
     if water.side == "north":
         y1 = max(y1, reach)
     elif water.side == "south":
@@ -234,12 +238,18 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     root = merkle_root(leaves) if root is None else root
     terrain_seed = leaves[0]
     traits = city_traits(root, terrain_seed)
-    water = plan_water(traits["terrain"], terrain_seed)
     city = blocks(leaves)
     scale = city_scale(group_size(len(leaves)))
 
     grid = traits["layout"] == "grid"
     layout = plan_layout(traits["layout"], terrain_seed)
+    # A seafront's promenade starts where the whole potential network ends on its side.
+    potential = build_network(layout)
+    outline = [p for e in potential.edges for p in e.polygon]
+    outline += [p for n in potential.nodes for p in n.polygon]
+    x0, y0, x1, y1 = bbox(outline)
+    reach = {"north": y1, "south": -y0, "east": x1, "west": -x0}
+    water = plan_water(traits["terrain"], terrain_seed, reach)
 
     def wet(node: str, point) -> bool:
         """No roundabout on the canal or by the river."""
@@ -268,12 +278,21 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         apron = city_apron(pieces, box)
     site = _site(ground, water)
     site["apron"] = [[list(p) for p in a] for a in apron]
+    rays = None
+    if traits["layout"] == "radial":
+        # A radial city's rays carry on out into the countryside.
+        rays = {n.id: n.point for n in network.nodes if n.id.startswith("x_o")}
     country_roads = plan_country_roads(tuple(site["rect"]), streets["intersections"], ground,
-                                       water, terrain_seed, pieces)  # fmt: skip
-    roads = [tuple(r["rect"]) for r in country_roads]
+                                       water, terrain_seed, pieces, rays)  # fmt: skip
+    roads = [b for r in country_roads for b in road_boxes(r)]
     railway = plan_railway(tuple(site["rect"]), ground, water, terrain_seed, roads)
     if railway:
-        # No car waits on a level crossing or its ramps.
+        # A level crossing is square to the tracks: a slanting road that would cross them
+        # is not built. No car waits on a level crossing or its ramps.
+        bed = rect_polygon(tuple(railway["rect"]))
+        country_roads = [r for r in country_roads if r["axis"] or not polygons_overlap(
+            tuple(map(tuple, r["polygon"])), bed)]  # fmt: skip
+        roads = [b for r in country_roads for b in road_boxes(r)]
         x0, y0, x1, y1 = railway["rect"]
         crossing = (x0 - 5_000, y0 - 5_000, x1 + 5_000, y1 + 5_000)
         for road in country_roads:
@@ -331,8 +350,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     water_life = plan_water_life(water, site, streets["streets"], streets["intersections"],
                                  entries, landmarks, taken, clearance, terrain_seed,
                                  ([tuple(railway["rect"])] if railway and railway["bridges"]
-                                  else []) + [tuple(r["rect"]) for r in country_roads
-                                              if r["bridges"]])  # fmt: skip
+                                  else []) + [b for r in country_roads if r["bridges"]
+                                              for b in road_boxes(r)])  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
     piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,

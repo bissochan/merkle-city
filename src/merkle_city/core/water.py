@@ -38,9 +38,13 @@ class Water:
     """Water, in absolute coordinates, clipped to the world extent."""
     promenade: Rect | None = None
     river: River | None = None
+    sea_start: int = SEA_START_MM
+    """Sea only: how far from the centre the sea begins, beyond the promenade."""
 
 
-def plan_water(terrain: str, terrain_seed: bytes) -> Water:
+def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None = None) -> Water:
+    """The water. `reach` gives how far the potential street network reaches on each side
+    (mm from the centre): a seafront's promenade starts there."""
     stream = Stream(terrain_seed, "water")
     w = WORLD_HALF_MM
     if terrain == "river":
@@ -53,12 +57,13 @@ def plan_water(terrain: str, terrain_seed: bytes) -> Water:
         return Water("canal", line=line, rects=(rect,))
     if terrain == "seafront":
         side = stream.fork("side").choice(SIDES)
-        s, p = SEA_START_MM, SEA_START_MM - PROMENADE_MM
+        p = reach[side] if reach else SEA_START_MM - PROMENADE_MM
+        s = p + PROMENADE_MM
         sea = {"north": (-w, s, w, w), "east": (s, -w, w, w),
                "south": (-w, -w, w, -s), "west": (-w, -w, -s, w)}[side]  # fmt: skip
         promenade = {"north": (-w, p, w, s), "east": (p, -w, s, w),
                      "south": (-w, -s, w, -p), "west": (-s, -w, -p, w)}[side]  # fmt: skip
-        return Water("sea", side=side, rects=(sea,), promenade=promenade)
+        return Water("sea", side=side, rects=(sea,), promenade=promenade, sea_start=s)
     return Water("none")
 
 
@@ -83,7 +88,7 @@ def intersection_on_canal(i: int, j: int, water: Water) -> bool:
 def pier(water: Water) -> Rect:
     """A pier from the promenade into the sea, on the city's centre line."""
     width, length = PIER
-    s = SEA_START_MM
+    s = water.sea_start
     return {
         "north": (-width // 2, s, width // 2, s + length),
         "south": (-width // 2, -s - length, width // 2, -s),

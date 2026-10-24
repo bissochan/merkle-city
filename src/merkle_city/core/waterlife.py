@@ -31,7 +31,7 @@ from merkle_city.core.poly import bbox
 from merkle_city.core.props import PAINTS
 from merkle_city.core.river import River, point_near
 from merkle_city.core.rng import Stream
-from merkle_city.core.water import PROMENADE_MM, SEA_START_MM, Water
+from merkle_city.core.water import PROMENADE_MM, Water
 
 # name -> (length, width) in mm
 BOAT_TYPES = {
@@ -289,7 +289,7 @@ def _port(water: Water, site: Rect, harbour: Harbour, stream: Stream) -> dict[st
     if not stream.fork("exists").chance(*PORT_CHANCE):
         return None
     side = water.side
-    s0 = SEA_START_MM
+    s0 = water.sea_start
     out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]
     along_x = side in ("north", "south")
     sign = 1 if side in ("north", "east") else -1
@@ -335,7 +335,7 @@ def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
     wind. Returns the port."""
     port = _port(water, site, harbour, stream.fork("port"))
     side = water.side
-    s0 = SEA_START_MM
+    s0 = water.sea_start
     out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]
     along_x = side in ("north", "south")
     width, length = SEA_JETTY

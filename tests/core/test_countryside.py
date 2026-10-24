@@ -6,7 +6,7 @@ from hashlib import sha256
 from merkle_city.core.buildings import CIVIC, SKYSCRAPER_SHAPES
 from merkle_city.core.layout import city_scale, group_size
 from merkle_city.core.plan import build_plan
-from merkle_city.core.poly import bbox
+from merkle_city.core.poly import bbox, rect_polygon
 from merkle_city.core.validate import validate_plan
 
 
@@ -80,16 +80,21 @@ def test_country_roads_reach_the_slab_edge_on_every_land_side():
         roads = plan["countryside"]["roads"]
         sides = {road["side"] for road in roads}
         land = {"north", "south", "east", "west"} - {plan["water"]["side"]}
-        assert len(sides) >= len(land) - 1, (i, sides)
+        if plan["traits"]["layout"] == "radial":
+            assert roads, i  # some of its rays carry on out
+        else:
+            assert len(sides) >= len(land) - 1, (i, sides)
         for road in roads:
-            x0, y0, x1, y1 = road["rect"]
-            assert x0 == site[0] or y0 == site[1] or x1 == site[2] or y1 == site[3]
-    assert validate_plan(plan) == []
+            # A slanting road is drawn back so that its square end stays on the slab.
+            x, y = road["points"][-1]
+            gap = min(x - site[0], y - site[1], site[2] - x, site[3] - y)
+            assert gap <= (0 if road["axis"] else 8_000), (i, road["points"])
+        assert validate_plan(plan) == []
 
 
 def test_validator_reports_a_country_road_through_the_city():
     plan = build_plan(dataset(b"roads", 9))
     road = plan["countryside"]["roads"][0]
     x0, y0, x1, y1 = bbox(plan["blocks"][0]["polygons"][0])
-    road["rect"] = [x0, y0, x0 + 8_000, y1]
+    road["polygon"] = [list(p) for p in rect_polygon((x0, y0, x0 + 8_000, y1))]
     assert any("crosses the city" in p for p in validate_plan(plan))
