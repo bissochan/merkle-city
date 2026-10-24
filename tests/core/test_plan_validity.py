@@ -72,3 +72,11 @@ def test_validator_reports_problems():
     assert any("leaves its lot" in problem for problem in validate_plan(plan))
     plan["landmarks"] = []
     assert "the city has no landmark" in validate_plan(plan)
+
+
+def test_a_fallback_landmark_keeps_its_plaza_trees_out_of_the_river():
+    # One block crossed by the river, no room in the countryside: the fallback landmark
+    # stands on the wet block, and its plaza trees must stay off the banks.
+    plan = build_plan(dataset(b'\x8b\xa9\x00\xbd"\t\x95\xbb', 1))
+    assert plan["water"]["kind"] == "river"
+    assert validate_plan(plan) == []

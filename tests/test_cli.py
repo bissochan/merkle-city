@@ -59,3 +59,23 @@ def test_output_folder_inside_the_input_is_left_out(tmp_path):
     plan = json.loads((out / "plan.json").read_text("utf-8"))
     assert plan["leaf_count"] == 2
     assert first.stdout.splitlines()[0] == second.stdout.splitlines()[0]  # same root
+
+
+def test_plan_from_a_bare_root(tmp_path):
+    root = "07d3cb061c955881b32915295272de60da323b95a216c48adb36558267513679"
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["plan", "--root", root, "--blocks", "4", "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    plan = json.loads((out / "plan.json").read_text("utf-8"))
+    assert plan["root"] == root and plan["source"] == "root" and len(plan["blocks"]) == 4
+    again = runner.invoke(app, ["plan", "--root", root, "--blocks", "4", "--out", str(out)])
+    assert f"plan hash     {plan_hash(plan)}" in again.output
+
+
+def test_root_needs_64_hex_digits_and_excludes_an_input(tmp_path):
+    source = tmp_path / "data.txt"
+    source.write_bytes(b"a\n")
+    assert runner.invoke(app, ["plan", "--root", "abc"]).exit_code != 0
+    assert runner.invoke(app, ["plan", "--root", "ab" * 31]).exit_code != 0
+    both = runner.invoke(app, ["plan", str(source), "--root", "ab" * 32])
+    assert both.exit_code != 0 and "exactly one" in both.output

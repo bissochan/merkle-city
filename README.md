@@ -42,6 +42,13 @@ When the output folder lies inside the input folder, it is left out of the
 dataset, so building again gives the same city.
 
 ```bash
+uv run merkle-city build --root 07d3cb061c955881b32915295272de60da323b95a216c48adb36558267513679 --out out/root
+```
+
+`--root` builds a city straight from a 64-digit merkle root, with no dataset
+(`--blocks` 1–9, default 9); the same root always gives the same city.
+
+```bash
 uv run merkle-city prove data/photos trip/beach.jpg --out out/proof
 ```
 

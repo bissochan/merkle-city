@@ -1,4 +1,4 @@
-# City plan format (plan_version 13, planner/13)
+# City plan format (plan_version 14, planner/14)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -22,6 +22,12 @@ the canonical form.
 ## Blocks
 
 A city is a small diorama of 1 to 9 blocks (`isolati`) on a 3 × 3 grid.
+
+`source` is `leaves` for a city built from a dataset, or `root` for one built from
+a bare merkle root (`--root`): then the leaves are 1–9 stand-ins, one per block,
+`sha256("merkle-city/root-leaf/v1" || root || u32be(i))`, and `root` is the given
+root rather than theirs, so the atmosphere and the landmarks follow it while the
+stand-ins seed the blocks and the terrain. `leaf_count` counts the stand-ins.
 
 - Leaves are grouped into aligned groups of `group_size` = the smallest power of
   two that gives at most 9 groups. Each complete group is a subtree of the

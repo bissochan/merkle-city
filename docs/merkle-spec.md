@@ -90,3 +90,12 @@ the node on the side opposite its sibling, must give the root.
 `proof.json` holds `root`, `leaf_index`, `leaf_hash`, `leaf_count`, `block` (the
 block the leaf's group became, `leaf_index // group_size`) and `path` as
 `[side, hex]` pairs. It never holds the file name or the content.
+
+## Cities from a bare root
+
+`merkle-city build --root <hex>` (or `plan --root`) builds a city with no dataset
+from a 32-byte root. Each of its `--blocks` (1–9, default 9) blocks gets a
+stand-in leaf `sha256("merkle-city/root-leaf/v1" || root || u32be(i))`, and the
+plan keeps the given root, with `source: "root"`. It is not a merkle tree of
+those stand-ins: the same root always gives the same city, but no file can be
+proven to belong to it.

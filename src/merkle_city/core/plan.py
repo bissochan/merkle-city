@@ -34,9 +34,9 @@ from merkle_city.core.traits import city_traits
 from merkle_city.core.water import PROMENADE_MM, QUAY_MM, SEA_START_MM, Water, plan_water
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 13
+PLAN_VERSION = 14
 """Schema of the JSON document."""
-ALGORITHM = "planner/13"
+ALGORITHM = "planner/14"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
@@ -138,9 +138,26 @@ def _meadow(fill, landmarks, water: Water, terrain_seed: bytes,
     return plants
 
 
-def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
-    """Plan for already-hashed leaves in dataset order."""
-    root = merkle_root(leaves)
+ROOT_LEAF_DOMAIN = b"merkle-city/root-leaf/v1"
+ROOT_BLOCKS = 9
+
+
+def root_leaves(root: bytes, blocks: int = ROOT_BLOCKS) -> list[bytes]:
+    """Stand-in leaves for a city drawn from a bare root, one per block:
+    `sha256(domain || root || u32be(i))`. They seed the blocks and the terrain; the
+    atmosphere still comes from the root itself."""
+    if not 1 <= blocks <= ROOT_BLOCKS:
+        raise ValueError(f"a city has 1 to {ROOT_BLOCKS} blocks, got {blocks}")
+    if len(root) != 32:
+        raise ValueError(f"a merkle root is 32 bytes, got {len(root)}")
+    return [sha256(ROOT_LEAF_DOMAIN + root + i.to_bytes(4, "big")).digest() for i in range(blocks)]
+
+
+def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, Any]:
+    """Plan for already-hashed leaves in dataset order. With `root`, the leaves are the
+    stand-ins of `root_leaves` and the city takes that root instead of theirs."""
+    source = "leaves" if root is None else "root"
+    root = merkle_root(leaves) if root is None else root
     terrain_seed = leaves[0]
     traits = city_traits(root, terrain_seed)
     water = plan_water(traits["terrain"], terrain_seed)
@@ -168,8 +185,13 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
     if major:
         landmarks.insert(0, major)
         dressing_plants, dressing_benches = plaza_dressing(major, Stream(root, "plaza"))
-        plants += dressing_plants
-        benches += dressing_benches
+
+        # A fallback landmark may stand on a block the river crosses: keep off its banks.
+        def dry(item, river=water.river):
+            return not (river and point_near(river, (item[0], item[1]), BANK_MM))
+
+        plants += [p for p in dressing_plants if dry(p)]
+        benches += [b for b in dressing_benches if dry(b)]
 
     entries = []
     for block in city:
@@ -207,6 +229,7 @@ def build_plan(leaves: Sequence[bytes]) -> dict[str, Any]:
         "algorithm": ALGORITHM,
         "units": "mm",
         "root": root.hex(),
+        "source": source,
         "leaf_count": len(leaves),
         "group_size": group_size(len(leaves)),
         "scale": scale,

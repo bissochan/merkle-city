@@ -2953,9 +2953,10 @@ def add_overlay(plan, framing: Framing, note: str = "") -> None:
     fonts = Path(bpy.utils.system_resource("DATAFILES", path="fonts"))
     curve = bpy.data.curves.new("overlay", "FONT")
     curve.font = bpy.data.fonts.load(str(fonts / "DejaVuSansMono.woff2"))
+    size = "from the root alone" if plan["source"] == "root" else f"{plan['leaf_count']} leaves"
     curve.body = (
         f"merkle root {plan['root']}\n"
-        f"{plan['leaf_count']} leaves · {len(plan['blocks'])} blocks · "
+        f"{size} · {len(plan['blocks'])} blocks · "
         f"{plan['traits']['palette']['name']} · {plan['algorithm']}"
     ) + (f"\n{note}" if note else "")
     curve.size = width * 0.0125

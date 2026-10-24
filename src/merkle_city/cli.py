@@ -17,7 +17,7 @@ from merkle_city.core.inputs import (
     leaves_from_lines,
 )
 from merkle_city.core.merkle import audit_path, merkle_root, root_from_path
-from merkle_city.core.plan import build_plan, plan_hash
+from merkle_city.core.plan import ROOT_BLOCKS, build_plan, plan_hash, root_leaves
 from merkle_city.core.validate import validate_plan
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -29,6 +29,20 @@ InputArg = Annotated[
     ),
 ]
 KeepEmpty = Annotated[bool, typer.Option(help="Keep empty lines as leaves.")]
+MaybeInput = Annotated[
+    Path | None,
+    typer.Argument(
+        exists=True,
+        help="A text file (one leaf per line) or a directory (one per file); or use --root.",
+    ),
+]
+RootOption = Annotated[
+    str | None,
+    typer.Option("--root", help="Build from a bare merkle root (64 hex digits), no dataset."),
+]
+BlocksOption = Annotated[
+    int, typer.Option(min=1, max=ROOT_BLOCKS, help="Blocks of a city built from --root.")
+]
 
 
 def _env_int(name: str) -> int | None:
@@ -57,13 +71,35 @@ def _read_leaves(source: Path, keep_empty: bool, exclude: Path | None = None) ->
     return leaves
 
 
-def _write_plan(leaves: list[Leaf], out: Path, started: float) -> tuple[dict, str]:
-    plan = build_plan([leaf.hash for leaf in leaves])
+def _hashes(
+    source: Path | None, root_hex: str | None, blocks: int, keep_empty: bool, exclude: Path
+) -> tuple[list[bytes], bytes | None]:
+    """Leaf hashes of the dataset, or the stand-in leaves of a bare root (and that root)."""
+    if (source is None) == (root_hex is None):
+        raise typer.BadParameter("give an INPUT or --root, exactly one of the two")
+    if root_hex is not None:
+        try:
+            root = bytes.fromhex(root_hex)
+        except ValueError as error:
+            raise typer.BadParameter(f"--root is not hexadecimal: {root_hex}") from error
+        if len(root) != 32:
+            raise typer.BadParameter(f"--root must be 64 hex digits, got {len(root_hex)}")
+        return root_leaves(root, blocks), root
+    return [leaf.hash for leaf in _read_leaves(source, keep_empty, exclude=exclude)], None
+
+
+def _write_plan(
+    hashes: list[bytes], out: Path, started: float, root: bytes | None = None
+) -> tuple[dict, str]:
+    plan = build_plan(hashes, root)
     digest = plan_hash(plan)
     out.mkdir(parents=True, exist_ok=True)
     (out / "plan.json").write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", "utf-8")
     typer.echo(f"root          {plan['root']}")
-    typer.echo(f"leaves        {plan['leaf_count']}")
+    if plan["source"] == "root":
+        typer.echo(f"leaves        none: a city from the root alone, {len(hashes)} blocks")
+    else:
+        typer.echo(f"leaves        {plan['leaf_count']}")
     typer.echo(f"blocks        {len(plan['blocks'])} (scale {plan['scale']})")
     typer.echo(f"palette       {plan['traits']['palette']['name']}")
     typer.echo(f"plan hash     {digest}")
@@ -133,16 +169,25 @@ def root(source: InputArg, keep_empty: KeepEmpty = False) -> None:
 
 
 @app.command()
-def plan(source: InputArg, out: OutOption = None, keep_empty: KeepEmpty = False) -> None:
-    """Write plan.json only, without Blender."""
+def plan(
+    source: MaybeInput = None,
+    root: RootOption = None,
+    blocks: BlocksOption = ROOT_BLOCKS,
+    out: OutOption = None,
+    keep_empty: KeepEmpty = False,
+) -> None:
+    """Write plan.json only, without Blender, from a dataset or a bare root."""
     out_dir = _out(out)
     started = time.perf_counter()
-    _write_plan(_read_leaves(source, keep_empty, exclude=out_dir), out_dir, started)
+    hashes, root_hash = _hashes(source, root, blocks, keep_empty, out_dir)
+    _write_plan(hashes, out_dir, started, root_hash)
 
 
 @app.command()
 def build(
-    source: InputArg,
+    source: MaybeInput = None,
+    root: RootOption = None,
+    blocks: BlocksOption = ROOT_BLOCKS,
     out: OutOption = None,
     engine: EngineOption = None,
     resolution: ResolutionOption = 2048,
@@ -152,11 +197,12 @@ def build(
     ] = True,
     keep_empty: KeepEmpty = False,
 ) -> None:
-    """Write plan.json, city.blend, city.png and city.glb."""
+    """Write plan.json, city.blend, city.png and city.glb, from a dataset or a bare root."""
     out_dir = _out(out)
+    hashes, root_hash = _hashes(source, root, blocks, keep_empty, out_dir)
     blender = _blender()
     started = time.perf_counter()
-    _, digest = _write_plan(_read_leaves(source, keep_empty, exclude=out_dir), out_dir, started)
+    _, digest = _write_plan(hashes, out_dir, started, root_hash)
     _render(blender, out_dir, digest, engine=_engine(engine), resolution=resolution,
             overlay=overlay, draco=draco)  # fmt: skip
 
@@ -200,7 +246,7 @@ def prove(
     root_hash = merkle_root(hashes)
     if root_from_path(hashes[index], path) != root_hash:
         raise AssertionError("the audit path does not reach the root")
-    plan, digest = _write_plan(leaves, out_dir, started)
+    plan, digest = _write_plan(hashes, out_dir, started)
     block = index // plan["group_size"]
     proof = {
         "root": root_hash.hex(),
