@@ -16,22 +16,22 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 # canal (on the grid), a seafront, a three-bend river, an inland city and a lake; from 0,
 # 7, 9 and 10, a radial seafront, a radial, a diagonal and an organic layout.
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "becc5b038066caea40b60f93394ecdbaab31dd12f970806982534357831de3b6",
-    (9, 0): "24041784e26fdc9d3fbaef1c2aa246f40a4fc4a170946fce395fba57abe5a7b7",
-    (9, 1): "6234c394a77b76ed76af2e309156eba27cc6c11adbb9559d742bcc94f61feafb",
-    (9, 3): "c30f4443e9ceb00c18a0df14dcd07bdf7682ad2481f1bea739266bd92d929538",
-    (9, 5): "9a3bc252a0f19868d07ce9ea7881bf1867f487a3a7118fccc5671a90fd3e4768",
-    (9, 7): "13ce16e23bb246baa4bd5f941c2debdfb12ab6dfd8a56474a656df9cb70e69fb",
-    (9, 9): "463e5f783677b8f80863c8851eb44ced8d3713e3382197ea8570209baae27e6f",
-    (9, 10): "cfdf0612a93d8605cd96ca5d9c0c30ba9b57930cdf387d0e7467f748ff1827e6",
-    (9, 11): "f36c4bcf1ca4efb28fd3d41ac844a6660edb9520f6f04fd4aa6ed0e52902c55e",
-    (9, 20): "992b93f5e1b227a76ae01ac219bd4ce656e6f93b1803b0229c537b452437dd69",
+    (1, 0): "a35f92bf7c76eb2d8eb5d29b86d5b2d73b74be8f604d6f0646527291810cb475",
+    (9, 0): "fd9f2485dad2b156bb85cd2ffd8e2a189e5d5af774f820e4e8d83593a4c1793f",
+    (9, 1): "fb1ae5c6cccd26e51d25ce3c2a498bb0b08769b8ea290fb830a577785d805fe4",
+    (9, 3): "85ea426e6470ea8dbfdcf32905d7abcb5ab711f484d3bc99b99c043eaecb9769",
+    (9, 5): "71242b53b1865c47cc2c0e46552c361ba2b17ba0a72b2a20181822b5c0deb690",
+    (9, 7): "9ef647c2d62922b185e2197c44c54efe443d010796e2bf5382e9cf76ee364421",
+    (9, 9): "9aa07254f43dffadb88ace8f7605b54eafb64641e8cc20f1853a3d8284341f61",
+    (9, 10): "782e4eefa2210aafc41d1676c34a885961149ca285bf8b6cb60c911c92521d6a",
+    (9, 11): "639e055d6cdabe615609f90d1bfe94f739a38553cd67ffdee3dcdb85ac7e1736",
+    (9, 20): "7a54edac46587717ff5ea57fe6ad9716460383d1dd7927f00ba3338b64b05309",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (21, "planner/21")
+    assert (PLAN_VERSION, ALGORITHM) == (22, "planner/22")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 

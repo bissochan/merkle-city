@@ -1,4 +1,4 @@
-# City plan format (plan_version 21, planner/21)
+# City plan format (plan_version 22, planner/22)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -200,12 +200,15 @@ data never moves it:
 
 ## Traits
 
-City-wide traits drawn from weighted tables (`core/traits.py`). Atmosphere comes
-from `root`, so any data change changes the mood; terrain comes from
-`terrain_seed`, so appending data keeps the land.
+City-wide traits drawn from weighted tables (`core/traits.py`). The `style` comes
+from `root` (stream `style`), every style weighing the same, and every other trait
+is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
+`root` too, so any data change changes the mood; terrain and layout come from
+`terrain_seed`, so appending data keeps the land as long as the style stays.
 
 | trait | values (weight) | seeded by |
 |---|---|---|
+| `style` | contemporary 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -214,6 +217,9 @@ from `root`, so any data change changes the mood; terrain comes from
 | `view` | southeast, southwest, northwest, northeast, 25 each | root |
 | `terrain` | river 30, inland 25, seafront 20, lake 15, canal 10 | terrain_seed |
 | `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal: grid) | terrain_seed |
+
+The values above are those of `contemporary`, today's colourful European city and
+for now the only style.
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
 in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a

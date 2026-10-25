@@ -1,7 +1,9 @@
 """City-wide traits with explicit rarities (docs/plan-format.md, "Traits").
 
-Atmosphere comes from the dataset root, so any change to the data changes the
-mood. Terrain comes from the first leaf, so appending data keeps the land.
+The style comes from the dataset root and draws every other trait from its own
+tables (core/styles.py). Atmosphere comes from the root too, so any change to the
+data changes the mood. Terrain and layout come from the first leaf, so appending data
+keeps the land as long as the style stays.
 Colours are OKLCH in integers: lightness and chroma in thousandths, hue in degrees.
 """
 
@@ -9,17 +11,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from merkle_city.core.rng import Stream
+from merkle_city.core.styles import STYLE_WEIGHTS, STYLES
 
-TIME_OF_DAY = (("day", 55), ("sunset", 18), ("dawn", 12), ("night", 15))
-SEASON = (("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15))
-ARCHITECTURE = (("modern", 35), ("classic", 40), ("mixed", 25))
-TERRAIN = (("inland", 25), ("river", 30), ("canal", 10), ("seafront", 20), ("lake", 15))
-FOG_CHANCE = (1, 6)
 VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
 """The corner of the slab the camera looks from."""
-LAYOUTS = (("grid", 30), ("warped", 18), ("diagonal", 18), ("radial", 17), ("organic", 17))
-"""Street layouts (core/layouts.py); a canal keeps to the grid, whose lines it follows."""
-FREE_LAYOUT_TERRAINS = ("inland", "river", "seafront", "lake")
 
 # name -> walls (one per building, distinct within a block), accents (awnings, signs,
 # balconies), roof, trim (window frames, cornices: light then dark).
@@ -62,8 +57,6 @@ PALETTES: dict[str, dict[str, Any]] = {
         "trim": [(970, 8, 100), (330, 40, 280)],
     },
 }  # fmt: skip
-PALETTE_WEIGHTS = (("mediterranean", 25), ("pastel", 20), ("pop", 20), ("nordic", 15),
-                   ("candy", 20))  # fmt: skip
 
 
 def _pick(stream: Stream, table: Sequence[tuple[str, int]]) -> str:
@@ -82,17 +75,20 @@ def palette(name: str) -> dict[str, Any]:
 
 
 def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
+    name = _pick(Stream(root, "style"), STYLE_WEIGHTS)
+    style = STYLES[name]
     atmosphere = Stream(root, "atmosphere")
-    terrain = _pick(Stream(terrain_seed, "terrain"), TERRAIN)
+    terrain = _pick(Stream(terrain_seed, "terrain"), style.terrain)
     return {
-        "time_of_day": _pick(atmosphere.fork("time_of_day"), TIME_OF_DAY),
-        "season": _pick(atmosphere.fork("season"), SEASON),
-        "fog": atmosphere.fork("fog").chance(*FOG_CHANCE),
-        "architecture": _pick(atmosphere.fork("architecture"), ARCHITECTURE),
-        "palette": palette(_pick(atmosphere.fork("palette"), PALETTE_WEIGHTS)),
+        "style": name,
+        "time_of_day": _pick(atmosphere.fork("time_of_day"), style.time_of_day),
+        "season": _pick(atmosphere.fork("season"), style.season),
+        "fog": atmosphere.fork("fog").chance(*style.fog),
+        "architecture": _pick(atmosphere.fork("architecture"), style.architecture),
+        "palette": palette(_pick(atmosphere.fork("palette"), style.palettes)),
         "view": _pick(atmosphere.fork("view"), VIEW),
         "terrain": terrain,
-        "layout": _pick(Stream(terrain_seed, "layout"), LAYOUTS)
-        if terrain in FREE_LAYOUT_TERRAINS
+        "layout": _pick(Stream(terrain_seed, "layout"), style.layouts)
+        if terrain in style.free_layout_terrains
         else "grid",
     }

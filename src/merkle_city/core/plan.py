@@ -49,9 +49,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 21
+PLAN_VERSION = 22
 """Schema of the JSON document."""
-ALGORITHM = "planner/21"
+ALGORITHM = "planner/22"
 """Bump whenever the same leaves would produce a different plan."""
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""

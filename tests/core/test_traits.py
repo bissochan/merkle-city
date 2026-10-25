@@ -2,7 +2,8 @@ from collections import Counter
 from hashlib import sha256
 
 from merkle_city.core.blocks import TEMPLATES
-from merkle_city.core.traits import PALETTES, TIME_OF_DAY, VIEW, city_traits
+from merkle_city.core.styles import STYLES
+from merkle_city.core.traits import PALETTES, VIEW, city_traits
 
 
 def seed(i: int) -> bytes:
@@ -23,8 +24,9 @@ def test_atmosphere_follows_root_and_terrain_follows_first_leaf():
 def test_time_of_day_matches_its_rarity_table():
     samples = 4000
     counts = Counter(city_traits(seed(i), seed(0))["time_of_day"] for i in range(samples))
-    total_weight = sum(weight for _, weight in TIME_OF_DAY)
-    for name, weight in TIME_OF_DAY:
+    table = STYLES["contemporary"].time_of_day
+    total_weight = sum(weight for _, weight in table)
+    for name, weight in table:
         expected = samples * weight / total_weight
         assert abs(counts[name] - expected) < expected * 0.15
 
@@ -42,6 +44,17 @@ def test_palettes_are_integer_oklch_with_enough_distinct_walls():
 def test_every_palette_is_reachable():
     names = {city_traits(seed(i), seed(0))["palette"]["name"] for i in range(300)}
     assert names == set(PALETTES)
+
+
+def test_style_follows_root_and_every_style_is_reachable():
+    styles = {city_traits(seed(i), seed(0))["style"] for i in range(200)}
+    assert styles == set(STYLES)
+    assert city_traits(seed(5), seed(0))["style"] == city_traits(seed(5), seed(9))["style"]
+
+
+def test_every_style_names_known_palettes():
+    for name, style in STYLES.items():
+        assert {p for p, _ in style.palettes} <= set(PALETTES), name
 
 
 def test_every_view_is_reachable():

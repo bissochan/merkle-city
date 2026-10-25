@@ -208,3 +208,16 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   ogni acqua (il canale solo sulla griglia).
 - Misure su una città per layout (la più fitta tra 200 root): 117k–142k triangoli,
   build completo 4–10 s; il più lento è il taglio booleano del lago (circa 2 s).
+
+## Stili di città (cambiamento 2) — decisioni confermate
+
+- Lo stile viene dalla root, con pesi uguali, uno per città; la grandezza del dataset agisce
+  solo dentro lo stile (quanti edifici grandi, landmark). Aggiungere dati può quindi
+  cambiare anche terreno e layout, perché i loro pesi dipendono dallo stile.
+- Lo stile sposta ora e meteo; la pioggia solo per il cyberpunk. Ologrammi solo nel render,
+  salvo un'opzione esplicita che li mette nel glb. Immagini solo come riferimento, tutto in
+  bmesh; budget sotto 500k triangoli e circa 10 s.
+- Stili, uno per fase: contemporanea (l'aspetto di oggi, planner/22), cyberpunk, metropoli,
+  antica Roma, medievale, paese di campagna, rurale, solarpunk, futuristico, rovine (sul
+  tracciato di un altro stile), orientale di montagna; poi Cinque Terre, medina, fiordo,
+  steampunk, Petra, Marte, palafitte, art déco, brutalismo.
