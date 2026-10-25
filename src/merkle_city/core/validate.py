@@ -250,6 +250,12 @@ def _style_extras(plan: dict[str, Any], river: River | None) -> list[str]:
     for x, y, _ in (plan.get("sewers") or {}).get("manholes", []):
         if not any(contains_point(p, (x, y)) for p in drive):
             problems.append(f"manhole at {x}, {y} is not on a carriageway's corridor")
+    for block in plan["blocks"]:
+        for lot in block["lots"]:
+            for x, y, heading, _ in lot.get("cars", []):
+                corners = vehicle_corners([x, y, heading, 0, 0])
+                if not all(contains_point(_poly(lot["polygon"]), c) for c in corners):
+                    problems.append(f"{lot['id']}: a parked car leaves its car park")
     built = {lot["id"] for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build"}
     for item in plan.get("holograms", []) + plan.get("corporate", []):
         if item["lot"] not in built:

@@ -34,6 +34,7 @@ from merkle_city.core.layout import (
 from merkle_city.core.layouts import choose_roundabouts, plan_layout
 from merkle_city.core.lots import inscribed_rect, is_simple
 from merkle_city.core.merkle import merkle_root
+from merkle_city.core.metropolis import dress_metropolis
 from merkle_city.core.neon import dress_neon, plan_corporate, plan_skybridges, stretch
 from merkle_city.core.network import build_network, city_network
 from merkle_city.core.poly import (
@@ -62,9 +63,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 23
+PLAN_VERSION = 24
 """Schema of the JSON document."""
-ALGORITHM = "planner/23"
+ALGORITHM = "planner/24"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 SITE_BORDER_MM = 30_000
@@ -379,6 +380,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    for part in e["polygons"]]  # fmt: skip
         benches = [b for b in benches
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
+    if style.metropolis:
+        dress_metropolis(entries, root, len(catalogue()["paints"]))
     stretch(entries, root, style.stretch)
     if style.slums:
         mark_megablocks(entries, root)

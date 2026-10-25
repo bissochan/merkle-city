@@ -1,4 +1,4 @@
-# City plan format (plan_version 23, planner/23)
+# City plan format (plan_version 24, planner/24)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -223,7 +223,11 @@ The values above are those of `contemporary`, today's colourful European city.
 `cyberpunk` draws from its own tables: night 70, sunset 15, day 10, dawn 5; fog 3 in
 4; rain 1 in 2; architecture modern 70, mixed 30; palette `neon`; terrain seafront 35,
 river 30, inland 20, canal 10, lake 5; layout organic 30, warped 25, diagonal 20, grid
-15, radial 10; minor landmarks radio mast 55, water tower 45. A winding layout (warped
+15, radial 10; minor landmarks radio mast 55, water tower 45. `metropolis`: day 60,
+sunset 20, night 15, dawn 5; spring 30, summer 35, autumn 25, winter 10; fog 1 in 12;
+architecture modern 60, mixed 25, classic 15; palette `metro`; terrain seafront 30,
+river 30, inland 20, lake 10, canal 10; layout grid 45, diagonal 25, warped 15, radial
+15. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -286,6 +290,34 @@ or leaves out of today's look. `cyberpunk`:
   in a 4 m cell, stacked 1–4 high (each level up to 0.5 m smaller and 0.3 m shifted),
   2.45 m a level, `paint` one of 6 colours, `lit` 1 in 4, `tank` 1 in 5 on the top.
   Benches in a favela are left out, and the relief is flat under the shacks.
+
+`metropolis` (`core/metropolis.py`), drawn per lot from the root (stream `metropolis`):
+
+- Buildings and parks take the dataset's scale plus 3 (capped at 4); lit windows are
+  50 % of the usual share.
+- A shop or rowhouse on a rectangular lot becomes a car park 1 in 4 times: the lot's
+  `use` is `parking` and `cars` lists the parked cars `[x, y, heading, paint]`, in two
+  rows of 2.6 × 5.2 m stalls along the lot's longer side facing an aisle, 3 stalls in 4
+  taken.
+- An office, apartment or walkup becomes a tower 3 times in 4 when its footprint (or,
+  on an odd lot, the lot's largest square 1.5 m in from each side, the building then
+  square to the plan) is at least 13 m across: a skyscraper of 24–42 floors on that
+  square, 3.8 m a floor.
+- Every skyscraper takes a `shape`: `tubes` 12 (stacked tubes of a full square, two
+  thirds and a corner third, with dark bands and two antennas), `rings` 10 (stacked
+  cylinders), `bullet` 10, `sail` 10 (tapering towards one corner, with a slanting fin),
+  `taipei` 8 (a tapering base, then eight flared segments and a spire), `deco` 12 (four
+  setbacks with white bands and a spire), `oneworld` 12 (a square base chamfered into an
+  octagon as it tapers, with a tall antenna), `dome` 8 (an octagon under a dome),
+  `fins` 10 (a glass box with light vertical fins) or `pyramid` 8; and `podium`, 2 in
+  3: a two-floor podium with shop windows over the whole footprint.
+- A rowhouse, walkup, apartment or shop of at most 8 floors is `historic` 1 in 3: one of
+  the palette's first four walls (brick, terracotta, pink, beige), a cornice, round
+  arches over its windows and, on a flat roof, a wooden water tower.
+- An office or apartment with a flat roof at least 36 m up has a `heliport` 1 in 3
+  (`{helicopter}`, a helicopter 1 in 2), and no roof props.
+
+The builder's metropolis look has a clear blue sky and glossy curtain glass.
 
 Every other style leaves `holograms`, `corporate`, `skybridges` and `favelas` empty,
 `sewers` with no manholes or outfalls and `elevated` null. The builder draws the
@@ -718,7 +750,8 @@ stands; the railway, farmland, woods and the port stay inside the slab and off
 the city and the landmarks, plants keep off the tracks, fields and orchards, and
 the port's cranes and containers stand on its quay; shacks stay on the site and in
 their block, the countryside ones off corridors and water; manholes lie on a
-driveable corridor; holograms and corporate rings stand on a building. Property tests
+driveable corridor; holograms and corporate rings stand on a building; parked cars
+stay inside their car park. Property tests
 run it on random datasets and roots, and check that appending a leaf keeps the water
 when the style stays, and in a contemporary city every complete block that is not a
 major landmark's block in either plan, apart from the style fields that follow the

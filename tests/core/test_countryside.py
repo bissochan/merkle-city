@@ -54,10 +54,16 @@ def test_civic_buildings_and_skyscrapers_appear():
 def test_bigger_datasets_make_bigger_cities():
     assert [city_scale(group_size(n)) for n in (1, 9, 72, 576, 4608, 36864, 10**6)] == [
         0, 0, 1, 2, 3, 4, 4]  # fmt: skip
-    small = build_plan(dataset(b"s", 9))
-    large = build_plan(dataset(b"s", 9 * 4096))
+    # Datasets whose roots both give today's style, which stretches no building.
+    salt = next(bytes([k]) for k in range(256)
+                if build_plan(dataset(bytes([k]), 9))["traits"]["style"] == "contemporary"
+                and build_plan(dataset(bytes([k]), 9 * 4096))["traits"]["style"]
+                == "contemporary")  # fmt: skip
+    small = build_plan(dataset(salt, 9))
+    large = build_plan(dataset(salt, 9 * 4096))
     assert (small["scale"], large["scale"]) == (0, 4)
-    assert max(b["floors"] for b in buildings(large)) > max(b["floors"] for b in buildings(small))
+    mean = [sum(b["floors"] for b in buildings(p)) / len(buildings(p)) for p in (small, large)]
+    assert mean[1] > mean[0]
     parks = sum(b["kind"] == "park" for b in large["blocks"])
     assert parks <= 2
 

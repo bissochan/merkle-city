@@ -166,6 +166,12 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "metropolis": {
+        "GLASS_MATERIAL": GLOSS,
+        "CURTAIN_GLASS": (0.20, 0.40, 0.62),
+        "SKY": {"day": ((0.28, 0.52, 0.86), (0.84, 0.91, 0.98))},
+        "AMBIENT": {"day": ((0.80, 0.86, 0.96), 1.05)},
+    },
     "cyberpunk": {
         "ASPHALT": (0.05, 0.05, 0.07),
         "SIDEWALK": (0.30, 0.30, 0.34),
@@ -621,10 +627,16 @@ def facade(bm, layer, b, wall: Wall, tier, colours, windows: Windows, base, fron
                     lit = windows.next_is_lit()
                     add_window(bm, layer, wall, t0, t0 + half, z + floor_h * 0.30,
                                z + floor_h * 0.78, colours["trim"], lit)  # fmt: skip
+                    if b.get("historic"):
+                        arch(bm, layer, wall, t0, t0 + half, z + floor_h * 0.78 + 0.12,
+                             colours["trim"])  # fmt: skip
             else:
                 half = 0.22 / bays
                 add_window(bm, layer, wall, centre - half, centre + half, z + floor_h * 0.28,
                            z + floor_h * 0.80, colours["trim"], windows.next_is_lit())  # fmt: skip
+                if b.get("historic"):
+                    arch(bm, layer, wall, centre - half, centre + half, z + floor_h * 0.80 + 0.12,
+                         colours["trim"])  # fmt: skip
             if b["balconies"] and front and floor > 0:
                 balcony(bm, layer, wall, centre - 0.36 / bays, centre + 0.36 / bays, z, colours)
 
@@ -1120,6 +1132,24 @@ def megablock_dressing(bm, layer, b, colours, base: float) -> None:
         add_box(bm, layer, rect, z, z + 2.3, SHACK_WALLS[paint], SHACK_ROOFS[paint % 2])
 
 
+def roof_extras(bm, layer, b, base: float) -> None:
+    """A historic building's water tower, or a heliport, on the highest roof."""
+    if not b.get("historic") and not b.get("heliport"):
+        return
+    top = max((t for t in b["tiers"] if t.get("part", "body") != "tower"),
+              key=lambda t: t["z"][1])  # fmt: skip
+    outline = tier_outline(top)
+    xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+    rect = (min(xs), min(ys), max(xs), max(ys))
+    z = base + top["z"][1] * MM
+    if b.get("historic"):
+        if b["roof"] in ("flat", "garden"):
+            water_tower(bm, layer, (rect[0] * 0.3 + rect[2] * 0.7, rect[1] * 0.3 + rect[3] * 0.7),
+                        z)  # fmt: skip
+        return
+    heliport(bm, layer, rect, z, b["heliport"]["helicopter"])
+
+
 def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
     """A building in its own frame; `lot` is its lot as a rectangle of that frame."""
     colours = {
@@ -1140,6 +1170,7 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
         neon_dressing(bm, layer, b, palette, base)
         if b.get("megablock"):
             megablock_dressing(bm, layer, b, colours, base)
+        roof_extras(bm, layer, b, base)
         return
     if b["type"] in SPECIAL_SHAPES:
         SPECIAL_SHAPES[b["type"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
@@ -1199,6 +1230,7 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     neon_dressing(bm, layer, b, palette, base)
     if b.get("megablock"):
         megablock_dressing(bm, layer, b, colours, base)
+    roof_extras(bm, layer, b, base)
 
 
 def roof(bm, layer, b, kind, rect, z, colours, grass, main: bool) -> None:
@@ -2287,6 +2319,11 @@ def build_blocks(plan, materials, collection) -> list:
                 elif lot["use"] == "garden":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
                              CURB_SIDE, grass)  # fmt: skip
+                elif lot["use"] == "parking":
+                    outline = poly_m(lot["polygon"], 0.3)
+                    add_slab(ground, ground_layer, outline, CURB, CURB + 0.03, ASPHALT, ASPHALT)
+                    add_band(ground, ground_layer, inset_polygon(outline, 0.3), CURB + 0.03,
+                             CURB + 0.04, 0.12, LINE_WHITE, LINE_WHITE)  # fmt: skip
                 elif lot["use"] == "favela":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB,
                              CURB + 0.03, DIRT, DIRT)  # fmt: skip
@@ -2486,6 +2523,19 @@ def build_props(plan, materials, scene_collection) -> None:
                                        height * MM, oklch(colour), lit, materials)  # fmt: skip
         z = COUNTRY_ROAD_TOP if any(inside(r, x * MM, y * MM) for r in country) else 0.0
         place(f"vehicle_{k:04d}", meshes[key], vehicles, x, y, z, heading)
+    # Cars parked in a metropolis's car parks, their lights off.
+    name, length, width, height = catalogue["types"][0]
+    for entry in plan["blocks"]:
+        for lot in entry["lots"]:
+            for k, (x, y, heading, paint) in enumerate(lot.get("cars", [])):
+                key = ("parked", paint)
+                if key not in meshes:
+                    meshes[key] = vehicle_mesh(f"parked_{name}_{paint}", name, length * MM,
+                                               width * MM, height * MM,
+                                               oklch(catalogue["paints"][paint]), False,
+                                               materials)  # fmt: skip
+                place(f"parked_{lot['id']}_{k:02d}", meshes[key], vehicles, x, y, CURB + 0.03,
+                      heading)  # fmt: skip
 
 
 # ------------------------------------------------------------------ furniture and water
@@ -2902,12 +2952,236 @@ def ring_tower(
     return base + floors * floor_h
 
 
+GLASS_MATERIAL = BASE
+"""Material of unlit curtain glass: a style's look may make it glossy."""
+TOWER_BAND = (0.16, 0.17, 0.20)
+FIN = (0.90, 0.92, 0.94)
+PODIUM_FLOORS = 2
+
+
+def square(s: float) -> list[tuple[float, float]]:
+    return [(-s, -s), (s, -s), (s, s), (-s, s)]
+
+
+def octagon(s: float, cut: float) -> list[tuple[float, float]]:
+    """A square of half side s with its corners cut by `cut` of s (0 < cut < 1)."""
+    c = s * cut
+    return [(-s + c, -s), (s - c, -s), (s, -s + c), (s, s - c), (s - c, s), (-s + c, s),
+            (-s, s - c), (-s, -s + c)]  # fmt: skip
+
+
+def shaft(bm, layer, b, centre, base, floors, outline_at, colours, windows) -> float:
+    """Floors of curtain wall round an outline that may change with height:
+    `outline_at(share)` gives the corners (offsets from `centre`, counter-clockwise, as
+    many at every height). A pane per bay, lit or glass; a flat cap. Returns the top."""
+    floor_h = b["floor_height"] * MM
+    cx, cy = centre
+    for floor in range(floors):
+        z0, z1 = base + floor * floor_h, base + (floor + 1) * floor_h
+        o0, o1 = outline_at(floor / floors), outline_at((floor + 1) / floors)
+        n = len(o0)
+        for k in range(n):
+            j = (k + 1) % n
+            bays = max(1, round(math.dist(o0[k], o0[j]) / (b["bay"] * MM)))
+            for i in range(bays):
+                t0, t1 = i / bays, (i + 1) / bays
+
+                def at(o, t, k=k, j=j):
+                    return cx + o[k][0] + (o[j][0] - o[k][0]) * t, cy + o[k][1] + (
+                        o[j][1] - o[k][1]
+                    ) * t
+
+                lit = windows.next_is_lit()
+                corners = ((*at(o0, t0), z0), (*at(o0, t1), z0), (*at(o1, t1), z1),
+                           (*at(o1, t0), z1))  # fmt: skip
+                if lit:
+                    glass, material = (lit if isinstance(lit, tuple) else LIT_WINDOW), EMISSIVE
+                else:
+                    glass, material = CURTAIN_GLASS, GLASS_MATERIAL
+                pane(bm, layer, corners, colours["trim"], glass, material)
+    top = base + floors * floor_h
+    cap = outline_at(1.0)
+    add_face(bm, layer, [(cx + x, cy + y, top) for x, y in cap], colours["roof"])
+    return top
+
+
+def band(bm, layer, centre, outline, z0, z1, colour) -> None:
+    """A band just proud of a tower's outline."""
+    cx, cy = centre
+    ring = [(cx + x, cy + y) for x, y in outline]
+    add_band(bm, layer, ring, z0, z1, 0.25, colour, colour)
+
+
+def spire(bm, layer, centre, z: float, height: float, radius: float, colour) -> None:
+    add_prism(bm, layer, centre, z, z + height, radius, 0.06, 6, colour)
+
+
+def iconic_tower(bm, layer, b, rect, base, colours, windows) -> bool:
+    """The metropolis's towers (docs/plan-format.md, "Styles"); False for other shapes."""
+    shape = b["shape"]
+    if shape not in ("tubes", "rings", "sail", "taipei", "deco", "oneworld", "dome", "fins"):
+        return False
+    x0, y0, x1, y1 = rect
+    centre, half = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0) / 2
+    floors, floor_h = b["floors"], b["floor_height"] * MM
+    if b.get("podium"):
+        lot = rect_m(b["footprint"])
+        top = base + PODIUM_FLOORS * 4.2
+        add_box(bm, layer, lot, base, top, colours["wall"], FLAT_ROOF)
+        add_ring(bm, layer, lot, base + 0.6, top - 1.2, 0.04, CURTAIN_GLASS, CURTAIN_GLASS)
+        add_ring(bm, layer, lot, top - 0.4, top, 0.15, colours["trim"], colours["trim"])
+    if shape == "tubes":
+        # Stacked tubes: the full square, then two thirds of it, then one corner third.
+        third = 2 * half / 3
+        sections = ((0.0, 0.45, [(-half, -half), (half, -half), (half, half), (-half, half)]),
+                    (0.45, 0.75, [(-half, -half), (half - third, -half), (half - third, half),
+                                  (-half, half)]),
+                    (0.75, 1.0, [(-half, -half), (-half + third, -half),
+                                 (-half + third, half - third),
+                                 (-half, half - third)]))  # fmt: skip
+        z = base
+        for t0, t1, outline in sections:
+            count = max(1, round(floors * (t1 - t0)))
+            z = shaft(bm, layer, b, centre, z, count, lambda t, o=outline: o, colours, windows)
+            band(bm, layer, centre, outline, z - 0.9, z, TOWER_BAND)
+        tip = (centre[0] - half + third / 2, centre[1] - half + third / 2)
+        for dx in (-third / 4, third / 4):
+            spire(bm, layer, (tip[0] + dx, tip[1]), z, 14.0, 0.25, STEEL)
+    elif shape == "rings":
+        z = base
+        for t0, t1, share in ((0.0, 0.45, 1.0), (0.45, 0.78, 0.84), (0.78, 1.0, 0.68)):
+            count = max(1, round(floors * (t1 - t0)))
+            z = ring_tower(bm, layer, centre, z, floor_h, count, lambda t, s=share: half * s,
+                           colours, windows, 24, spiral=False)  # fmt: skip
+            add_prism(bm, layer, centre, z, z + 0.5, half * share + 0.3, half * share + 0.3, 24,
+                      TOWER_BAND)  # fmt: skip
+        spire(bm, layer, centre, z + 0.5, 22.0, 0.35, STEEL)
+    elif shape == "sail":
+
+        def sail(t):
+            w = half * (1 - 0.5 * t)
+            return [(-half, -half), (w, -half), (w, half * (1 - 0.25 * t)), (-half, half)]
+
+        z = shaft(bm, layer, b, centre, base, floors, sail, colours, windows)
+        # A slanting crown: a fin rising from the back edge.
+        cx, cy = centre
+        w = half * 0.5
+        add_face(bm, layer, ((cx - half, cy - half, z), (cx + w, cy - half, z),
+                             (cx - half, cy - half, z + floors * floor_h * 0.12)), FIN)  # fmt: skip
+        add_face(bm, layer, ((cx - half, cy - half, z + floors * floor_h * 0.12),
+                             (cx + w, cy - half, z), (cx - half, cy - half, z)), FIN)  # fmt: skip
+    elif shape == "taipei":
+        base_floors = max(2, floors // 5)
+        z = shaft(bm, layer, b, centre, base, base_floors,
+                  lambda t: square(half * (1 - 0.25 * t)), colours, windows)  # fmt: skip
+        segments = 8
+        per = max(1, (floors - base_floors) // segments)
+        for _ in range(segments):
+            z = shaft(bm, layer, b, centre, z, per,
+                      lambda t: square(half * (0.6 + 0.16 * t)), colours, windows)  # fmt: skip
+            band(bm, layer, centre, square(half * 0.76), z - 0.4, z, colours["accent"])
+        add_prism(bm, layer, centre, z, z + 6.0, half * 0.4, half * 0.25, 8, colours["trim"])
+        spire(bm, layer, centre, z + 6.0, 24.0, 0.5, STEEL)
+    elif shape == "deco":
+        z = base
+        for t0, t1, share in ((0.0, 0.5, 1.0), (0.5, 0.72, 0.78), (0.72, 0.88, 0.58),
+                              (0.88, 1.0, 0.4)):  # fmt: skip
+            count = max(1, round(floors * (t1 - t0)))
+            z = shaft(bm, layer, b, centre, z, count, lambda t, s=share: square(half * s),
+                      colours, windows)  # fmt: skip
+            band(bm, layer, centre, square(half * share), z - 0.7, z, FIN)
+        add_prism(bm, layer, centre, z, z + 8.0, half * 0.3, half * 0.12, 8, FIN)
+        spire(bm, layer, centre, z + 8.0, 18.0, 0.3, STEEL)
+    elif shape == "oneworld":
+        z = shaft(bm, layer, b, centre, base, floors,
+                  lambda t: octagon(half * (1 - 0.38 * t), 0.04 + 0.46 * t), colours,
+                  windows)  # fmt: skip
+        band(bm, layer, centre, octagon(half * 0.62, 0.5), z - 0.8, z, TOWER_BAND)
+        add_prism(bm, layer, centre, z, z + 3.0, half * 0.35, half * 0.3, 8, colours["trim"])
+        spire(bm, layer, centre, z + 3.0, floors * floor_h * 0.3, 0.45, FIN)
+    elif shape == "dome":
+        z = shaft(bm, layer, b, centre, base, floors, lambda t: octagon(half, 0.3), colours,
+                  windows)  # fmt: skip
+        band(bm, layer, centre, octagon(half, 0.3), z - 0.8, z, FIN)
+        r = half * 0.7
+        steps = 5
+        for k in range(steps):
+            a0, a1 = math.pi / 2 * k / steps, math.pi / 2 * (k + 1) / steps
+            add_prism(bm, layer, centre, z + r * math.sin(a0), z + r * math.sin(a1),
+                      r * math.cos(a0), r * math.cos(a1), 12, FIN, cap=k == steps - 1)  # fmt: skip
+        spire(bm, layer, centre, z + r * 0.95, 8.0, 0.3, STEEL)
+    else:  # fins
+        z = shaft(bm, layer, b, centre, base, floors, lambda t: square(half), colours, windows)
+        cx, cy = centre
+        for wall in walls((cx - half, cy - half, cx + half, cy + half)):
+            for i in range(1, 5):
+                t = i / 5
+                add_box(bm, layer, wall.slab(t - 0.18 / wall.length, t + 0.18 / wall.length, 0.0,
+                                             0.7), base + 4.0, z + 1.5, FIN, FIN)  # fmt: skip
+        add_ring(bm, layer, (cx - half + 0.3, cy - half + 0.3, cx + half - 0.3, cy + half - 0.3),
+                 z, z + 1.2, 0.3, FIN, FIN)  # fmt: skip
+    return True
+
+
+WATER_TOWER = (0.46, 0.30, 0.18)
+WATER_TOWER_ROOF = (0.30, 0.20, 0.14)
+HELIPAD = (0.26, 0.27, 0.29)
+HELIPAD_MARK = (0.95, 0.95, 0.92)
+HELIPAD_RING = (0.98, 0.78, 0.10)
+HELICOPTER = (0.95, 0.70, 0.10)
+
+
+def water_tower(bm, layer, centre, z: float) -> None:
+    """A wooden water tank on four legs under a conical roof, New York style."""
+    cx, cy = centre
+    for dx, dy in ((-0.9, -0.9), (0.9, -0.9), (0.9, 0.9), (-0.9, 0.9)):
+        add_prism(bm, layer, (cx + dx, cy + dy), z, z + 2.0, 0.08, 0.08, 4, STEEL)
+    add_prism(bm, layer, centre, z + 2.0, z + 4.4, 1.35, 1.3, 10, WATER_TOWER)
+    add_prism(bm, layer, centre, z + 4.4, z + 5.5, 1.5, 0.0, 10, WATER_TOWER_ROOF)
+
+
+def heliport(bm, layer, rect, z: float, helicopter: bool) -> None:
+    """A round pad with a yellow ring and a white H on a roof, sometimes with a helicopter."""
+    x0, y0, x1, y1 = rect
+    centre = ((x0 + x1) / 2, (y0 + y1) / 2)
+    r = min(9.0, min(x1 - x0, y1 - y0) * 0.42)
+    pad = z + 1.0
+    add_prism(bm, layer, centre, z, pad, r, r, 16, HELIPAD)
+    add_prism(bm, layer, centre, pad, pad + 0.02, r * 0.86, r * 0.86, 24, HELIPAD_RING)
+    add_prism(bm, layer, centre, pad, pad + 0.03, r * 0.78, r * 0.78, 24, HELIPAD)
+    cx, cy = centre
+    s = r * 0.32
+    for box in ((cx - s, cy - s, cx - s * 0.6, cy + s), (cx + s * 0.6, cy - s, cx + s, cy + s),
+                (cx - s * 0.6, cy - s * 0.15, cx + s * 0.6, cy + s * 0.15)):  # fmt: skip
+        add_box(bm, layer, box, pad + 0.03, pad + 0.05, HELIPAD_MARK, HELIPAD_MARK)
+    if helicopter:
+        hx, hy = cx + r * 0.2, cy
+        add_prism(bm, layer, (hx, hy), pad + 0.3, pad + 1.9, 1.0, 0.8, 8, HELICOPTER)
+        add_beam(bm, layer, (hx - 0.6, hy, pad + 1.3), (hx - 5.0, hy, pad + 1.6), 0.35, HELICOPTER)
+        add_box(bm, layer, (hx - 0.1, hy - 4.5, hx + 0.1, hy + 4.5), pad + 2.1, pad + 2.18,
+                STEEL, STEEL)  # fmt: skip
+        add_box(bm, layer, (hx - 4.5, hy - 0.1, hx + 4.5, hy + 0.1), pad + 2.1, pad + 2.18,
+                STEEL, STEEL)  # fmt: skip
+
+
+def arch(bm, layer, wall: Wall, t0: float, t1: float, z: float, colour) -> None:
+    """A round arch over a window, as a fan of five facets in front of the wall."""
+    half = (t1 - t0) / 2
+    rise = half * wall.length * 0.8
+    angles = [math.pi * k / 6 for k in range(7)]
+    points = [(*wall.point(t0 + half - half * math.cos(a), 0, 0.06)[:2], z + rise * math.sin(a))
+              for a in angles]  # fmt: skip
+    add_face(bm, layer, points, colour)
+
+
 def skyscraper(bm, layer, b, rect, base, colours, windows) -> None:
     x0, y0, x1, y1 = rect
     centre, half = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0) / 2
     floor_h, floors = b["floor_height"] * MM, b["floors"]
     height = floors * floor_h
     add_prism(bm, layer, centre, base, base + 0.3, half + 2.0, half + 2.0, FACETS, PLAZA)
+    if iconic_tower(bm, layer, b, rect, base, colours, windows):
+        return
     if b["shape"] == "bullet":
         ring_tower(bm, layer, centre, base, floor_h, floors - 3,
                    lambda t: half * _profile(BULLET, t * (floors - 3) / floors), colours,

@@ -51,6 +51,8 @@ def stretch(entries: list[dict[str, Any]], root: bytes, factors: tuple[int, int]
             if lot["use"] != "build":
                 continue
             building = lot["building"]
+            if building.get("historic"):
+                continue
             floors = max(tier["z"][1] for tier in building["tiers"]) // building["floor_height"]
             k = stream.fork(lot["id"]).between(*factors)
             k = max(1, min(k, STRETCH_MAX_FLOORS // max(1, floors)))

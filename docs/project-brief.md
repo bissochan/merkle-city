@@ -234,3 +234,11 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Torri abitative della malavita (finestre minuscole, luci malate, condizionatori, sporco,
   insegne rotte) e favelas su parchi, isolati di bordo e anello esterno.
 - Sfocatura ridotta perché i neon restino nitidi. Vicoli dentro gli isolati: rimandati.
+
+## Metropoli (planner/24) — decisioni confermate
+
+- Torri di vetro dalle forme riconoscibili (tubi, anelli, cetriolo, vela, Taipei, art déco,
+  One World, cupola, lesene, piramide), spesso su un podio; palazzine storiche in mattone
+  con archi e serbatoi d'acqua; eliporti; parcheggi a raso; parchi alberati.
+- Quasi sempre di giorno, cielo limpido, vetro lucido, finestre accese dimezzate. Niente
+  allungamento degli edifici: le torri hanno già la loro altezza.

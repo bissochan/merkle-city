@@ -44,6 +44,8 @@ class Style:
     """Megablocks, favela blocks and favelas round the city (core/slums.py)."""
     corporate: bool = False
     """A neon ring of a corporation's name round a tall tower (core/neon.py)."""
+    metropolis: bool = False
+    """Iconic towers, historic walkups, heliports and car parks (core/metropolis.py)."""
     """An elevated railway over the streets (core/elevated.py)."""
     sewers: bool = False
     """Manholes, some steaming, and outfall pipes into the water (core/sewers.py)."""
@@ -97,6 +99,23 @@ CYBERPUNK = Style(
 """Dark, crowded towers dressed in neon under pale holographic adverts, on dusty ground
 without a tree, mostly at night, in smog and often in the rain."""
 
-STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK}
+METROPOLIS = Style(
+    time_of_day=(("day", 60), ("sunset", 20), ("night", 15), ("dawn", 5)),
+    season=(("spring", 30), ("summer", 35), ("autumn", 25), ("winter", 10)),
+    fog=(1, 12),
+    architecture=(("modern", 60), ("mixed", 25), ("classic", 15)),
+    palettes=(("metro", 1),),
+    terrain=(("seafront", 30), ("river", 30), ("inland", 20), ("lake", 10), ("canal", 10)),
+    layouts=(("grid", 45), ("diagonal", 25), ("warped", 15), ("radial", 15)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    scale_bonus=3,
+    lit_percent=50,
+    metropolis=True,
+)  # fmt: skip
+"""A bright, clean forest of glass towers, each of a recognisable shape, among historic
+walkups and green parks, mostly by day."""
+
+STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
+                            "metropolis": METROPOLIS}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""
