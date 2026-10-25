@@ -21,15 +21,26 @@ def test_random_plans_are_valid(salt, count):
     assert validate_plan(build_plan(dataset(salt, count))) == []
 
 
+@settings(max_examples=60, deadline=None)
+@given(st.binary(min_size=32, max_size=32), st.integers(min_value=1, max_value=9))
+def test_random_roots_are_valid(root, blocks):
+    assert validate_plan(build_plan(root_leaves(root, blocks), root)) == []
+
+
 def test_every_city_has_a_landmark_and_every_kind_appears():
     kinds: Counter = Counter()
     water = set()
+    land = set()
     for i in range(300):
         plan = build_plan(dataset(i.to_bytes(2, "big"), (1, 2, 3, 5, 9)[i % 5]))
         assert plan["landmarks"], i
         kinds.update(lm["kind"] for lm in plan["landmarks"])
         water.add(plan["water"]["kind"])
+        land.add((plan["traits"]["layout"], plan["water"]["kind"]))
     assert water == {"none", "river", "lake", "canal", "sea"}
+    layouts = ("grid", "warped", "organic", "diagonal", "radial")
+    assert {(layout, kind) for layout in layouts for kind in water - {"canal"}} <= land
+    assert ("grid", "canal") in land
     assert set(kinds) == {k for k, _ in MAJOR} | {k for k, _ in MINOR} | {"lighthouse"}
 
 

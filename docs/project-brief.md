@@ -201,3 +201,10 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   estremità arrotondate, sul bordo della città o appena fuori, dalla prima foglia.
   Riusa tutto il fiume (argini, ponti, giardini e parchi sulla riva); il builder chiude
   la riva attorno alle estremità. Pontile, barche e anatre.
+
+## Rete non a griglia: verifica finale (fase 6)
+
+- Piani casuali da root (1–9 isolati) validati con Hypothesis; ogni layout compare con
+  ogni acqua (il canale solo sulla griglia).
+- Misure su una città per layout (la più fitta tra 200 root): 117k–142k triangoli,
+  build completo 4–10 s; il più lento è il taglio booleano del lago (circa 2 s).

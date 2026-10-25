@@ -31,7 +31,9 @@ the canonical form.
 
 ## Blocks
 
-A city is a small diorama of 1 to 9 blocks (`isolati`) on a 3 × 3 grid.
+A city is a small diorama of 1 to 9 blocks (`isolati`) in the nine cells of its
+layout (a 3 × 3 grid, warped or not, organic lanes, diagonal avenues or a radial
+plan; see Streets).
 
 `source` is `leaves` for a city built from a dataset, or `root` for one built from
 a bare merkle root (`--root`): then the leaves are 1–9 stand-ins, one per block,
