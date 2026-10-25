@@ -95,8 +95,9 @@ def _bezier(a: Point, controls: list[Point], b: Point, steps: int) -> list[Point
     return out
 
 
-def warped_layout(terrain_seed: bytes, name: str) -> Layout:
-    stream = Stream(terrain_seed, f"layout/{name}")
+def warped_layout(terrain_seed: bytes, name: str, attempt: int = 0) -> Layout:
+    """`attempt` > 0 draws the layout afresh, when an earlier one folded an intersection."""
+    stream = Stream(terrain_seed, f"layout/{name}" + (f"/{attempt}" if attempt else ""))
     move, bow = WARP_MM[name]
     nodes = {}
     for i in GRID_RANGE:
@@ -226,11 +227,11 @@ def radial_layout() -> Layout:
     return Layout("radial", nodes, {}, sorted(edges, key=lambda e: e.id), faces)
 
 
-def plan_layout(name: str, terrain_seed: bytes) -> Layout:
+def plan_layout(name: str, terrain_seed: bytes, attempt: int = 0) -> Layout:
     if name == "grid":
         return grid_layout()
     if name in WARP_MM:
-        return warped_layout(terrain_seed, name)
+        return warped_layout(terrain_seed, name, attempt)
     if name == "diagonal":
         return diagonal_layout(terrain_seed)
     if name == "radial":

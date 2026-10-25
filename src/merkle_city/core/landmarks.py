@@ -120,7 +120,8 @@ def _spot(fill: list[list[int]], size: int, taken: list[Rect], water: Water, str
 
 
 def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bool,
-                 scale: int = 0, taken: list[Rect] | None = None) -> list[dict]:  # fmt: skip
+                 scale: int = 0, taken: list[Rect] | None = None,
+                 kinds_table=MINOR) -> list[dict]:  # fmt: skip
     """Countryside landmarks and the lighthouse; at least one when there is no major one."""
     stream = Stream(root, "landmarks")
     landmarks: list[dict[str, Any]] = []
@@ -137,7 +138,7 @@ def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bo
         count = max(count, 1)
     kinds = stream.fork("minor-kinds")
     for k in range(count):
-        kind = _pick(kinds, MINOR)
+        kind = _pick(kinds, kinds_table)
         rect = _spot(fill, MINOR_SIZE_MM[kind], taken, water, stream.fork(f"minor{k}"))
         if rect is None:
             continue

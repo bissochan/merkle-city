@@ -65,9 +65,13 @@ def structure(block: dict) -> dict:
 def test_appending_keeps_water_and_complete_blocks(salt, count):
     before = build_plan(dataset(salt, count))
     after = build_plan(dataset(salt, count + 1))
+    if before["traits"]["style"] != after["traits"]["style"]:
+        return  # the style follows the root and weighs the land: documented, not stable
     assert before["water"] == after["water"]
     if before["group_size"] != after["group_size"]:
         return  # regrouping at 9 · 2^k leaves is documented, not stable
+    if before["traits"]["style"] != "contemporary":
+        return  # a cyberpunk city stretches its buildings and dresses them from the root
     # The major landmark follows the root, so its block may change; the others keep
     # their structure.
     landmark_blocks = {lm["block"] for p in (before, after) for lm in p["landmarks"]}
@@ -137,3 +141,10 @@ def test_roundabouts_appear_with_traffic_and_without_lights():
                 if r["island"] ** 2 < (v[0] - cx) ** 2 + (v[1] - cy) ** 2 < r["ring"] ** 2
             )
     assert seen["roundabouts"] and seen["ring cars"], seen
+
+
+def test_a_folded_winding_layout_is_drawn_afresh():
+    # Organic lanes that folded an intersection over itself on the first draw.
+    plan = build_plan(dataset(b"f\xabd\xa8", 2))
+    assert plan["traits"]["layout"] == "organic"
+    assert validate_plan(plan) == []

@@ -44,9 +44,9 @@ def build_twice(blender, tmp_path, leaf_count: int, start: int = 0):
     return plan, outputs
 
 
-@pytest.mark.parametrize(("start", "kind"), [(20, "canal"), (3, "river"), (11, "lake")])
+@pytest.mark.parametrize(("start", "kind"), [(20, "canal"), (3, "river"), (16, "lake")])
 def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, kind):
-    # Nine leaves from 20: a canal city; from 3: a three-bend river, and from 11 a lake,
+    # Nine leaves from 20: a canal city; from 3: a three-bend river, and from 16 a lake,
     # carved out of the ground with a boolean, which must stay bit-identical too.
     plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=start)
     assert plan["water"]["kind"] == kind
@@ -57,6 +57,20 @@ def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, k
     assert b'"jetties_and_foam"' in glb
     assert bool(plan["furniture"]["traffic_lights"]) == (b'"traffic_light_000"' in glb)
     assert bool(plan["water_life"]["boats"]) == (b'"boat_000"' in glb)
+    assert glb == (second / "city.glb").read_bytes()
+
+
+def test_cyberpunk_city_builds_its_dressing_with_a_deterministic_glb(blender, tmp_path):
+    # Nine leaves from 33: a cyberpunk river city in the rain.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=33)
+    assert plan["traits"]["style"] == "cyberpunk" and plan["traits"]["rain"]
+    glb = (first / "city.glb").read_bytes()
+    assert b'"plant_00000"' not in glb
+    for name in (b'"sewers"', b'"elevated"', b'"skybridges"', b'"favelas"'):
+        assert name in glb, name
+    # Holograms, corporate rings, rain and steam are render only.
+    for name in (b'"holograms"', b'"corporate"', b'"rain"', b'"steam"'):
+        assert name not in glb, name
     assert glb == (second / "city.glb").read_bytes()
 
 

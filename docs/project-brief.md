@@ -221,3 +221,16 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   antica Roma, medievale, paese di campagna, rurale, solarpunk, futuristico, rovine (sul
   tracciato di un altro stile), orientale di montagna; poi Cinque Terre, medina, fiordo,
   steampunk, Petra, Marte, palafitte, art déco, brutalismo.
+
+## Cyberpunk (planner/23) — decisioni confermate
+
+- Notte quasi sempre, smog, pioggia una volta su due; nessun albero, campagna polverosa;
+  torri molto più alte e fitte; palette neon, finestre accese ridotte.
+- Neon sugli edifici (fasce, spigoli, insegne a bandiera, cartelloni), ologrammi pallidi e
+  quasi acromatici in cielo, scritte rotanti delle corporazioni (Arasaka, Militech, Trauma
+  Team, Kang Tao, BioTechnica, SoulKiller, NetWatch) su una torre, raramente due.
+- Fogne (tombini con vapore, scarichi), porto sempre sul mare, treno sopraelevato sulle
+  strade, passerelle tra le torri, ponti sospesi sul fiume.
+- Torri abitative della malavita (finestre minuscole, luci malate, condizionatori, sporco,
+  insegne rotte) e favelas su parchi, isolati di bordo e anello esterno.
+- Sfocatura ridotta perché i neon restino nitidi. Vicoli dentro gli isolati: rimandati.

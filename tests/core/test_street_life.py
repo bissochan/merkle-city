@@ -81,9 +81,10 @@ def first(plan, key):
     ],
 )  # fmt: skip
 def test_validator_reports_misplaced_street_life(key, move, message):
-    for i in range(40):
+    for i in range(400):
         plan = build_plan(dataset(i.to_bytes(2, "big"), 9))
-        if plan["water"]["kind"] == "sea" and plan["furniture"]["dehors"]:
+        if (plan["water"]["kind"] == "sea" and plan["furniture"]["dehors"]
+                and plan["water_life"]["ducks"] and plan["water_life"]["boats"]):  # fmt: skip
             break
     assert validate_plan(plan) == []
     move(first(plan, key), plan)

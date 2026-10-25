@@ -195,6 +195,9 @@ def build(
     draco: Annotated[
         bool, typer.Option(help="Draco-compress the glb (needs a Draco decoder).")
     ] = True,
+    holograms_in_glb: Annotated[
+        bool, typer.Option(help="Also put the holograms in the glb (render only by default).")
+    ] = False,
     keep_empty: KeepEmpty = False,
 ) -> None:
     """Write plan.json, city.blend, city.png and city.glb, from a dataset or a bare root."""
@@ -204,7 +207,7 @@ def build(
     started = time.perf_counter()
     _, digest = _write_plan(hashes, out_dir, started, root_hash)
     _render(blender, out_dir, digest, engine=_engine(engine), resolution=resolution,
-            overlay=overlay, draco=draco)  # fmt: skip
+            overlay=overlay, draco=draco, holograms_in_glb=holograms_in_glb)  # fmt: skip
 
 
 def _find_leaf(source: Path, leaves: list[Leaf], target: str) -> int:

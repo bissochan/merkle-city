@@ -218,6 +218,42 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
     problems += _street_life(plan, cross_sections, river)
     problems += _relief(plan, river)
     problems += _countryside(plan)
+    problems += _style_extras(plan, river)
+    return problems
+
+
+DRIVEABLE = ("street", "boulevard", "lane")
+
+
+def _style_extras(plan: dict[str, Any], river: River | None) -> list[str]:
+    """Shacks, manholes, holograms and corporate rings of the styles that have them."""
+    problems = []
+    site = tuple(plan["site"]["rect"])
+    corridors = [_poly(s["polygon"]) for s in plan["streets"]]
+    corridors += [_poly(x["polygon"]) for x in plan["intersections"]]
+    water = _rects(plan["site"]["water"])
+    for shack in plan.get("favelas", []):
+        r = tuple(shack[:4])
+        if not contains(site, r):
+            problems.append(f"shack at {r[0]}, {r[1]} is off the site")
+        elif (any(_overlap(r, w) for w in water) or (river and rect_near(river, r))
+              or any(polygons_overlap(rect_polygon(r), c) for c in corridors)):  # fmt: skip
+            problems.append(f"shack at {r[0]}, {r[1]} stands on a street or in the water")
+    for block in plan["blocks"]:
+        parts = [_poly(p) for p in block["polygons"]]
+        shacks = block.get("shacks", []) + [s for lot in block["lots"]
+                                            for s in lot.get("shacks", [])]  # fmt: skip
+        for shack in shacks:
+            if not any(polygon_within(part, rect_polygon(tuple(shack[:4]))) for part in parts):
+                problems.append(f"shack at {shack[0]}, {shack[1]} leaves block {block['index']}")
+    drive = [_poly(s["polygon"]) for s in plan["streets"] if s["kind"] in DRIVEABLE]
+    for x, y, _ in (plan.get("sewers") or {}).get("manholes", []):
+        if not any(contains_point(p, (x, y)) for p in drive):
+            problems.append(f"manhole at {x}, {y} is not on a carriageway's corridor")
+    built = {lot["id"] for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build"}
+    for item in plan.get("holograms", []) + plan.get("corporate", []):
+        if item["lot"] not in built:
+            problems.append(f"{item['lot']}: a hologram or ring without its building")
     return problems
 
 

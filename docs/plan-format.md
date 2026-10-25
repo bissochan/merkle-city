@@ -1,4 +1,4 @@
-# City plan format (plan_version 22, planner/22)
+# City plan format (plan_version 23, planner/23)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,18 +208,93 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1 | root |
+| `style` | contemporary 1, cyberpunk 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
+| `rain` | never (cyberpunk: 1 in 2) | root |
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
 | `view` | southeast, southwest, northwest, northeast, 25 each | root |
 | `terrain` | river 30, inland 25, seafront 20, lake 15, canal 10 | terrain_seed |
 | `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal: grid) | terrain_seed |
 
-The values above are those of `contemporary`, today's colourful European city and
-for now the only style.
+The values above are those of `contemporary`, today's colourful European city.
+`cyberpunk` draws from its own tables: night 70, sunset 15, day 10, dawn 5; fog 3 in
+4; rain 1 in 2; architecture modern 70, mixed 30; palette `neon`; terrain seafront 35,
+river 30, inland 20, canal 10, lake 5; layout organic 30, warped 25, diagonal 20, grid
+15, radial 10; minor landmarks radio mast 55, water tower 45. A winding layout (warped
+or organic) whose intersections would fold over themselves is drawn afresh, from the
+stream `layout/<name>/<attempt>`, up to 5 times.
+
+## Styles
+
+A style (`core/styles.py`) is a profile: the tables above and what the city adds to
+or leaves out of today's look. `cyberpunk`:
+
+- Buildings and parks take the dataset's scale plus 4 (capped at 4): more offices
+  and skyscrapers. Then every building is stretched a whole 2–4 times taller (drawn
+  per lot from the root, stream `stretch`), at most 60 floors: every tier's `z` and
+  `floors` scale together.
+- No trees or bushes anywhere (`plants.items` is empty), no fields, orchards or woods.
+  Lit windows are 55 % of the usual share (`lighting.lit_permille`).
+- A seafront always has its port.
+- **Neon** (`core/neon.py`): every walkup, apartment, office and shop gets `neon`
+  (null for the others): `{colour, bands, edges, sign, billboard}`, `colour` and the
+  sign's and billboard's colours index the palette's accents; `bands` a glowing band
+  every that many floors (3 in 5 buildings, 2–4), `edges` strips up the corners (1 in
+  2, from 4 floors), `sign` a vertical blade sign on the first street front `{colour,
+  at, broken}` (`at` permille along the wall, 2 in 3), `billboard` a billboard on a
+  flat roof (1 in 3).
+- **Holograms** (`holograms`): on the 1–3 tallest flat roofs (or skyscrapers), a stack
+  of 3–6 panels 10–16 m wide and 70–140 m tall in all, `{lot, point, heading, z,
+  height, width, panels}`, each panel an OKLCH colour: one pale, nearly grey tint per
+  hologram, a little lighter or dimmer from panel to panel.
+- **Corporate rings** (`corporate`): in 2 cities in 3, a corporation's name in neon
+  capitals round one of the tallest towers that is not a megablock (preferring one
+  without a hologram), 62–80 % of the way up; rarely (1 in 6) a second tower carries
+  another name. `{lot, name, colour, point, z, radius}`: Arasaka and Trauma Team in
+  red, Militech in yellow, Kang Tao in orange, BioTechnica in dark green, SoulKiller
+  in light blue, NetWatch in white. They are fictional corporations of the Cyberpunk
+  games.
+- **Skybridges** (`skybridges`): 2–6 covered walkways `[x0, y0, x1, y1, z]` between
+  the centres of tall buildings (at least 36 m) 14–42 m apart, at 35–70 % of the lower
+  one's height, each building joined once.
+- **Sewers** (`core/sewers.py`, `sewers`): `manholes` `[x, y, steam]` every 26 m along
+  the centre line of every driveable street, 9 m clear of its ends and of bridges, 2
+  in 5 steaming; `outfalls` `{point, back, tip}`: 2–4 pipes from the river's or lake's
+  bank or the promenade's quay, 2.8 m back into the bank and 0.8 m out over the water,
+  clear of corridors, piers, landmarks and the port, 30 m apart.
+- **Elevated railway** (`core/elevated.py`, `elevated`): along the longest chain of
+  driveable streets that run on through their intersections turning less than 35°,
+  12 m over their centre lines through the intersections' centres: `{points, height,
+  pillars, train}`. `pillars` `[x, y, dx, dy, legs]` every 24 m along each street, 7 m
+  clear of its ends, 3 m of lamps and 4 m of bridges, `(dx, dy)` the street's
+  direction in thousandths, `legs` how far each leg of a portal stands from the
+  centre line (6.3 m on a street, 4 m on a lane, 0 for one column in a boulevard's
+  median); `train` `{at, cars, car}`: 2–4 cars of 14 m, `at` mm along the track.
+- **Slums** (`core/slums.py`): about a third of the walkups, apartments and offices
+  at least 30 m tall become megablocks (`megablock` true; false for the others):
+  1.6 m bays of tiny windows, no balconies, cornices or string courses, no roof use,
+  and a broken blade sign at most. With 4 blocks or more, every park and the 1–2
+  building blocks farthest from the centre become favelas (`kind` `favela`); a park's
+  shacks are in its block's `shacks`, a building lot's become `favela` lots holding
+  their own `shacks`. 3–6 clusters, 12–26 m across and centred 16 m out from the
+  city's bounding box, put more shacks (`favelas`) on the countryside, 2 m clear of
+  the water, the promenade, the railway, roads, landmarks and the city, and 6 m of
+  the river. A shack is `[x0, y0, x1, y1, z0, z1, paint, lit, tank]`: a 2.3–3.3 m box
+  in a 4 m cell, stacked 1–4 high (each level up to 0.5 m smaller and 0.3 m shifted),
+  2.45 m a level, `paint` one of 6 colours, `lit` 1 in 4, `tank` 1 in 5 on the top.
+  Benches in a favela are left out, and the relief is flat under the shacks.
+
+Every other style leaves `holograms`, `corporate`, `skybridges` and `favelas` empty,
+`sewers` with no manholes or outfalls and `elevated` null. The builder draws the
+holograms and the corporate rings only in the render, unless `--holograms-in-glb`;
+rain (streaks over the slab) and steam over the manholes only in the render. A style
+also changes the builder's colours and lights (`LOOKS` in `blender/build.py`):
+cyberpunk has a purple sky, smog without stars, dusty ground, cyan lamps, wet glossy
+surfaces in the rain, suspension towers with glowing cables on river bridges and much
+less depth of field, so the neon stays sharp.
 
 `palette` holds integer OKLCH colours (lightness and chroma in thousandths, hue
 in degrees): ten `walls`, four `accents` (awnings, signs, balconies, doors), a
@@ -641,6 +716,10 @@ and keep plants off; and the relief grid covers the slab and is flat
 wherever the city, the water, a landmark, the railway, farmland or the port
 stands; the railway, farmland, woods and the port stay inside the slab and off
 the city and the landmarks, plants keep off the tracks, fields and orchards, and
-the port's cranes and containers stand on its quay. Property tests run it on random datasets, and check that
-appending a leaf keeps the water and every complete block that is not a major
-landmark's block in either plan, apart from the style fields that follow the root.
+the port's cranes and containers stand on its quay; shacks stay on the site and in
+their block, the countryside ones off corridors and water; manholes lie on a
+driveable corridor; holograms and corporate rings stand on a building. Property tests
+run it on random datasets and roots, and check that appending a leaf keeps the water
+when the style stays, and in a contemporary city every complete block that is not a
+major landmark's block in either plan, apart from the style fields that follow the
+root.

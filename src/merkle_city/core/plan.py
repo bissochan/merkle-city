@@ -16,12 +16,14 @@ from merkle_city.core.countryside import (
     plan_railway,
     road_boxes,
 )
+from merkle_city.core.elevated import plan_elevated
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
 from merkle_city.core.landmarks import choose_major, choose_minor, fallback_major, plaza_dressing
 from merkle_city.core.layout import (
     BLOCK_MM,
+    MAX_SCALE,
     PITCH_MM,
     SIDEWALK_MM,
     STREET_MM,
@@ -30,15 +32,26 @@ from merkle_city.core.layout import (
     group_size,
 )
 from merkle_city.core.layouts import choose_roundabouts, plan_layout
-from merkle_city.core.lots import inscribed_rect
+from merkle_city.core.lots import inscribed_rect, is_simple
 from merkle_city.core.merkle import merkle_root
+from merkle_city.core.neon import dress_neon, plan_corporate, plan_skybridges, stretch
 from merkle_city.core.network import build_network, city_network
-from merkle_city.core.poly import area2, as_rect, bbox, polygons_overlap, rect_polygon
+from merkle_city.core.poly import (
+    area2,
+    as_rect,
+    bbox,
+    contains_point,
+    polygons_overlap,
+    rect_polygon,
+)
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
+from merkle_city.core.sewers import plan_sewers
+from merkle_city.core.slums import favela_blocks, mark_megablocks, ring_favelas
 from merkle_city.core.streets import PROFILES, plan_streets
+from merkle_city.core.styles import STYLES
 from merkle_city.core.traits import city_traits
 from merkle_city.core.water import (
     PROMENADE_MM,
@@ -49,10 +62,11 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 22
+PLAN_VERSION = 23
 """Schema of the JSON document."""
-ALGORITHM = "planner/22"
+ALGORITHM = "planner/23"
 """Bump whenever the same leaves would produce a different plan."""
+LAYOUT_ATTEMPTS = 6
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
 SEA_VIEW_MM = 30_000
@@ -78,9 +92,10 @@ LIT_PERMILLE = {
 """Share of windows lit, by time of day and building type."""
 
 
-def lighting(time_of_day: str) -> dict[str, Any]:
+def lighting(time_of_day: str, lit_percent: int = 100) -> dict[str, Any]:
     """Window shares, and whether street lights, shop signs and landmark lights are on."""
-    return {"lit_permille": dict(LIT_PERMILLE[time_of_day]), "lamps_on": time_of_day != "day"}
+    shares = {k: v * lit_percent // 100 for k, v in LIT_PERMILLE[time_of_day].items()}
+    return {"lit_permille": shares, "lamps_on": time_of_day != "day"}
 
 
 def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
@@ -253,6 +268,12 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     layout = plan_layout(traits["layout"], terrain_seed)
     # A seafront's promenade starts where the whole potential network ends on its side.
     potential = build_network(layout)
+    # Rarely, winding streets fold an intersection over itself: draw them afresh.
+    for attempt in range(1, LAYOUT_ATTEMPTS):
+        if all(is_simple([tuple(p) for p in n.polygon]) for n in potential.nodes):
+            break
+        layout = plan_layout(traits["layout"], terrain_seed, attempt)
+        potential = build_network(layout)
     outline = [p for e in potential.edges for p in e.polygon]
     outline += [p for n in potential.nodes for p in n.polygon]
     x0, y0, x1, y1 = bbox(outline)
@@ -309,7 +330,9 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             ]
     rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
              if railway and railway[k]] + roads  # fmt: skip
-    farmland = plan_farmland(site["fill"], ground + rails, water, terrain_seed)
+    style = STYLES[traits["style"]]
+    farmland = plan_farmland(site["fill"] if style.farmland else [], ground + rails, water,
+                             terrain_seed)  # fmt: skip
     farms = [tuple(r[:4]) for k in ("fields", "orchards", "woods") for r in farmland[k]]
 
     # Landmarks: a major one on a block, countryside ones, and always at least one.
@@ -318,7 +341,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         sites = {b.index: (inscribed_rect(largest(network.faces[b.cell]), square=True),
                            network.faces[b.cell]) for b in city}  # fmt: skip
     major = choose_major(root, city, water, scale, sites)
-    landmarks = choose_minor(root, site["fill"], water, major is not None, scale, rails + farms)
+    landmarks = choose_minor(root, site["fill"], water, major is not None, scale, rails + farms,
+                             style.minor_landmarks)  # fmt: skip
     if major is None and not landmarks:
         major = fallback_major(root, city, sites)
     if major:
@@ -332,6 +356,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         plants += [p for p in dressing_plants if dry(p)]
         benches += [b for b in dressing_benches if dry(b)]
 
+    building_scale = min(MAX_SCALE, scale + style.scale_bonus)
     entries = []
     for block in city:
         is_landmark = major is not None and block.index == major["block"]
@@ -341,13 +366,23 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             traits["palette"],
             is_landmark,
             water.river,
-            scale,
+            building_scale,
             None if square[block.cell] else network.faces[block.cell],
             traits["layout"],
         )
         entries.append(entry)
         plants += block_plants
         benches += block_benches
+    if style.slums:
+        favela_blocks(entries, root)
+        favelas = [tuple(map(tuple, part)) for e in entries if e["kind"] == "favela"
+                   for part in e["polygons"]]  # fmt: skip
+        benches = [b for b in benches
+                   if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
+    stretch(entries, root, style.stretch)
+    if style.slums:
+        mark_megablocks(entries, root)
+    holograms = dress_neon(entries, root, len(traits["palette"]["accents"])) if style.neon else []
     plants += farmland["plants"]
     plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms, apron)
 
@@ -355,12 +390,27 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     # clear of lamps, plants, benches and each other.
     clearance = obstacles(streets["lamps"], plants, benches)
     taken = ground + [tuple(lm["rect"]) for lm in landmarks] + rails + farms
+    shanties = []
+    if style.slums:
+        shanties = ring_favelas(site, bbox([p for r in ground for p in rect_polygon(r)]),
+                                taken, water, root)  # fmt: skip
+        taken += [tuple(s[:4]) for s in shanties]
     water_life = plan_water_life(water, site, streets["streets"], streets["intersections"],
                                  entries, landmarks, taken, clearance, terrain_seed,
                                  ([tuple(railway["rect"])] if railway and railway["bridges"]
                                   else []) + [b for r in country_roads if r["bridges"]
-                                              for b in road_boxes(r)])  # fmt: skip
+                                              for b in road_boxes(r)],
+                                 style.always_port)  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
+    sewers = {"manholes": [], "outfalls": []}
+    if style.sewers:
+        avoid = [tuple(map(tuple, s["polygon"])) for s in streets["streets"]]
+        avoid += [tuple(map(tuple, x["polygon"])) for x in streets["intersections"]]
+        avoid += [rect_polygon(tuple(r)) for r in piers]
+        avoid += [rect_polygon(tuple(lm["rect"])) for lm in landmarks if lm["block"] is None]
+        if water_life["port"]:
+            avoid.append(rect_polygon(tuple(water_life["port"]["quay"])))
+        sewers = plan_sewers(streets["streets"], water, site, avoid, root)
     piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
                                site["promenade"], water, clearance, piers, terrain_seed,
@@ -372,6 +422,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         flat.append(tuple(water_life["port"]["quay"]))
     site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed)
 
+    if not style.trees:
+        plants = []
     return {
         "plan_version": PLAN_VERSION,
         "algorithm": ALGORITHM,
@@ -409,11 +461,21 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             else None,
         },
         "site": site,
-        "lighting": lighting(traits["time_of_day"]),
+        "lighting": lighting(traits["time_of_day"], style.lit_percent),
         "streets": streets["streets"],
         "intersections": streets["intersections"],
         "blocks": entries,
         "landmarks": landmarks,
+        "holograms": holograms,
+        "favelas": shanties,
+        "corporate": plan_corporate(entries, holograms, root) if style.corporate else [],
+        "sewers": sewers,
+        "skybridges": plan_skybridges(entries, root) if style.skybridges else [],
+        "elevated": plan_elevated(
+            streets["streets"], streets["intersections"], streets["lamps"], root
+        )
+        if style.elevated
+        else None,
         "plants": {"variants": plan_variants(terrain_seed), "items": plants},
         "benches": benches,
         "lamps": streets["lamps"],

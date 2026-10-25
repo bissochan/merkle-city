@@ -3,7 +3,9 @@
 Deterministic low-poly cities generated in Blender from the merkle root of a dataset.
 The same input always produces the same city; similar datasets produce similar cities.
 
-Status: early development. Each city is a colourful low-poly diorama of 1 to 9
+Status: early development. Each city has a style drawn from its root: today's
+colourful city, or a cyberpunk one (neon, holograms, smog and rain, megablocks and
+favelas, an elevated railway). Each city is a low-poly diorama of 1 to 9
 blocks, laid out as a grid, a warped grid, winding organic lanes, a grid cut by
 diagonal avenues into triangular blocks, or a radial plan with a round central
 square and wedge-shaped blocks, with buildings turned to face their streets,
@@ -41,7 +43,8 @@ The input is a text file (one leaf per line) or a directory (one leaf per file).
 Up to 9 leaves give one block each; larger inputs are grouped into 9 blocks.
 The output folder gets `plan.json`, `city.blend`, `city.png` (2048 × 1536 by
 default, with the root printed at the bottom; `--no-overlay` removes it) and
-`city.glb` (Draco-compressed; `--no-draco` for viewers without a Draco decoder).
+`city.glb` (Draco-compressed; `--no-draco` for viewers without a Draco decoder;
+`--holograms-in-glb` also puts a cyberpunk city's holograms in it).
 `merkle-city plan` writes only the plan, without Blender; `merkle-city root`
 prints the leaf hashes and the merkle root for independent verification.
 When the output folder lies inside the input folder, it is left out of the

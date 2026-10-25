@@ -158,6 +158,51 @@ BIRD = (0.16, 0.16, 0.18)
 VIEW_TRANSFORM, VIEW_LOOK, EXPOSURE = "Standard", "Medium High Contrast", -0.2
 """A little more contrast than the plain sRGB transform, keeping the palette saturated."""
 OVERLAY_INK = {"day": 0.10, "dawn": 0.10, "sunset": 0.10, "night": 0.75}
+WET_ROUGHNESS = 0.3
+SUSPENSION = False
+"""Suspension towers and cables on river bridges (a style's look turns them on)."""
+TOWER_HEIGHT = 16.0
+SKYBRIDGE = (0.20, 0.21, 0.25)
+"""Rain leaves every surface glossy enough to catch the neon."""
+
+LOOKS = {
+    "cyberpunk": {
+        "ASPHALT": (0.05, 0.05, 0.07),
+        "SIDEWALK": (0.30, 0.30, 0.34),
+        "CURB_SIDE": (0.22, 0.22, 0.26),
+        "FLAT_ROOF": (0.30, 0.30, 0.34),
+        "LIT_WINDOW": (1.0, 0.72, 0.86),
+        "LAMP_LIGHT": (0.50, 0.86, 1.0),
+        "SUN": {"night": ((0.62, 0.50, 1.0), 0.4, 45), "sunset": ((1.0, 0.45, 0.60), 2.2, 15)},
+        "AMBIENT": {"night": ((0.24, 0.12, 0.42), 1.0), "sunset": ((0.80, 0.42, 0.62), 0.9),
+                    "day": ((0.66, 0.70, 0.80), 0.9)},
+        "SKY": {"night": ((0.02, 0.01, 0.06), (0.24, 0.06, 0.30)),
+                "sunset": ((0.30, 0.12, 0.40), (0.98, 0.46, 0.50)),
+                "dawn": ((0.36, 0.30, 0.52), (0.92, 0.62, 0.66)),
+                "day": ((0.50, 0.56, 0.66), (0.80, 0.80, 0.82))},
+        "FOG": {"night": (0.22, 0.14, 0.30), "sunset": (0.62, 0.42, 0.48),
+                "dawn": (0.58, 0.50, 0.56), "day": (0.62, 0.62, 0.60)},
+        "CLOUD": {"night": (0.28, 0.16, 0.40), "day": (0.70, 0.72, 0.76)},
+        "GRASS_BY_SEASON": {"spring": (0.26, 0.23, 0.19), "summer": (0.30, 0.26, 0.20),
+                            "autumn": (0.27, 0.22, 0.17), "winter": (0.42, 0.42, 0.44)},
+        "STARS": 0.0,
+        "SUSPENSION": True,
+        "DOF_FSTOP": 9.0,
+        "FOG_STRENGTH": (0.12, 0.45),
+    },
+}  # fmt: skip
+"""Per style, the colours and lights that replace the defaults above."""
+
+
+def apply_look(style: str) -> None:
+    """Swap the style's colours and lights into the module's defaults."""
+    for name, value in LOOKS.get(style, {}).items():
+        if isinstance(value, dict):
+            globals()[name].update(value)
+        else:
+            globals()[name] = value
+
+
 ENGINES = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH", "CYCLES": "CYCLES"}
 FALLBACK = {"EEVEE": "WORKBENCH", "WORKBENCH": "CYCLES"}
 CYCLES_SAMPLES = 16
@@ -510,11 +555,16 @@ def walls(rect) -> list[Wall]:
 class Windows:
     """Numbers a building's windows in the canonical order of docs/plan-format.md."""
 
-    def __init__(self, lit_seed: int, permille: int) -> None:
+    def __init__(self, lit_seed: int, permille: int, colours=None) -> None:
         self.lit_seed, self.permille, self.index = lit_seed, permille, 0
+        self.colours = colours
 
-    def next_is_lit(self) -> bool:
+    def next_is_lit(self):
+        """Whether the next window is lit: its light's colour when the building has its own
+        (a megablock), else True or False."""
         lit = window_is_lit(self.lit_seed, self.index, self.permille)
+        if lit and self.colours:
+            lit = self.colours[mix32(self.lit_seed, self.index + 7) % len(self.colours)]
         self.index += 1
         return lit
 
@@ -523,7 +573,8 @@ def add_window(bm, layer, wall: Wall, t0, t1, z0, z1, trim, lit: bool) -> None:
     """A glass pane in a slightly larger frame, both floating just in front of the wall."""
     margin = 0.12 / wall.length
     wall.quad(bm, layer, t0 - margin, t1 + margin, z0 - 0.12, z1 + 0.12, 0.04, trim)
-    wall.quad(bm, layer, t0, t1, z0, z1, 0.07, LIT_WINDOW if lit else GLASS,
+    light = lit if isinstance(lit, tuple) else LIT_WINDOW
+    wall.quad(bm, layer, t0, t1, z0, z1, 0.07, light if lit else GLASS,
               EMISSIVE if lit else BASE)  # fmt: skip
 
 
@@ -854,6 +905,221 @@ def polygon_building(bm, layer, b, colours, palette, base: float, grass, windows
             roof_prop(bm, layer, kind_, x * MM, y * MM, z1)
 
 
+# ----------------------------------------------------------------------------------- neon
+
+NEON_THICK = 0.26
+"""Height of a neon band and width of a corner strip (m)."""
+NEON_OUT = 0.1
+SIGN_REACH = 1.2
+"""How far a blade sign stands out of its wall (m)."""
+SIGN_HEIGHT = 7.0
+SIGN_DARK = (0.04, 0.04, 0.06)
+
+
+def tier_outline(tier) -> list[tuple[float, float]]:
+    if "polygon" in tier:
+        return poly_m(tier["polygon"])
+    x0, y0, x1, y1 = rect_m(tier["rect"])
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def glow_band(bm, layer, outline, z0, z1, out, colour) -> None:
+    """A glowing band of `out` metres around an outline."""
+    outer = inset_polygon(outline, -out)
+    n = len(outline)
+    for k in range(n):
+        j = (k + 1) % n
+        add_slab(bm, layer, [outline[k], outline[j], outer[j], outer[k]], z0, z1, colour, colour,
+                 EMISSIVE)  # fmt: skip
+
+
+def neon_dressing(bm, layer, b, palette, base: float) -> None:
+    """Neon on a prism building (docs/plan-format.md, "Neon"): bands every few floors, strips
+    up the corners, a blade sign on its street front and a billboard on its roof."""
+    neon = b.get("neon")
+    if not neon:
+        return
+    glow = oklch(palette["accents"][neon["colour"]])
+    floor_h = b["floor_height"] * MM
+    tiers = [t for t in b["tiers"] if t.get("part", "body") != "tower"]
+    for tier in tiers:
+        outline = tier_outline(tier)
+        z0, z1 = (base + v * MM for v in tier["z"])
+        if neon["bands"]:
+            for floor in range(neon["bands"], tier["floors"], neon["bands"]):
+                z = z0 + floor * floor_h
+                glow_band(bm, layer, outline, z - NEON_THICK / 2, z + NEON_THICK / 2, NEON_OUT,
+                          glow)  # fmt: skip
+        if neon["edges"] and tier["floors"] > 2:
+            for x, y in inset_polygon(outline, -NEON_OUT):
+                add_prism(bm, layer, (x, y), z0 + floor_h, z1 - 0.7, NEON_THICK, NEON_THICK, 4,
+                          glow, EMISSIVE)  # fmt: skip
+    if neon["sign"]:
+        neon_sign(bm, layer, b, neon["sign"], palette, base)
+    if neon["billboard"]:
+        top = max(tiers, key=lambda t: t["z"][1])
+        outline = tier_outline(top)
+        k = max(range(len(outline)),
+                key=lambda i: math.dist(outline[i], outline[(i + 1) % len(outline)]))  # fmt: skip
+        wall = Wall("roof", None, outline[k], outline[(k + 1) % len(outline)])
+        if wall.length >= 4.0:
+            billboard(bm, layer, wall, base + top["z"][1] * MM,
+                      oklch(palette["accents"][neon["billboard"]["colour"]]))  # fmt: skip
+
+
+def front_wall(b) -> Wall | None:
+    """The wall of the building's first street front on its ground tier."""
+    tier = next((t for t in b["tiers"] if t["z"][0] == 0 and t.get("part", "body") == "body"),
+                None)  # fmt: skip
+    if tier is None or not b["fronts"]:
+        return None
+    front = b["fronts"][0]
+    if "polygon" in tier:
+        outline = tier_outline(tier)
+        return Wall(str(front), None, outline[front], outline[(front + 1) % len(outline)])
+    return next(w for w in walls(rect_m(tier["rect"])) if w.name == front)
+
+
+def neon_sign(bm, layer, b, sign, palette, base: float) -> None:
+    """A vertical blade sign standing out of the front wall above the ground floor, glowing
+    on both faces with dark bars like lines of text."""
+    wall = front_wall(b)
+    if wall is None or wall.length < 3.0:
+        return
+    floor_h = b["floor_height"] * MM
+    top = base + max(t["z"][1] for t in b["tiers"]) * MM
+    z0 = base + floor_h * 1.1
+    z1 = min(top - 0.6, z0 + SIGN_HEIGHT)
+    if z1 - z0 < 2.0:
+        return
+    t = sign["at"] / 1000
+
+    def outline(half, near, far):
+        h = half / wall.length
+        return [wall.point(t - h, 0, near)[:2], wall.point(t + h, 0, near)[:2],
+                wall.point(t + h, 0, far)[:2], wall.point(t - h, 0, far)[:2]]  # fmt: skip
+
+    add_slab(bm, layer, outline(0.14, 0.05, SIGN_REACH), z0, z1, SIGN_DARK, SIGN_DARK)
+    glow = oklch(palette["accents"][sign["colour"]])
+    face = outline(0.18, 0.18, SIGN_REACH - 0.12)
+    if sign.get("broken"):
+        # A broken sign: about half of its letters have gone dark.
+        z, k = z0 + 0.15, 0
+        while z + 0.62 < z1 - 0.15:
+            lit = mix32(b["lit_seed"], 500_000 + k) % 2 == 0
+            add_slab(bm, layer, face, z, z + 0.62, glow if lit else SIGN_DARK,
+                     glow if lit else SIGN_DARK, EMISSIVE if lit else BASE)  # fmt: skip
+            z, k = z + 0.62, k + 1
+    else:
+        add_slab(bm, layer, face, z0 + 0.15, z1 - 0.15, glow, glow, EMISSIVE)
+    bar = outline(0.2, 0.35, SIGN_REACH - 0.3)
+    z = z0 + 0.5
+    while z + 0.5 < z1:
+        add_slab(bm, layer, bar, z, z + 0.12, SIGN_DARK, SIGN_DARK)
+        z += 0.62
+
+
+def billboard(bm, layer, wall: Wall, z: float, glow) -> None:
+    """A billboard on two posts standing just inside a roof edge, its face to the street."""
+    width = min(8.0, wall.length * 0.6)
+    t0, t1 = 0.5 - width / 2 / wall.length, 0.5 + width / 2 / wall.length
+    for t in (t0 + 0.4 / wall.length, t1 - 0.4 / wall.length):
+        x, y, _ = wall.point(t, 0, -0.9)
+        add_prism(bm, layer, (x, y), z, z + 1.2, 0.09, 0.09, 4, STEEL)
+    add_box(bm, layer, wall.slab(t0, t1, -1.0, -0.8), z + 1.2, z + 4.0, SIGN_DARK, SIGN_DARK)
+    wall.quad(bm, layer, t0 + 0.15 / wall.length, t1 - 0.15 / wall.length, z + 1.35, z + 3.85,
+              -0.78, glow, EMISSIVE)  # fmt: skip
+
+
+SHACK_WALLS = ((0.42, 0.22, 0.12), (0.20, 0.38, 0.36), (0.55, 0.36, 0.38),
+               (0.55, 0.45, 0.25), (0.40, 0.40, 0.40), (0.18, 0.32, 0.55))  # fmt: skip
+SHACK_ROOFS = ((0.32, 0.18, 0.10), (0.35, 0.36, 0.38))
+DIRT = (0.24, 0.21, 0.17)
+SHACK_WINDOW = (1.0, 0.70, 0.36)
+WATER_TANK = (0.12, 0.30, 0.62)
+CABLE = (0.04, 0.04, 0.05)
+SICK_LIGHTS = ((0.80, 1.0, 0.45), (0.85, 0.95, 1.0), (1.0, 0.85, 0.40), (1.0, 0.35, 0.30))
+"""Lit windows of a megablock: fluorescent green, cold white, yellow and a few red."""
+MEGABLOCK_LIT = 140
+"""Permille of a megablock's windows lit at night."""
+AC_UNIT = (0.62, 0.62, 0.60)
+GRIME = 0.62
+
+
+def shacks(bm, layer, items, base: float, seed: int) -> None:
+    """Favela shacks: painted boxes under overhanging tin roofs, a few lit windows, blue
+    water tanks, and black cables slung between nearby rooftops."""
+    tops = []
+    for x0, y0, x1, y1, z0, z1, paint, lit, tank in items:
+        rect = (x0 * MM, y0 * MM, x1 * MM, y1 * MM)
+        za, zb = base + z0 * MM, base + z1 * MM
+        wall = SHACK_WALLS[paint]
+        add_box(bm, layer, rect, za, zb, wall, wall)
+        roof = (rect[0] - 0.15, rect[1] - 0.15, rect[2] + 0.15, rect[3] + 0.15)
+        add_box(bm, layer, roof, zb, zb + 0.12, SHACK_ROOFS[paint % 2], SHACK_ROOFS[paint % 2])
+        if lit:
+            side = walls(rect)[mix32(seed, x0 + y0 + z0) % 4]
+            side.quad(bm, layer, 0.35, 0.65, za + 0.9, za + 1.7, 0.03, SHACK_WINDOW, EMISSIVE)
+        if tank:
+            cx, cy = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2
+            add_prism(bm, layer, (cx, cy), zb + 0.12, zb + 1.1, 0.45, 0.45, 8, WATER_TANK)
+        tops.append(((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2, zb + 0.1))
+    for k, a in enumerate(tops):
+        if mix32(seed, k) % 5:
+            continue
+        b = tops[(k + 1 + mix32(seed, k + 7) % 6) % len(tops)]
+        if 2.0 < math.dist(a[:2], b[:2]) < 9.0:
+            add_beam(bm, layer, a, b, 0.05, CABLE)
+
+
+def megablock_dressing(bm, layer, b, colours, base: float) -> None:
+    """Air conditioners under many windows, dark streaks of grime down the walls and
+    shacks built on the roof of a megablock."""
+    floor_h = b["floor_height"] * MM
+    seed = b["lit_seed"]
+    grime = tuple(c * GRIME for c in colours["wall"])
+    n = 0
+    tiers = [t for t in b["tiers"] if t.get("part", "body") != "tower"]
+    for tier in tiers:
+        outline = tier_outline(tier)
+        z0 = base + tier["z"][0] * MM
+        for k in range(len(outline)):
+            wall = Wall(str(k), None, outline[k], outline[(k + 1) % len(outline)])
+            if wall.length < 3.0:
+                continue
+            bays = max(1, round(wall.length / (b["bay"] * MM)))
+            for floor in range(1, tier["floors"]):
+                for i in range(bays):
+                    n += 1
+                    if mix32(seed, 100_000 + n) % 4:
+                        continue
+                    t = (i + 0.5) / bays
+                    h = 0.3 / wall.length
+                    z = z0 + floor * floor_h + 0.1
+                    add_box(bm, layer, wall.slab(t - h, t + h, 0.05, 0.5), z, z + 0.45,
+                            AC_UNIT, AC_UNIT)  # fmt: skip
+            for s in range(max(1, int(wall.length / 4))):
+                if mix32(seed, 200_000 + n + s) % 3:
+                    continue
+                t = (s + 0.5) / max(1, int(wall.length / 4))
+                top = z0 + (tier["floors"] - mix32(seed, 300_000 + s) % 3) * floor_h
+                length = floor_h * (2 + mix32(seed, 400_000 + s) % 5)
+                w = 0.35 / wall.length
+                wall.quad(bm, layer, t - w, t + w, max(z0, top - length), top, 0.075, grime)
+    top = max(tiers, key=lambda t: t["z"][1])
+    roof = tier_outline(top)
+    x0, x1 = min(p[0] for p in roof), max(p[0] for p in roof)
+    y0, y1 = min(p[1] for p in roof), max(p[1] for p in roof)
+    z = base + top["z"][1] * MM
+    for k in range(2 + mix32(seed, 9) % 3):
+        u = 0.15 + 0.7 * (mix32(seed, 10 + k) % 1000) / 1000
+        v = 0.15 + 0.7 * (mix32(seed, 20 + k) % 1000) / 1000
+        cx, cy = x0 + (x1 - x0) * u, y0 + (y1 - y0) * v
+        paint = mix32(seed, 30 + k) % len(SHACK_WALLS)
+        rect = (cx - 1.2, cy - 1.0, cx + 1.2, cy + 1.0)
+        add_box(bm, layer, rect, z, z + 2.3, SHACK_WALLS[paint], SHACK_ROOFS[paint % 2])
+
+
 def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> None:
     """A building in its own frame; `lot` is its lot as a rectangle of that frame."""
     colours = {
@@ -866,8 +1132,14 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("megablock"):
+        permille = min(lighting["lit_permille"][b["type"]], MEGABLOCK_LIT)
+        windows = Windows(b["lit_seed"], permille, SICK_LIGHTS)
     if b["plan"] == "polygon":
         polygon_building(bm, layer, b, colours, palette, base, grass, windows)
+        neon_dressing(bm, layer, b, palette, base)
+        if b.get("megablock"):
+            megablock_dressing(bm, layer, b, colours, base)
         return
     if b["type"] in SPECIAL_SHAPES:
         SPECIAL_SHAPES[b["type"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
@@ -924,6 +1196,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
             add_cap(bm, layer, b["tower_cap"], rect, z1, colours["roof"], colours["trim"])
             continue
         roof(bm, layer, b, kind, rect, z1, colours, grass, tier is stack[-1])
+    neon_dressing(bm, layer, b, palette, base)
+    if b.get("megablock"):
+        megablock_dressing(bm, layer, b, colours, base)
 
 
 def roof(bm, layer, b, kind, rect, z, colours, grass, main: bool) -> None:
@@ -1172,6 +1447,33 @@ def crossing(bm, layer, entry, grid, water, season="summer") -> None:
                 GLOSS)  # fmt: skip
 
 
+def suspension(bm, layer, c, u0: float, u1: float, glow) -> None:
+    """Towers at both ends of a bridge, two glowing main cables sagging between them and
+    hangers down to the deck."""
+    if u1 - u0 < 12.0:
+        return
+    deck = CURB
+    top = deck + TOWER_HEIGHT
+    sides = (0.45, c.width - 0.45)
+    for u in (u0 + 1.0, u1 - 1.0):
+        for v in sides:
+            add_prism(bm, layer, c.point(u, v), -1.0, top, 0.45, 0.35, 4, STEEL)
+        a, b = (c.point(u, v) for v in sides)
+        add_beam(bm, layer, (*a, top - 1.0), (*b, top - 1.0), 0.5, STEEL)
+    mid, half = (u0 + u1) / 2, (u1 - u0) / 2 - 1.0
+    steps = 12
+    for v in sides:
+        cable = []
+        for k in range(steps + 1):
+            u = u0 + 1.0 + (u1 - u0 - 2.0) * k / steps
+            z = deck + 2.0 + (top - deck - 2.4) * ((u - mid) / half) ** 2
+            cable.append((*c.point(u, v), z))
+        for p, q in zip(cable, cable[1:], strict=False):
+            add_beam(bm, layer, p, q, 0.14, glow, EMISSIVE)
+        for p in cable[1:-1]:
+            add_beam(bm, layer, (p[0], p[1], deck + 1.0), p, 0.05, STEEL)
+
+
 def bridges(bm, layer, plan) -> None:
     """Decks where corridors cross the river, and over wet intersections."""
     water = plan["water"]
@@ -1187,6 +1489,9 @@ def bridges(bm, layer, plan) -> None:
         for a, b in entry["bridges"]:
             reach = BRIDGE_REACH
             bridge_span(bm, layer, c, a * MM - reach, b * MM + reach, roads)
+            if SUSPENSION and water["kind"] in ("river", "lake"):
+                suspension(bm, layer, c, a * MM - reach, b * MM + reach,
+                           oklch(plan["traits"]["palette"]["accents"][1]))  # fmt: skip
     sidewalk = plan["grid"]["sidewalk"] * MM
     # The cut ends of the streets: an intersection's sides that a street arrives across.
     ends = set()
@@ -1964,6 +2269,10 @@ def build_blocks(plan, materials, collection) -> list:
         bm, layer = new_bmesh()
         if entry["kind"] == "park":
             park(ground, ground_layer, entry, season)
+        elif entry["kind"] == "favela" and entry.get("shacks"):
+            for part in entry["polygons"]:
+                add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE, DIRT)
+            shacks(bm, layer, entry["shacks"], CURB, entry["index"])
         elif entry["kind"] == "landmark":
             lm = by_block[entry["index"]]
             landmark_ground(ground, ground_layer, lm, season, entry["polygons"])
@@ -1978,6 +2287,10 @@ def build_blocks(plan, materials, collection) -> list:
                 elif lot["use"] == "garden":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
                              CURB_SIDE, grass)  # fmt: skip
+                elif lot["use"] == "favela":
+                    add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB,
+                             CURB + 0.03, DIRT, DIRT)  # fmt: skip
+                    shacks(bm, layer, lot["shacks"], CURB + 0.03, entry["index"])
                 else:
                     b = lot["building"]
                     frame = Frame(b["frame"])
@@ -3030,6 +3343,192 @@ def inside(polygon, x: float, y: float) -> bool:
     return found
 
 
+TRACK_WIDTH = 4.6
+TRACK_DEPTH = 0.9
+VIADUCT = (0.26, 0.26, 0.29)
+TRAIN_BODY = (0.16, 0.17, 0.20)
+TRAIN_GLOW = (0.55, 0.88, 1.0)
+
+
+def along_polyline(points, s: float):
+    """The point `s` metres along a polyline (clamped) and the unit direction there."""
+    for a, b in zip(points, points[1:], strict=False):
+        seg = math.dist(a, b)
+        if seg == 0:
+            continue
+        if s <= seg or b == points[-1]:
+            t = max(0.0, min(s, seg)) / seg
+            d = ((b[0] - a[0]) / seg, (b[1] - a[1]) / seg)
+            return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), d
+        s -= seg
+    return points[-1], (1.0, 0.0)
+
+
+def strip(a, b, half: float, reach: float = 0.0):
+    """The rectangle `half` metres either side of segment a-b, `reach` past both ends."""
+    seg = math.dist(a, b) or 1.0
+    dx, dy = (b[0] - a[0]) / seg, (b[1] - a[1]) / seg
+    nx, ny = -dy * half, dx * half
+    a = (a[0] - dx * reach, a[1] - dy * reach)
+    b = (b[0] + dx * reach, b[1] + dy * reach)
+    return [(a[0] - nx, a[1] - ny), (b[0] - nx, b[1] - ny), (b[0] + nx, b[1] + ny),
+            (a[0] + nx, a[1] + ny)]  # fmt: skip
+
+
+def build_elevated(plan, materials, collection) -> None:
+    """A viaduct over the streets on portals or columns, glowing strips along its parapets
+    and a train on it (docs/plan-format.md, "Elevated railway")."""
+    e = plan.get("elevated")
+    if not e:
+        return
+    bm, layer = new_bmesh()
+    z = e["height"] * MM
+    points = [(x * MM, y * MM) for x, y in e["points"]]
+    glow = oklch(plan["traits"]["palette"]["accents"][1])
+    half = TRACK_WIDTH / 2
+    for a, b in zip(points, points[1:], strict=False):
+        if math.dist(a, b) < 0.01:
+            continue
+        add_slab(bm, layer, strip(a, b, half, half), z - TRACK_DEPTH, z, VIADUCT, VIADUCT)
+        for side in (-1, 1):
+            edge = [(p[0], p[1]) for p in strip(a, b, half - 0.15, half)]
+            inner = edge[0:2] if side < 0 else edge[2:4]
+            outer = strip(a, b, half, half)
+            outer = outer[0:2] if side < 0 else outer[2:4]
+            wall = [inner[0], inner[1], outer[1], outer[0]] if side < 0 else [
+                outer[0], outer[1], inner[1], inner[0]]  # fmt: skip
+            add_slab(bm, layer, wall, z, z + 0.7, VIADUCT, glow, EMISSIVE)
+        for rail in (-0.75, 0.75):
+            seg = math.dist(a, b)
+            nx, ny = -(b[1] - a[1]) / seg * rail, (b[0] - a[0]) / seg * rail
+            add_slab(bm, layer, strip((a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), 0.06, 0.06),
+                     z, z + 0.15, STEEL, STEEL)  # fmt: skip
+    for x, y, dx, dy, legs in e["pillars"]:
+        c = (x * MM, y * MM)
+        d = (dx / 1000, dy / 1000)
+        n = (-d[1], d[0])
+        top = z - TRACK_DEPTH
+        if legs == 0:
+            add_prism(bm, layer, c, 0.0, top, 0.7, 0.7, 6, VIADUCT)
+            continue
+        reach = legs * MM
+        for side in (-1, 1):
+            leg = (c[0] + n[0] * reach * side, c[1] + n[1] * reach * side)
+            add_prism(bm, layer, leg, CURB, top, 0.42, 0.42, 6, VIADUCT)
+        a = (c[0] - n[0] * (reach + 0.4), c[1] - n[1] * (reach + 0.4))
+        b = (c[0] + n[0] * (reach + 0.4), c[1] + n[1] * (reach + 0.4))
+        add_slab(bm, layer, strip(a, b, 0.5), top - 0.8, top, VIADUCT, VIADUCT)
+    train = e["train"]
+    for k in range(train["cars"]):
+        s0 = (train["at"] + k * train["car"]) * MM
+        p0, _ = along_polyline(points, s0)
+        p1, _ = along_polyline(points, s0 + train["car"] * MM - 1.0)
+        if math.dist(p0, p1) < 1.0:
+            continue
+        add_slab(bm, layer, strip(p0, p1, 1.5), z + 0.3, z + 3.5, TRAIN_BODY, TRAIN_BODY)
+        add_slab(bm, layer, strip(p0, p1, 1.53, -0.6), z + 1.9, z + 2.6, TRAIN_GLOW, TRAIN_GLOW,
+                 EMISSIVE)  # fmt: skip
+    new_object("elevated", bm, materials, collection)
+
+
+def build_skybridges(plan, materials, collection) -> None:
+    """Covered walkways between towers: a dark tube with a glowing band of windows."""
+    if not plan.get("skybridges"):
+        return
+    bm, layer = new_bmesh()
+    glow = LIT_WINDOW
+    for x0, y0, x1, y1, z in plan["skybridges"]:
+        a, b = (x0 * MM, y0 * MM), (x1 * MM, y1 * MM)
+        base = CURB + z * MM
+        add_slab(bm, layer, strip(a, b, 1.6), base, base + 3.4, SKYBRIDGE, SKYBRIDGE)
+        add_slab(bm, layer, strip(a, b, 1.63), base + 1.3, base + 2.4, glow, glow, EMISSIVE)
+    new_object("skybridges", bm, materials, collection)
+
+
+def build_favelas(plan, materials, collection) -> None:
+    """The favelas on the countryside ring, on flattened ground."""
+    if not plan.get("favelas"):
+        return
+    bm, layer = new_bmesh()
+    shacks(bm, layer, plan["favelas"], GRASS, int(plan["root"][24:32], 16))
+    new_object("favelas", bm, materials, collection)
+
+
+def build_sewers(plan, materials, collection) -> None:
+    """Manhole covers on the carriageways and outfall pipes pouring a dark slick into the
+    water (docs/plan-format.md, "Sewers")."""
+    sewers = plan.get("sewers") or {}
+    if not sewers.get("manholes") and not sewers.get("outfalls"):
+        return
+    bm, layer = new_bmesh()
+    for x, y, _ in sewers["manholes"]:
+        centre = (x * MM, y * MM)
+        add_prism(bm, layer, centre, 0.0, MARK, 0.48, 0.48, 10, MANHOLE_RIM)
+        add_prism(bm, layer, centre, 0.0, MARK + 0.005, 0.38, 0.38, 10, MANHOLE)
+    for outfall in sewers["outfalls"]:
+        shore = Vector((*(v * MM for v in outfall["point"]), 0.0))
+        back = Vector((*(v * MM for v in outfall["back"]), 0.0))
+        tip = Vector((*(v * MM for v in outfall["tip"]), 0.0))
+        z = WATER_LEVEL + 0.65
+        add_tube(bm, layer, back + Vector((0, 0, z)), tip + Vector((0, 0, z)), 0.55, CONCRETE)
+        add_tube(
+            bm,
+            layer,
+            tip + Vector((0, 0, z)) - (tip - shore).normalized() * 0.05,
+            tip + Vector((0, 0, z)) + (tip - shore).normalized() * 0.02,
+            0.42,
+            SIGN_DARK,
+        )
+        # A dark slick fanning out from the mouth.
+        out = (tip - shore).normalized()
+        side = Vector((-out.y, out.x, 0.0))
+        w = WATER_LEVEL + 0.03
+        a, b = tip + side * 0.5, tip - side * 0.5
+        c, d = tip + out * 9.0 - side * 3.0, tip + out * 9.0 + side * 3.0
+        add_face(bm, layer, [(p.x, p.y, w) for p in (a, d, c, b)], SLICK)
+        add_face(bm, layer, [(p.x, p.y, w) for p in (b, c, d, a)], SLICK)
+    new_object("sewers", bm, materials, collection)
+
+
+def add_steam(plan) -> None:
+    """Steam rising from the manholes marked so, a few soft puffs each. Render only."""
+    sewers = plan.get("sewers") or {}
+    puffs = [m for m in sewers.get("manholes", []) if m[2]]
+    if not puffs:
+        return
+    dice = Dice(int(plan["root"][16:24], 16))
+    bm, layer = new_bmesh()
+    for x, y, _ in puffs:
+        cx, cy = x * MM, y * MM
+        z = 0.0
+        for k in range(4):
+            r = 0.5 + 0.35 * k
+            h = 0.9 + 0.4 * k
+            dx, dy = dice.between(-0.4, 0.4) * k, dice.between(-0.4, 0.4) * k
+            add_blob(bm, layer, (cx + dx, cy + dy), z, z + h, r, 7, STEAM)
+            z += h * 0.7
+    sky = bpy.data.collections.new("steam")
+    bpy.context.scene.collection.children.link(sky)
+    obj = new_object("steam", bm, (glow_material("city_steam", 0.22, 0.25),), sky)
+    obj.visible_shadow = False
+
+
+def add_tube(bm, layer, start, end, radius: float, colour, segments: int = 10) -> None:
+    """A round pipe between two 3D points, open at both ends."""
+    a, b = Vector(start), Vector(end)
+    axis = (b - a).normalized()
+    side = axis.cross(Vector((0, 0, 1)))
+    if side.length < 1e-6:
+        side = Vector((1, 0, 0))
+    side = side.normalized()
+    up = side.cross(axis).normalized()
+    angles = [2 * math.pi * k / segments for k in range(segments)]
+    ring = [(side * math.cos(t) + up * math.sin(t)) * radius for t in angles]
+    for k in range(segments):
+        j = (k + 1) % segments
+        add_face(bm, layer, (a + ring[k], b + ring[k], b + ring[j], a + ring[j]), colour)
+
+
 def build_countryside(plan, materials, collection) -> None:
     lit = plan["lighting"]["lamps_on"]
     bm, layer = new_bmesh()
@@ -3316,6 +3815,146 @@ def use_engine(scene, engine: str) -> None:
         scene.eevee.use_fast_gi = True
 
 
+MANHOLE = (0.08, 0.08, 0.09)
+MANHOLE_RIM = (0.20, 0.20, 0.22)
+SLICK = (0.06, 0.08, 0.05)
+STEAM = (0.80, 0.80, 0.86)
+HOLO_ALPHA = 0.45
+HOLO_GLOW = 1.4
+RAIN_STREAKS = 2400
+RAIN = (0.70, 0.78, 0.95)
+
+
+def glow_material(name: str, alpha: float, strength: float):
+    """See-through vertex colours that glow: holograms and rain."""
+    material = vertex_colour_material(name, strength)
+    principled = node_tree(material).nodes["Principled BSDF"]
+    principled.inputs["Alpha"].default_value = alpha
+    material.surface_render_method = "BLENDED"
+    return material
+
+
+def add_holograms(plan, collection) -> None:
+    """Holographic adverts rising from the tallest roofs: a stack of glowing panels on two
+    crossed planes, so every view sees them, and a faint beam through them. Render only
+    unless --holograms-in-glb."""
+    if not plan.get("holograms"):
+        return
+    bm, layer = new_bmesh()
+    for h in plan["holograms"]:
+        frame = Frame({"origin": h["point"], "heading": h["heading"]})
+        base = CURB + h["z"] * MM + 1.5
+        height, half = h["height"] * MM, h["width"] * MM / 2
+        step = height / len(h["panels"])
+
+        def panels(h=h, base=base, step=step, half=half, height=height):
+            for k, paint in enumerate(h["panels"]):
+                colour = oklch(paint)
+                z0, z1 = base + k * step + 0.4, base + (k + 1) * step - 0.4
+                for across in (False, True):
+                    a, b = ((0.0, -half), (0.0, half)) if across else ((-half, 0.0), (half, 0.0))
+                    add_face(bm, layer, ((*a, z0), (*b, z0), (*b, z1), (*a, z1)), colour)
+                    add_face(bm, layer, ((*a, z1), (*b, z1), (*b, z0), (*a, z0)), colour)
+            add_prism(bm, layer, (0.0, 0.0), base - 1.5, base + height + 6.0, 0.6, 0.6, 6,
+                      (0.55, 0.85, 1.0), cap=False)  # fmt: skip
+
+        framed(bm, frame, panels)
+    obj = new_object("holograms", bm, (glow_material("city_holo", HOLO_ALPHA, HOLO_GLOW),),
+                     collection)  # fmt: skip
+    obj.visible_shadow = False
+
+
+CORPORATE_LETTER = 8.0
+"""Height (m) of a corporate ring's capitals."""
+CORPORATE_SEGMENTS = 48
+
+
+def ring_band(bm, layer, centre, radius: float, z0: float, z1: float, colour) -> None:
+    """A thin glowing band round a circle, seen from both sides."""
+    cx, cy = centre
+    n = CORPORATE_SEGMENTS
+    angles = [2 * math.pi * k / n for k in range(n)]
+    ring = [(cx + radius * math.cos(t), cy + radius * math.sin(t)) for t in angles]
+    for k in range(n):
+        a, b = ring[k], ring[(k + 1) % n]
+        add_face(bm, layer, ((*a, z0), (*b, z0), (*b, z1), (*a, z1)), colour)
+        add_face(bm, layer, ((*a, z1), (*b, z1), (*b, z0), (*a, z0)), colour)
+
+
+def text_mesh(body: str, size: float):
+    """A flat, slightly extruded line of capitals in Blender's own font, as a mesh."""
+    curve = bpy.data.curves.new("corporate_text", "FONT")
+    curve.body = body
+    curve.size = size
+    curve.extrude = 0.12
+    curve.resolution_u = 2
+    curve.align_x = "CENTER"
+    curve.align_y = "CENTER"
+    obj = bpy.data.objects.new("corporate_text", curve)
+    bpy.context.scene.collection.objects.link(obj)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+    bpy.data.objects.remove(obj)
+    bpy.data.curves.remove(curve)
+    return mesh
+
+
+def add_corporate(plan, collection) -> None:
+    """A corporation's name in neon capitals wrapped round a tall tower, twice, between
+    two thin glowing bands, as if caught while it turns (docs/plan-format.md, "Corporate
+    rings"). Render only unless --holograms-in-glb, like the holograms."""
+    rings = plan.get("corporate")
+    if not rings:
+        return
+    bm, layer = new_bmesh()
+    for ring in rings:
+        colour = oklch(ring["colour"])
+        centre = (ring["point"][0] * MM, ring["point"][1] * MM)
+        z = CURB + ring["z"] * MM
+        radius = ring["radius"] * MM
+        letters = min(CORPORATE_LETTER, math.pi * radius * 0.8 / max(1, len(ring["name"])) * 1.6)
+        ring_band(bm, layer, centre, radius, z - letters * 0.85, z - letters * 0.75, colour)
+        ring_band(bm, layer, centre, radius, z + letters * 0.85, z + letters * 0.95, colour)
+        mesh = text_mesh(ring["name"].upper(), letters)
+        text = bmesh.new()
+        text.from_mesh(mesh)
+        bpy.data.meshes.remove(mesh)
+        for start in (0.0, math.pi):
+            for face in text.faces:
+                corners = []
+                for v in face.verts:
+                    x, y, depth = v.co
+                    angle = start + x / radius
+                    r = radius + depth
+                    corners.append((centre[0] + r * math.cos(angle),
+                                    centre[1] + r * math.sin(angle), z + y))  # fmt: skip
+                add_face(bm, layer, corners, colour)
+        text.free()
+    obj = new_object("corporate", bm, (glow_material("city_corporate", 0.9, 2.6),), collection)
+    obj.visible_shadow = False
+
+
+def add_rain(plan, framing: Framing) -> None:
+    """Thin streaks of rain over the slab, slanting a little, turned to face the camera.
+    Render only; positions come from the root through Dice."""
+    scene = bpy.context.scene
+    dice = Dice(int(plan["root"][8:16], 16))
+    camera = scene.camera.matrix_world
+    right = (camera.to_3x3() @ Vector((1.0, 0.0, 0.0))).normalized() * 0.05
+    x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
+    top = max(60.0, framing.scale * 0.25)
+    bm, layer = new_bmesh()
+    fall = Vector((0.35, 0.2, -2.6))
+    for _ in range(RAIN_STREAKS):
+        start = Vector((dice.between(x0, x1), dice.between(y0, y1), dice.between(1.0, top)))
+        end = start + fall
+        add_face(bm, layer, (start - right, start + right, end + right, end - right), RAIN)
+    sky = bpy.data.collections.new("rain")
+    scene.collection.children.link(sky)
+    obj = new_object("rain", bm, (glow_material("city_rain", 0.35, 0.6),), sky)
+    obj.visible_shadow = False
+
+
 def setup_scene(plan, engine: str, resolution: int) -> Framing:
     scene = bpy.context.scene
     time_of_day = plan["traits"]["time_of_day"]
@@ -3485,6 +4124,7 @@ def main(argv: list[str]) -> None:
     parser.add_argument("--plan-hash", default="")
     parser.add_argument("--no-overlay", action="store_true")
     parser.add_argument("--no-draco", action="store_true")
+    parser.add_argument("--holograms-in-glb", action="store_true")
     parser.add_argument("--highlight", type=int, default=None)
     parser.add_argument("--note", default="")
     args = parser.parse_args(argv)
@@ -3493,7 +4133,9 @@ def main(argv: list[str]) -> None:
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
     args.out.mkdir(parents=True, exist_ok=True)
     clear_scene()
-    materials = (vertex_colour_material("city_base"),
+    apply_look(plan["traits"]["style"])
+    rain = plan["traits"]["rain"]
+    materials = (vertex_colour_material("city_base", roughness=WET_ROUGHNESS if rain else 0.8),
                  vertex_colour_material("city_lit", LIT_STRENGTH),
                  vertex_colour_material("city_water", roughness=WATER_ROUGHNESS))  # fmt: skip
     collection = bpy.context.scene.collection
@@ -3503,7 +4145,14 @@ def main(argv: list[str]) -> None:
     build_props(plan, materials, collection)
     build_street_life(plan, materials, collection)
     build_countryside(plan, materials, collection)
+    build_sewers(plan, materials, collection)
+    build_elevated(plan, materials, collection)
+    build_skybridges(plan, materials, collection)
+    build_favelas(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
+    if args.holograms_in_glb:
+        add_holograms(plan, collection)
+        add_corporate(plan, collection)
     if args.plan_hash:
         bpy.context.scene["plan_hash"] = args.plan_hash
     started = timing("geometry", started)
@@ -3524,6 +4173,12 @@ def main(argv: list[str]) -> None:
     )
     started = timing("export_glb", started)
     add_sky(plan, materials, framing)
+    if not args.holograms_in_glb:
+        add_holograms(plan, collection)
+        add_corporate(plan, collection)
+    add_steam(plan)
+    if rain:
+        add_rain(plan, framing)
     if args.highlight is not None:
         highlight_block(plan, args.highlight, materials)
     if not args.no_overlay:

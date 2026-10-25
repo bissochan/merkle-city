@@ -25,6 +25,36 @@ class Style:
     free_layout_terrains: tuple[str, ...]
     """Terrains that take any layout; the others (the canal) keep to the grid, whose
     lines they follow."""
+    rain: tuple[int, int] = (0, 1)
+    """Chance of rain, as (numerator, denominator)."""
+    scale_bonus: int = 0
+    """Added to the dataset's scale for the buildings and parks: a denser style."""
+    neon: bool = False
+    """Neon on the buildings and holograms over the roofs (core/neon.py)."""
+    stretch: tuple[int, int] = (1, 1)
+    """Every building is this many times taller (a whole factor, drawn per building), up
+    to STRETCH_MAX_FLOORS."""
+    always_port: bool = False
+    """A seafront always has its container port."""
+    elevated: bool = False
+    """An elevated railway over the streets (core/elevated.py)."""
+    skybridges: bool = False
+    """Covered walkways between tall buildings (core/neon.py)."""
+    slums: bool = False
+    """Megablocks, favela blocks and favelas round the city (core/slums.py)."""
+    corporate: bool = False
+    """A neon ring of a corporation's name round a tall tower (core/neon.py)."""
+    """An elevated railway over the streets (core/elevated.py)."""
+    sewers: bool = False
+    """Manholes, some steaming, and outfall pipes into the water (core/sewers.py)."""
+    lit_percent: int = 100
+    """Share of the usual lit windows, in percent."""
+    trees: bool = True
+    """Trees and bushes in the streets, parks and countryside."""
+    farmland: bool = True
+    """Fields, orchards and woods in the countryside."""
+    minor_landmarks: Table = (("radio_mast", 30), ("windmill", 30), ("water_tower", 25),
+                              ("observatory", 15))  # fmt: skip
 
 
 CONTEMPORARY = Style(
@@ -40,6 +70,33 @@ CONTEMPORARY = Style(
 )  # fmt: skip
 """Today's colourful European city."""
 
-STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY}
+CYBERPUNK = Style(
+    time_of_day=(("night", 70), ("sunset", 15), ("dawn", 5), ("day", 10)),
+    season=(("spring", 30), ("summer", 30), ("autumn", 25), ("winter", 15)),
+    fog=(3, 4),
+    architecture=(("modern", 70), ("mixed", 30)),
+    palettes=(("neon", 1),),
+    terrain=(("inland", 20), ("river", 30), ("seafront", 35), ("canal", 10), ("lake", 5)),
+    layouts=(("organic", 30), ("warped", 25), ("diagonal", 20), ("grid", 15), ("radial", 10)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    rain=(1, 2),
+    scale_bonus=4,
+    stretch=(2, 4),
+    neon=True,
+    sewers=True,
+    elevated=True,
+    skybridges=True,
+    corporate=True,
+    slums=True,
+    lit_percent=55,
+    always_port=True,
+    trees=False,
+    farmland=False,
+    minor_landmarks=(("radio_mast", 55), ("water_tower", 45)),
+)  # fmt: skip
+"""Dark, crowded towers dressed in neon under pale holographic adverts, on dusty ground
+without a tree, mostly at night, in smog and often in the rain."""
+
+STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK}
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

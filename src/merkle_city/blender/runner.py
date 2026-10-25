@@ -69,6 +69,7 @@ def run_build(
     plan_hash: str,
     overlay: bool = True,
     draco: bool = True,
+    holograms_in_glb: bool = False,
     highlight: int | None = None,
     note: str = "",
 ) -> BuildResult:
@@ -96,6 +97,7 @@ def run_build(
         plan_hash,
         *([] if overlay else ["--no-overlay"]),
         *([] if draco else ["--no-draco"]),
+        *(["--holograms-in-glb"] if holograms_in_glb else []),
         *([] if highlight is None else ["--highlight", str(highlight)]),
         *(["--note", note] if note else []),
     ]

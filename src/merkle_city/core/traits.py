@@ -56,6 +56,14 @@ PALETTES: dict[str, dict[str, Any]] = {
         "roof": (520, 80, 300),
         "trim": [(970, 8, 100), (330, 40, 280)],
     },
+    "neon": {
+        "walls": [(300, 40, 270), (340, 50, 250), (280, 30, 300), (360, 60, 230),
+                  (320, 20, 200), (400, 50, 280), (260, 30, 240), (380, 40, 320),
+                  (300, 60, 215), (420, 30, 260)],
+        "accents": [(650, 280, 345), (850, 160, 200), (900, 190, 100), (860, 240, 145)],
+        "roof": (250, 20, 260),
+        "trim": [(600, 40, 250), (200, 20, 260)],
+    },
 }  # fmt: skip
 
 
@@ -84,6 +92,7 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
         "time_of_day": _pick(atmosphere.fork("time_of_day"), style.time_of_day),
         "season": _pick(atmosphere.fork("season"), style.season),
         "fog": atmosphere.fork("fog").chance(*style.fog),
+        "rain": atmosphere.fork("rain").chance(*style.rain),
         "architecture": _pick(atmosphere.fork("architecture"), style.architecture),
         "palette": palette(_pick(atmosphere.fork("palette"), style.palettes)),
         "view": _pick(atmosphere.fork("view"), VIEW),
