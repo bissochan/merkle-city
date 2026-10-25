@@ -5,8 +5,8 @@ The same input always produces the same city; similar datasets produce similar c
 
 Status: early development. Each city has a style drawn from its root: today's
 colourful city, a cyberpunk one (neon, holograms, smog and rain, megablocks and
-favelas, an elevated railway) or a metropolis of iconic glass towers among historic
-walkups. Each city is a low-poly diorama of 1 to 9
+favelas, an elevated railway), a metropolis of iconic glass towers among historic
+walkups, or a walled Roman town of domus, temples and insulae with an aqueduct. Each city is a low-poly diorama of 1 to 9
 blocks, laid out as a grid, a warped grid, winding organic lanes, a grid cut by
 diagonal avenues into triangular blocks, or a radial plan with a round central
 square and wedge-shaped blocks, with buildings turned to face their streets,

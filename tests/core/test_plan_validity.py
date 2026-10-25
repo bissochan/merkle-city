@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from merkle_city.core.landmarks import MAJOR, MINOR
 from merkle_city.core.plan import build_plan, root_leaves
+from merkle_city.core.styles import STYLES
 from merkle_city.core.validate import validate_plan
 
 
@@ -41,7 +42,10 @@ def test_every_city_has_a_landmark_and_every_kind_appears():
     layouts = ("grid", "warped", "organic", "diagonal", "radial")
     assert {(layout, kind) for layout in layouts for kind in water - {"canal"}} <= land
     assert ("grid", "canal") in land
-    assert set(kinds) == {k for k, _ in MAJOR} | {k for k, _ in MINOR} | {"lighthouse"}
+    tables = [MAJOR, MINOR] + [t for s in STYLES.values()
+                               for t in (s.major_landmarks, s.minor_landmarks)]  # fmt: skip
+    assert set(kinds) <= {k for table in tables for k, _ in table} | {"lighthouse"}
+    assert {k for k, _ in MAJOR} | {k for k, _ in MINOR} <= set(kinds)
 
 
 STYLE = ("roof", "parapet", "cornice", "string_course", "windows", "trim", "awning",

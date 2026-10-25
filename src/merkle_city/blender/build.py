@@ -159,6 +159,21 @@ VIEW_TRANSFORM, VIEW_LOOK, EXPOSURE = "Standard", "Medium High Contrast", -0.2
 """A little more contrast than the plain sRGB transform, keeping the palette saturated."""
 OVERLAY_INK = {"day": 0.10, "dawn": 0.10, "sunset": 0.10, "night": 0.75}
 WET_ROUGHNESS = 0.3
+ROMAN_ROADS = False
+"""Earthen carriageways paved with stones down the middle, without markings."""
+BASALT = ((0.46, 0.45, 0.43), (0.54, 0.52, 0.49), (0.40, 0.39, 0.38))
+CARTS = False
+MEDITERRANEAN = False
+"""Stone pines, cypresses and olives; vineyards and olive groves; horti in the parks."""
+STALLS = False
+"""Market stalls instead of café tables."""
+GALLEYS = False
+ROMAN_BRIDGES = False
+VINE = (0.30, 0.42, 0.16)
+AMPHORA = (0.66, 0.36, 0.20)
+"""Vehicles drawn as wooden carts (a style's look turns them on)."""
+BRAZIERS = False
+"""Street lights drawn as braziers."""
 SUSPENSION = False
 """Suspension towers and cables on river bridges (a style's look turns them on)."""
 TOWER_HEIGHT = 16.0
@@ -166,6 +181,26 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "rome": {
+        "CARTS": True,
+        "ROMAN_ROADS": True,
+        "MEDITERRANEAN": True,
+        "STALLS": True,
+        "GALLEYS": True,
+        "ROMAN_BRIDGES": True,
+        "BRAZIERS": True,
+        "ASPHALT": (0.58, 0.47, 0.33),
+        "LINE_WHITE": (0.58, 0.47, 0.33),
+        "LINE_YELLOW": (0.58, 0.47, 0.33),
+        "GRASS_BY_SEASON": {"spring": (0.66, 0.62, 0.30), "summer": (0.80, 0.66, 0.34),
+                            "autumn": (0.72, 0.56, 0.30), "winter": (0.70, 0.64, 0.46)},
+        "SIDEWALK": (0.80, 0.75, 0.66),
+        "CURB_SIDE": (0.66, 0.61, 0.52),
+        "LOT_PAVING": (0.82, 0.77, 0.66),
+        "LAMP_LIGHT": (1.0, 0.62, 0.30),
+        "FLAT_ROOF": (0.80, 0.74, 0.62),
+        "SKY": {"day": ((0.36, 0.62, 0.86), (0.90, 0.92, 0.88))},
+    },
     "metropolis": {
         "GLASS_MATERIAL": GLOSS,
         "CURTAIN_GLASS": (0.20, 0.40, 0.62),
@@ -207,6 +242,8 @@ def apply_look(style: str) -> None:
             globals()[name].update(value)
         else:
             globals()[name] = value
+    # Tables built from those colours when the module loaded.
+    SURFACES.update({"sidewalk": (CURB, CURB_SIDE, SIDEWALK), "road": (0.0, ASPHALT, ASPHALT)})
 
 
 ENGINES = {"EEVEE": "BLENDER_EEVEE", "WORKBENCH": "BLENDER_WORKBENCH", "CYCLES": "CYCLES"}
@@ -1134,6 +1171,8 @@ def megablock_dressing(bm, layer, b, colours, base: float) -> None:
 
 def roof_extras(bm, layer, b, base: float) -> None:
     """A historic building's water tower, or a heliport, on the highest roof."""
+    if b.get("rickety"):
+        rickety(bm, layer, b, base, ROOF_TILE)
     if not b.get("historic") and not b.get("heliport"):
         return
     top = max((t for t in b["tiers"] if t.get("part", "body") != "tower"),
@@ -1162,6 +1201,10 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("roman") in ROMAN_SHAPES:
+        ROMAN_SHAPES[b["roman"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
+                                 windows)  # fmt: skip
+        return
     if b.get("megablock"):
         permille = min(lighting["lit_permille"][b["type"]], MEGABLOCK_LIT)
         windows = Windows(b["lit_seed"], permille, SICK_LIGHTS)
@@ -1389,6 +1432,21 @@ def street(bm, layer, entry, profiles, grass) -> None:
                       PAVING_JOINT)  # fmt: skip
                 u += 2.0
         v += w
+    if ROMAN_ROADS:
+        # An earthen carriageway with a band of grey paving stones down its middle.
+        for r0, r1 in roads:
+            band = (r1 - r0) * 0.6
+            across = max(2, int(band / 1.1))
+            u, k = 0.3, 0
+            while u + 1.1 < c.length - 0.3:
+                for i in range(across):
+                    jitter = (mix32(len(entry["id"]) + k, i) % 100) / 400
+                    v0 = r0 + (r1 - r0 - band) / 2 + band * i / across + jitter
+                    colour = BASALT[(k + i) % len(BASALT)]
+                    c.box(u + jitter, u + 1.0, v0, v0 + band / across - 0.12, 0.0, 0.03,
+                          colour, colour)  # fmt: skip
+                u, k = u + 1.2, k + 1
+        return
     zebra = 3.2
     for r0, r1 in roads:
         for u0 in (0.4, c.length - 0.4 - zebra):
@@ -1415,13 +1473,20 @@ def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
         c.box(u0, u1, v0, v1, CURB, CURB + 0.02, ASPHALT, ASPHALT)
     for v0, v1 in ((0.0, 0.45), (c.width - 0.45, c.width)):
         c.box(u0, u1, v0, v1, CURB, CURB + 1.0, STONE, STONE)
-    steps = 7
-    for k in range(steps):
-        t0, t1 = k / steps, (k + 1) / steps
-        mid = (t0 + t1) / 2
-        z_low = WATER_LEVEL - 0.2 + (-0.7 - WATER_LEVEL + 0.2) * 4 * mid * (1 - mid)
-        c.box(u0 + (u1 - u0) * t0, u0 + (u1 - u0) * t1, 0.6, c.width - 0.6, z_low, -0.7,
-              STONE, STONE)  # fmt: skip
+    arches = max(1, round((u1 - u0) / 9.0)) if ROMAN_BRIDGES else 1
+    for n in range(arches):
+        a0 = u0 + (u1 - u0) * n / arches
+        a1 = u0 + (u1 - u0) * (n + 1) / arches
+        steps = 7
+        for k in range(steps):
+            t0, t1 = k / steps, (k + 1) / steps
+            mid = (t0 + t1) / 2
+            depth = 4 * mid * (1 - mid) * (2.6 if ROMAN_BRIDGES else 1.0)
+            z_low = WATER_LEVEL - 0.2 + (-0.7 - WATER_LEVEL + 0.2) * min(1.0, depth)
+            c.box(a0 + (a1 - a0) * t0, a0 + (a1 - a0) * t1, 0.6, c.width - 0.6, z_low, -0.7,
+                  STONE, STONE)  # fmt: skip
+        if ROMAN_BRIDGES and n:
+            c.box(a0 - 0.9, a0 + 0.9, 0.3, c.width - 0.3, WATER_LEVEL - 1.5, -0.7, STONE, STONE)
 
 
 def roundabout(bm, layer, entry, season) -> None:
@@ -1746,7 +1811,15 @@ def park(bm, layer, entry, season) -> None:
                 GRASS + 0.15, STONE, STONE)  # fmt: skip
         add_box(bm, layer, pond, GRASS, GRASS + 0.17, WATER, WATER, GLOSS)
     for k, bed in enumerate(entry["park"]["beds"]):
-        flower_bed(bm, layer, rect_m(bed), k, season)
+        if MEDITERRANEAN:
+            # Horti: clipped box hedges instead of flower beds.
+            add_box(bm, layer, rect_m(bed), GRASS, GRASS + 0.9, HEDGE, HEDGE)
+        else:
+            flower_bed(bm, layer, rect_m(bed), k, season)
+    if MEDITERRANEAN:
+        for part in entry["polygons"]:
+            outline = inset_polygon(poly_m(part), 0.8)
+            add_band(bm, layer, outline, GRASS, GRASS + 1.1, 0.5, HEDGE, HEDGE)
 
 
 def flower_bed(bm, layer, r, k, season) -> None:
@@ -2133,6 +2206,11 @@ LANDMARK_SHAPES = {
     "cathedral": lm_cathedral, "theatre": lm_theatre, "museum": lm_museum,
     "stadium": lm_stadium, "radio_mast": lm_radio_mast, "windmill": lm_windmill,
     "water_tower": lm_water_tower, "observatory": lm_observatory,
+    "amphitheatre": lambda *a: lm_amphitheatre(*a), "grand_temple": lambda *a: lm_grand_temple(*a),
+    "colonnade": lambda *a: lm_colonnade(*a), "column": lambda *a: lm_column(*a),
+    "villa": lambda *a: lm_villa(*a), "tholos": lambda *a: lm_tholos(*a),
+    "forum": lambda *a: lm_forum(*a), "roman_theatre": lambda *a: lm_roman_theatre(*a),
+    "circus": lambda *a: lm_circus(*a),
 }  # fmt: skip
 
 
@@ -2389,6 +2467,9 @@ def plant_mesh(name: str, variant, season: str, materials):
     radius = variant["crown_radius"] * MM
     kind = variant["kind"]
     foliage = FOLIAGE_BY_SEASON[season][kind]
+    if MEDITERRANEAN and kind != "bush":
+        mediterranean_tree(bm, layer, kind, trunk, crown, radius)
+        return finish_mesh(name, bm, materials)
     if kind == "bush":
         add_blob(bm, layer, (0, 0), 0.0, crown, radius, 6, foliage)
         return finish_mesh(name, bm, materials)
@@ -2400,6 +2481,28 @@ def plant_mesh(name: str, variant, season: str, materials):
     else:
         add_blob(bm, layer, (0, 0), trunk, trunk + crown, radius, TREE_SEGMENTS, foliage)
     return finish_mesh(name, bm, materials)
+
+
+PINE = (0.20, 0.36, 0.14)
+OLIVE = (0.50, 0.56, 0.40)
+
+
+def mediterranean_tree(bm, layer, kind: str, trunk: float, crown: float, radius: float) -> None:
+    """A stone pine's flat crown on a tall trunk, a cypress's narrow spire or an olive's
+    low grey crown, in place of the usual trees."""
+    if kind == "round":
+        stem = trunk + crown * 0.7
+        add_prism(bm, layer, (0, 0), 0.0, stem, 0.22, 0.16, 6, TRUNK)
+        add_prism(bm, layer, (0, 0), stem - 0.4, stem + 0.6, radius * 1.1, radius * 1.4, 9, PINE,
+                  cap=False)  # fmt: skip
+        add_prism(bm, layer, (0, 0), stem + 0.6, stem + 1.4, radius * 1.4, radius * 0.6, 9, PINE)
+    elif kind == "blossom":
+        add_prism(bm, layer, (0, 0), 0.0, trunk * 0.7, 0.25, 0.18, 6, TRUNK)
+        add_blob(bm, layer, (0.2, 0.0), trunk * 0.6, trunk * 0.6 + crown * 0.8, radius * 1.1, 7,
+                 OLIVE)  # fmt: skip
+    else:
+        add_prism(bm, layer, (0, 0), 0.0, 0.8, 0.18, 0.18, 6, TRUNK)
+        add_prism(bm, layer, (0, 0), 0.6, trunk + crown * 1.5, radius * 0.5, 0.0, 7, CYPRESS)
 
 
 def lamp_mesh(name: str, lit: bool, materials):
@@ -2481,6 +2584,611 @@ def place(name: str, mesh, collection, x_mm: int, y_mm: int, z: float = 0.0, hea
     collection.objects.link(obj)
 
 
+# ------------------------------------------------------------------------------ rome
+
+MARBLE = (0.93, 0.91, 0.86)
+TRAVERTINE = (0.86, 0.80, 0.68)
+POMPEIAN = (0.66, 0.14, 0.10)
+ARCH_SHADOW = (0.22, 0.18, 0.14)
+SAND = (0.86, 0.76, 0.54)
+CYPRESS = (0.10, 0.28, 0.12)
+IMPLUVIUM = (0.25, 0.52, 0.66)
+
+
+def column(bm, layer, centre, z0: float, z1: float, r: float, paint=None) -> None:
+    """A column with a square base and capital; `paint` colours its lower quarter."""
+    x, y = centre
+    add_box(bm, layer, (x - r * 1.3, y - r * 1.3, x + r * 1.3, y + r * 1.3), z0, z0 + 0.3,
+            MARBLE, MARBLE)  # fmt: skip
+    split = z0 + 0.3 + (z1 - z0) * 0.25 if paint else z0 + 0.3
+    if paint:
+        add_prism(bm, layer, centre, z0 + 0.3, split, r, r * 0.97, 10, paint, cap=False)
+    add_prism(bm, layer, centre, split, z1 - 0.35, r * 0.97, r * 0.88, 10, MARBLE, cap=False)
+    add_box(bm, layer, (x - r * 1.35, y - r * 1.35, x + r * 1.35, y + r * 1.35), z1 - 0.35, z1,
+            MARBLE, MARBLE)  # fmt: skip
+
+
+def statue(bm, layer, centre, z: float, scale: float = 1.0) -> None:
+    """A stylised figure on a pedestal."""
+    x, y = centre
+    add_box(bm, layer, (x - 0.7, y - 0.7, x + 0.7, y + 0.7), z, z + 1.6 * scale, MARBLE, MARBLE)
+    top = z + 1.6 * scale
+    add_prism(bm, layer, centre, top, top + 1.6 * scale, 0.32 * scale, 0.22 * scale, 6, MARBLE)
+    add_prism(bm, layer, centre, top + 1.6 * scale, top + 2.0 * scale, 0.2 * scale, 0.0, 6,
+              MARBLE)  # fmt: skip
+
+
+def cypress(bm, layer, centre, z: float, height: float) -> None:
+    add_prism(bm, layer, centre, z, z + height * 0.25, 0.9, 1.0, 7, CYPRESS, cap=False)
+    add_prism(bm, layer, centre, z + height * 0.25, z + height, 1.0, 0.0, 7, CYPRESS)
+
+
+def temple(bm, layer, rect, base: float, height: float, roof, front: str, accent) -> None:
+    """A temple on a podium: steps on its front short side, a ring of columns round its
+    cella, an entablature, a red tiled roof and pediments, and statues by the steps."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    podium = 1.4
+    add_box(bm, layer, rect, base, base + podium, TRAVERTINE, MARBLE)
+    long_len = (x1 - x0) if along_x else (y1 - y0)
+    short = (y1 - y0) if along_x else (x1 - x0)
+    # The front: the short side the plan names, else the low end.
+    at_high = front in (("e",) if along_x else ("n",))
+    steps = min(4.0, long_len * 0.18)
+    for k in range(5):
+        depth = steps * (k + 1) / 5
+        z = base + podium * (5 - k) / 6
+        if along_x:
+            step = (x1 - depth, y0 + short * 0.2, x1, y1 - short * 0.2) if at_high else (
+                x0, y0 + short * 0.2, x0 + depth, y1 - short * 0.2)  # fmt: skip
+        else:
+            step = (x0 + short * 0.2, y1 - depth, x1 - short * 0.2, y1) if at_high else (
+                x0 + short * 0.2, y0, x1 - short * 0.2, y0 + depth)  # fmt: skip
+        add_box(bm, layer, step, base, z, MARBLE, MARBLE)
+    top = base + podium
+    inset = 1.0
+    deck = (x0 + inset, y0 + inset, x1 - inset, y1 - inset)
+    if along_x:
+        deck = (deck[0] + (0 if at_high else steps), deck[1], deck[2] - (steps if at_high else 0),
+                deck[3])  # fmt: skip
+    else:
+        deck = (deck[0], deck[1] + (0 if at_high else steps), deck[2],
+                deck[3] - (steps if at_high else 0))  # fmt: skip
+    col_h = height * 0.62
+    r = max(0.35, min(0.7, short * 0.035))
+    dx, dy = deck[2] - deck[0], deck[3] - deck[1]
+    nx = max(2, round(dx / 3.2))
+    ny = max(2, round(dy / 3.2))
+    spots = set()
+    for i in range(nx + 1):
+        spots.add((deck[0] + dx * i / nx, deck[1]))
+        spots.add((deck[0] + dx * i / nx, deck[3]))
+    for j in range(ny + 1):
+        spots.add((deck[0], deck[1] + dy * j / ny))
+        spots.add((deck[2], deck[1] + dy * j / ny))
+    for spot in sorted(spots):
+        column(bm, layer, spot, top, top + col_h, r, accent)
+    # The cella, behind the front columns.
+    c = (deck[0] + dx * 0.15, deck[1] + dy * 0.15, deck[2] - dx * 0.15, deck[3] - dy * 0.15)
+    if along_x:
+        c = (c[0] + (0 if at_high else dx * 0.15), c[1], c[2] - (dx * 0.15 if at_high else 0), c[3])
+    else:
+        c = (c[0], c[1] + (0 if at_high else dy * 0.15), c[2], c[3] - (dy * 0.15 if at_high else 0))
+    add_box(bm, layer, c, top, top + col_h, TRAVERTINE, TRAVERTINE)
+    entab = (deck[0] - 0.6, deck[1] - 0.6, deck[2] + 0.6, deck[3] + 0.6)
+    add_box(bm, layer, entab, top + col_h, top + col_h + 0.9, MARBLE, MARBLE)
+    add_ring(bm, layer, entab, top + col_h + 0.55, top + col_h + 0.75, 0.05, accent, accent)
+    add_gable(bm, layer, entab, top + col_h + 0.9, short * 0.22, roof, MARBLE, 0.3)
+    for side in (-1, 1):
+        if along_x:
+            x = x1 - 0.8 if at_high else x0 + 0.8
+            y = (y0 + y1) / 2 + side * short * 0.33
+        else:
+            y = y1 - 0.8 if at_high else y0 + 0.8
+            x = (x0 + x1) / 2 + side * short * 0.33
+        statue(bm, layer, (x, y), base)
+
+
+def roman_temple(bm, layer, b, rect, base, colours, windows) -> None:
+    front = b["fronts"][0] if b["fronts"] else "s"
+    temple(bm, layer, rect, base, b["floor_height"] * MM, colours["roof"], front, POMPEIAN)
+
+
+DOMUS_LENGTH = 13.0
+"""A long lot holds a row of houses about this long, side by side."""
+
+
+def domus(bm, layer, b, rect, base, colours, windows) -> None:
+    """Houses round an open atrium, a row of them on a long lot: white walls over a red
+    base, a tiled roof sloping in to a square opening, and under it, on the ground floor,
+    the shallow basin that gathers the rain."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    length = (x1 - x0) if along_x else (y1 - y0)
+    count = max(1, round(length / DOMUS_LENGTH))
+    for k in range(count):
+        a, z = k / count, (k + 1) / count
+        gap = 0.5 if count > 1 else 0.0
+        lo, hi = a + (gap / length if k else 0.0), z - gap / length
+        part = ((x0 + (x1 - x0) * lo, y0, x0 + (x1 - x0) * hi, y1) if along_x
+                else (x0, y0 + (y1 - y0) * lo, x1, y0 + (y1 - y0) * hi))  # fmt: skip
+        one_domus(bm, layer, b, part, base, colours)
+
+
+def one_domus(bm, layer, b, rect, base, colours) -> None:
+    x0, y0, x1, y1 = rect
+    h = b["floors"] * b["floor_height"] * MM
+    w, d = x1 - x0, y1 - y0
+    a = (x0 + w * 0.34, y0 + d * 0.34, x1 - w * 0.34, y1 - d * 0.34)
+    # Rooms on the four sides of the atrium, which stays open to the sky.
+    rooms = ((x0, y0, x1, a[1]), (x0, a[3], x1, y1), (x0, a[1], a[0], a[3]),
+             (a[2], a[1], x1, a[3]))  # fmt: skip
+    for room in rooms:
+        add_box(bm, layer, room, base, base + h, colours["wall"], colours["wall"])
+    add_ring(bm, layer, rect, base, base + 1.0, 0.03, POMPEIAN, POMPEIAN)
+    add_box(bm, layer, a, base, base + 0.05, LOT_PAVING, LOT_PAVING)
+    cx, cy = (a[0] + a[2]) / 2, (a[1] + a[3]) / 2
+    bw, bd = (a[2] - a[0]) * 0.3, (a[3] - a[1]) * 0.3
+    basin = (cx - bw, cy - bd, cx + bw, cy + bd)
+    add_box(bm, layer, (basin[0] - 0.2, basin[1] - 0.2, basin[2] + 0.2, basin[3] + 0.2), base,
+            base + 0.25, MARBLE, MARBLE)  # fmt: skip
+    add_box(bm, layer, basin, base, base + 0.22, IMPLUVIUM, IMPLUVIUM, GLOSS)
+    # The roof slopes down towards the opening over the basin (the compluvium).
+    outer = [(x0 - 0.4, y0 - 0.4), (x1 + 0.4, y0 - 0.4), (x1 + 0.4, y1 + 0.4), (x0 - 0.4, y1 + 0.4)]
+    inner = [(a[0], a[1]), (a[2], a[1]), (a[2], a[3]), (a[0], a[3])]
+    top = base + h
+    for k in range(4):
+        j = (k + 1) % 4
+        add_face(bm, layer, ((*outer[k], top + 1.2), (*outer[j], top + 1.2),
+                             (*inner[j], top + 0.3), (*inner[k], top + 0.3)),
+                 colours["roof"])  # fmt: skip
+        add_face(bm, layer, ((*inner[k], top + 0.3), (*inner[j], top + 0.3),
+                             (*outer[j], top + 1.2), (*outer[k], top + 1.2)),
+                 colours["roof"])  # fmt: skip
+    for wall in walls(rect):
+        if wall.name in b["fronts"]:
+            wall.quad(bm, layer, 0.45, 0.55, base, base + 2.4, 0.05, DOOR)
+            for t in (0.2, 0.8):
+                wall.quad(bm, layer, t - 0.04, t + 0.04, base + 1.6, base + 2.4, 0.05, GLASS)
+            break
+
+
+ROOF_TILE = (0.70, 0.30, 0.18)
+RICKETY_WOOD = ((0.46, 0.32, 0.20), (0.56, 0.42, 0.28), (0.40, 0.30, 0.22))
+
+
+def rickety(bm, layer, b, base: float, roof) -> None:
+    """The ramshackle top of an insula: one or two wooden storeys piled on its roof, each
+    a few boxes of different sizes overhanging the walls a little, under patched roofs."""
+    top = max(b["tiers"], key=lambda t: t["z"][1])
+    x0, y0, x1, y1 = rect_m(top["rect"])
+    z = base + top["z"][1] * MM
+    seed = b["lit_seed"]
+    for level in range(b["rickety"]):
+        pieces = 2 + mix32(seed, level) % 2
+        for k in range(pieces):
+
+            def share(n, level=level, k=k):
+                return (mix32(seed, 100 * level + 10 * k + n) % 1000) / 1000
+
+            w = (x1 - x0) * (0.45 + 0.4 * share(1))
+            d = (y1 - y0) * (0.45 + 0.4 * share(2))
+            px = x0 - 0.5 + (x1 - x0 + 1.0 - w) * share(3)
+            py = y0 - 0.5 + (y1 - y0 + 1.0 - d) * share(4)
+            box = (px, py, px + w, py + d)
+            h = 2.6 + 0.4 * share(5)
+            wood = RICKETY_WOOD[(level + k) % len(RICKETY_WOOD)]
+            add_box(bm, layer, box, z, z + h, wood, wood)
+            for wall in walls(box):
+                if wall.length > 2.5 and share(6 + len(wall.name)) > 0.4:
+                    wall.quad(bm, layer, 0.4, 0.6, z + 0.9, z + 1.8, 0.03, GLASS)
+            if level == b["rickety"] - 1 or k == pieces - 1:
+                add_hip(bm, layer, (box[0] - 0.3, box[1] - 0.3, box[2] + 0.3, box[3] + 0.3),
+                        z + h, roof)  # fmt: skip
+        z += 2.8
+
+
+def tholos(bm, layer, centre, base: float, r: float, height: float, roof) -> None:
+    """A round temple: a stepped podium, a ring of columns, a cylinder and a dome."""
+    add_prism(bm, layer, centre, base, base + 0.5, r + 0.8, r + 0.8, 16, TRAVERTINE)
+    add_prism(bm, layer, centre, base + 0.5, base + 1.0, r + 0.3, r + 0.3, 16, MARBLE)
+    top = base + 1.0
+    col_h = height * 0.55
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        column(bm, layer, (centre[0] + r * math.cos(a), centre[1] + r * math.sin(a)), top,
+               top + col_h, max(0.3, r * 0.08))  # fmt: skip
+    add_prism(bm, layer, centre, top, top + col_h, r * 0.62, r * 0.62, 16, TRAVERTINE)
+    add_prism(bm, layer, centre, top + col_h, top + col_h + 0.7, r + 0.4, r + 0.4, 16, MARBLE)
+    z = top + col_h + 0.7
+    steps = 4
+    for k in range(steps):
+        a0, a1 = math.pi / 2 * k / steps, math.pi / 2 * (k + 1) / steps
+        add_prism(bm, layer, centre, z + r * 0.7 * math.sin(a0), z + r * 0.7 * math.sin(a1),
+                  (r + 0.4) * math.cos(a0), (r + 0.4) * math.cos(a1), 16, roof,
+                  cap=k == steps - 1)  # fmt: skip
+
+
+def roman_tholos(bm, layer, b, rect, base, colours, windows) -> None:
+    x0, y0, x1, y1 = rect
+    r = min(x1 - x0, y1 - y0) / 2 - 1.2
+    tholos(bm, layer, ((x0 + x1) / 2, (y0 + y1) / 2), base, r, b["floor_height"] * MM,
+           colours["roof"])  # fmt: skip
+
+
+def baths(bm, layer, b, rect, base, colours, windows) -> None:
+    """Baths: a long hall with rows of arched windows and three domes on its roof."""
+    x0, y0, x1, y1 = rect
+    h = min(10.0, b["floor_height"] * MM)
+    add_box(bm, layer, rect, base, base + h, colours["wall"], TRAVERTINE)
+    for wall in walls(rect):
+        count = max(1, int(wall.length / 4.5))
+        for i in range(count):
+            t = (i + 0.5) / count
+            half = 0.9 / wall.length
+            wall.quad(bm, layer, t - half, t + half, base + 2.0, base + h * 0.6, 0.05, ARCH_SHADOW)
+            arch(bm, layer, wall, t - half, t + half, base + h * 0.6, ARCH_SHADOW)
+    add_ring(bm, layer, rect, base + h - 0.5, base + h, 0.25, MARBLE, MARBLE)
+    along_x = x1 - x0 >= y1 - y0
+    span = min(x1 - x0, y1 - y0)
+    for k, share in enumerate((0.25, 0.5, 0.75)):
+        r = span * (0.3 if k == 1 else 0.2)
+        c = ((x0 + (x1 - x0) * share, (y0 + y1) / 2) if along_x
+             else ((x0 + x1) / 2, y0 + (y1 - y0) * share))  # fmt: skip
+        z = base + h
+        add_prism(bm, layer, c, z, z + 1.0, r, r, 16, TRAVERTINE, cap=False)
+        for s in range(4):
+            a0, a1 = math.pi / 2 * s / 4, math.pi / 2 * (s + 1) / 4
+            lift = z + 1.0
+            add_prism(bm, layer, c, lift + r * 0.8 * math.sin(a0), lift + r * 0.8 * math.sin(a1),
+                      r * math.cos(a0), r * math.cos(a1), 16, (0.62, 0.62, 0.60),
+                      cap=s == 3)  # fmt: skip
+
+
+def basilica(bm, layer, b, rect, base, colours, windows) -> None:
+    """A basilica: a high nave between lower aisles under tiled roofs, a colonnade along
+    its front."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    h = min(12.0, b["floor_height"] * MM)
+    if along_x:
+        q = (y1 - y0) / 4
+        nave = (x0, y0 + q, x1, y1 - q)
+        aisles = ((x0, y0, x1, y0 + q), (x0, y1 - q, x1, y1))
+    else:
+        q = (x1 - x0) / 4
+        nave = (x0 + q, y0, x1 - q, y1)
+        aisles = ((x0, y0, x0 + q, y1), (x1 - q, y0, x1, y1))
+    for aisle in aisles:
+        add_box(bm, layer, aisle, base, base + h * 0.6, colours["wall"], colours["roof"])
+    add_box(bm, layer, nave, base, base + h, colours["wall"], colours["wall"])
+    add_gable(bm, layer, nave, base + h, 2 * q * 0.3, colours["roof"], colours["wall"], 0.3)
+    for wall in walls(nave):
+        count = max(1, int(wall.length / 4.0))
+        for i in range(count):
+            t = (i + 0.5) / count
+            half = 0.6 / wall.length
+            wall.quad(bm, layer, t - half, t + half, base + h * 0.68, base + h * 0.9, 0.05,
+                      ARCH_SHADOW)  # fmt: skip
+    for wall in walls(rect):
+        if wall.name in b["fronts"]:
+            count = max(2, int(wall.length / 3.5))
+            for i in range(count + 1):
+                x, y, _ = wall.point(i / count, 0, 1.4)
+                column(bm, layer, (x, y), base, base + h * 0.55, 0.45, POMPEIAN)
+            add_box(bm, layer, wall.slab(0, 1, 0.6, 2.2), base + h * 0.55, base + h * 0.62,
+                    MARBLE, MARBLE)  # fmt: skip
+            break
+
+
+ROMAN_SHAPES = {"temple": roman_temple, "domus": domus, "tholos": roman_tholos,
+                "baths": baths, "basilica": basilica}  # fmt: skip
+
+
+def portico(bm, layer, a, b, z: float, height: float, depth: float, roof) -> None:
+    """A row of columns from a to b carrying a lean-to tiled roof `depth` deep behind them."""
+    length = math.dist(a, b)
+    count = max(2, int(length / 3.2))
+    for k in range(count + 1):
+        t = k / count
+        column(bm, layer, (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t), z, z + height,
+               0.4, POMPEIAN)  # fmt: skip
+    wall = Wall("portico", None, a, b)
+    add_box(bm, layer, wall.slab(0, 1, -0.5, depth), z + height, z + height + 0.6, MARBLE,
+            roof)  # fmt: skip
+    add_box(bm, layer, wall.slab(0, 1, depth - 0.6, depth), z, z + height, TRAVERTINE,
+            TRAVERTINE)  # fmt: skip
+
+
+def lm_forum(bm, layer, c, h, p, lit):
+    """A forum: a paved square closed by porticoes on three sides and a temple on the
+    fourth, with the rostra and statues in the middle."""
+    cx, cy = c
+    w, d = 23.0, 17.0
+    add_box(bm, layer, (cx - w, cy - d, cx + w, cy + d), GRASS - 0.2, GRASS + 0.05, PAVING,
+            PAVING)  # fmt: skip
+    col = h * 0.45
+    portico(bm, layer, (cx - w + 1, cy - d + 1), (cx + w - 1, cy - d + 1), GRASS, col, -4.5,
+            p["roof"])  # fmt: skip
+    portico(bm, layer, (cx + w - 1, cy + d - 1), (cx - w + 1, cy + d - 1), GRASS, col, -4.5,
+            p["roof"])  # fmt: skip
+    portico(bm, layer, (cx - w + 1, cy + d - 6), (cx - w + 1, cy - d + 6), GRASS, col, -4.5,
+            p["roof"])  # fmt: skip
+    temple(bm, layer, (cx + w - 16, cy - 6.5, cx + w - 1, cy + 6.5), GRASS, h, p["roof"], "w",
+           POMPEIAN)  # fmt: skip
+    add_box(bm, layer, (cx - 8, cy - 3, cx - 2, cy + 3), GRASS, GRASS + 2.2, TRAVERTINE, MARBLE)
+    for dy in (-7.0, 7.0):
+        statue(bm, layer, (cx + 2.0, cy + dy), GRASS, 1.2)
+
+
+def lm_roman_theatre(bm, layer, c, h, p, lit):
+    """A theatre: a half ring of seats stepping up from the orchestra, closed by the high
+    stage wall with its columns."""
+    cx, cy = c
+    r, segments = 22.0, 18
+    rows = 6
+    for row in range(rows):
+        r0 = r * (0.3 + 0.7 * row / rows)
+        r1 = r * (0.3 + 0.7 * (row + 1) / rows)
+        z = GRASS + h * 0.8 * (row + 1) / rows
+        for k in range(segments):
+            a0, a1 = math.pi * k / segments, math.pi * (k + 1) / segments
+            ring = [(cx + r0 * math.cos(a0), cy + r0 * math.sin(a0)),
+                    (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0)),
+                    (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1)),
+                    (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1))]  # fmt: skip
+            add_slab(bm, layer, ring, GRASS, z, TRAVERTINE, MARBLE if row % 2 else TRAVERTINE)
+    add_prism(bm, layer, (cx, cy), GRASS, GRASS + 0.1, r * 0.3, r * 0.3, 18, SAND)
+    add_box(bm, layer, (cx - r, cy - 6.0, cx + r, cy - 1.0), GRASS, GRASS + 1.2, MARBLE, MARBLE)
+    add_box(bm, layer, (cx - r, cy - 9.0, cx + r, cy - 6.0), GRASS, GRASS + h, TRAVERTINE,
+            TRAVERTINE)  # fmt: skip
+    for k in range(9):
+        x = cx - r + 2.0 + (2 * r - 4.0) * k / 8
+        column(bm, layer, (x, cy - 5.6), GRASS + 1.2, GRASS + h * 0.6, 0.4)
+
+
+def lm_circus(bm, layer, c, h, p, lit):
+    """A circus: a long sandy track round a central spina with an obelisk, between tiers
+    of seats, one end rounded."""
+    cx, cy = c
+    lx, ly = 27.0, 11.0
+    add_box(bm, layer, (cx - lx, cy - ly, cx + lx, cy + ly), GRASS - 0.2, GRASS + 0.05, SAND,
+            SAND)  # fmt: skip
+    for side in (-1, 1):
+        y0, y1 = (cy - ly - 5.0, cy - ly) if side < 0 else (cy + ly, cy + ly + 5.0)
+        for k in range(4):
+            share = (k + 1) / 4
+            band = (y0 + (y1 - y0) * k / 4, y0 + (y1 - y0) * (k + 1) / 4)
+            if side < 0:
+                band = (y1 - (y1 - y0) * (k + 1) / 4, y1 - (y1 - y0) * k / 4)
+            add_box(bm, layer, (cx - lx, band[0], cx + lx, band[1]), GRASS, GRASS + h * share,
+                    TRAVERTINE, MARBLE if k % 2 else TRAVERTINE)  # fmt: skip
+    add_box(bm, layer, (cx - lx - 4.0, cy - ly - 5.0, cx - lx, cy + ly + 5.0), GRASS, GRASS + h,
+            TRAVERTINE, TRAVERTINE)  # fmt: skip
+    add_box(bm, layer, (cx - lx * 0.7, cy - 1.0, cx + lx * 0.7, cy + 1.0), GRASS, GRASS + 1.0,
+            MARBLE, MARBLE)  # fmt: skip
+    add_prism(bm, layer, c, GRASS + 1.0, GRASS + 1.0 + h * 1.6, 0.9, 0.35, 4, MARBLE,
+              rotation=math.pi / 4)  # fmt: skip
+    for x in (cx - lx * 0.7, cx + lx * 0.7):
+        add_prism(bm, layer, (x, cy), GRASS + 1.0, GRASS + 3.5, 0.7, 0.0, 6, BRONZE)
+
+
+BRONZE = (0.60, 0.42, 0.20)
+
+
+def lm_amphitheatre(bm, layer, c, h, p, lit):
+    """An oval amphitheatre: three tiers of arches round a stepped cavea and a sandy arena."""
+    cx, cy = c
+    rx, ry, segments = 26.0, 20.0, 32
+
+    def at(angle, share, z):
+        return (cx + rx * share * math.cos(angle), cy + ry * share * math.sin(angle), z)
+
+    tiers = 3
+    for k in range(segments):
+        a0, a1 = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
+        for t in range(tiers + 1):
+            z0 = GRASS + h * t / (tiers + 0.6)
+            z1 = GRASS + h * (t + 1) / (tiers + 0.6) if t < tiers else GRASS + h
+            add_face(bm, layer, (at(a0, 1, z0), at(a1, 1, z0), at(a1, 1, z1), at(a0, 1, z1)),
+                     TRAVERTINE)  # fmt: skip
+            if t < tiers:
+                m0, m1 = a0 + (a1 - a0) * 0.2, a1 - (a1 - a0) * 0.2
+                zt = z0 + (z1 - z0) * 0.75
+                add_face(bm, layer, (at(m0, 1.005, z0 + 0.4), at(m1, 1.005, z0 + 0.4),
+                                     at(m1, 1.005, zt), at(m0, 1.005, zt)),
+                         ARCH_SHADOW)  # fmt: skip
+        # The cavea: rings of seats stepping down to the arena.
+        for s in range(4):
+            share0, share1 = 0.97 - 0.1 * s, 0.97 - 0.1 * (s + 1)
+            z = GRASS + h * 0.9 * (1 - s / 4)
+            add_face(bm, layer, (at(a0, share0, z), at(a1, share0, z), at(a1, share1, z),
+                                 at(a0, share1, z)), MARBLE if s % 2 else TRAVERTINE)  # fmt: skip
+            zl = GRASS + h * 0.9 * (1 - (s + 1) / 4)
+            add_face(bm, layer, (at(a0, share1, z), at(a1, share1, z), at(a1, share1, zl),
+                                 at(a0, share1, zl)), TRAVERTINE)  # fmt: skip
+    arena = [at(2 * math.pi * k / segments, 0.57, GRASS + 0.15) for k in range(segments)]
+    add_face(bm, layer, arena, SAND)
+    top = [at(2 * math.pi * k / segments, 1, GRASS + h) for k in range(segments)]
+    inner = [at(2 * math.pi * k / segments, 0.97, GRASS + h) for k in range(segments)]
+    for k in range(segments):
+        j = (k + 1) % segments
+        add_face(bm, layer, (top[k], top[j], inner[j], inner[k]), TRAVERTINE)
+
+
+def lm_grand_temple(bm, layer, c, h, p, lit):
+    cx, cy = c
+    temple(bm, layer, (cx - 20.0, cy - 12.0, cx + 20.0, cy + 12.0), GRASS, h, p["roof"], "w",
+           POMPEIAN)  # fmt: skip
+    for dx in (-24.0, 24.0):
+        for dy in (-9.0, 9.0):
+            cypress(bm, layer, (cx + dx, cy + dy), GRASS, 11.0)
+
+
+def lm_colonnade(bm, layer, c, h, p, lit):
+    """A ring of columns carrying a band of arches, round a fountain."""
+    r, n = 12.0, 14
+    add_prism(bm, layer, c, GRASS, GRASS + 0.4, r + 2.0, r + 2.0, 24, TRAVERTINE)
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        column(bm, layer, (c[0] + r * math.cos(a), c[1] + r * math.sin(a)), GRASS + 0.4,
+               GRASS + h * 0.7, 0.5)  # fmt: skip
+    add_prism(bm, layer, c, GRASS + h * 0.7, GRASS + h, r + 0.8, r + 0.8, 28, TRAVERTINE,
+              cap=False)  # fmt: skip
+    add_prism(bm, layer, c, GRASS + h * 0.7, GRASS + h, r - 0.8, r - 0.8, 28, TRAVERTINE,
+              cap=False)  # fmt: skip
+    ring_band(bm, layer, c, r, GRASS + h - 0.01, GRASS + h, TRAVERTINE)
+    add_prism(bm, layer, c, GRASS + 0.4, GRASS + 1.2, 2.6, 2.6, 12, MARBLE)
+    add_prism(bm, layer, c, GRASS + 1.15, GRASS + 1.2, 2.3, 2.3, 12, IMPLUVIUM)
+
+
+def lm_column(bm, layer, c, h, p, lit):
+    """An honorary column: a square base, a shaft wound with a spiral frieze, a statue."""
+    cx, cy = c
+    add_box(bm, layer, (cx - 3.0, cy - 3.0, cx + 3.0, cy + 3.0), GRASS, GRASS + 4.5, MARBLE,
+            MARBLE)  # fmt: skip
+    shaft = h * 0.8
+    r = 1.6
+    bands = 9
+    for k in range(bands):
+        z0 = GRASS + 4.5 + shaft * k / bands
+        z1 = GRASS + 4.5 + shaft * (k + 1) / bands
+        add_prism(bm, layer, c, z0, z1, r * 1.04 if k % 2 else r, r, 12,
+                  TRAVERTINE if k % 2 else MARBLE, cap=False)  # fmt: skip
+    top = GRASS + 4.5 + shaft
+    add_box(bm, layer, (cx - 2.0, cy - 2.0, cx + 2.0, cy + 2.0), top, top + 0.8, MARBLE, MARBLE)
+    statue(bm, layer, c, top + 0.8, 1.6)
+
+
+def lm_villa(bm, layer, c, h, p, lit):
+    """A country villa round its atrium among cypresses."""
+    cx, cy = c
+    rect = (cx - 7.0, cy - 5.5, cx + 7.0, cy + 5.5)
+    fake = {"floors": 1, "floor_height": 4000, "fronts": ["s"]}
+    domus(bm, layer, fake, rect, GRASS, {"wall": p["wall"], "roof": p["roof"]}, None)
+    for dx, dy in ((-8.5, -7.5), (8.5, -7.5), (-8.5, 7.5), (8.5, 7.5)):
+        cypress(bm, layer, (cx + dx, cy + dy), GRASS, 9.0)
+
+
+def lm_tholos(bm, layer, c, h, p, lit):
+    tholos(bm, layer, c, GRASS, 4.5, h, p["roof"])
+
+
+def build_tombs(plan, materials, collection) -> None:
+    """Tombs, mausolea and cypresses along the roads outside the walls."""
+    if not plan.get("tombs"):
+        return
+    bm, layer = new_bmesh()
+    for x, y, kind in plan["tombs"]:
+        c = (x * MM, y * MM)
+        if kind == 0:
+            add_box(bm, layer, (c[0] - 1.6, c[1] - 1.6, c[0] + 1.6, c[1] + 1.6), GRASS - 0.3,
+                    GRASS + 2.6, TRAVERTINE, TRAVERTINE)  # fmt: skip
+            add_prism(bm, layer, c, GRASS + 2.6, GRASS + 5.4, 2.2, 0.0, 4, MARBLE,
+                      rotation=math.pi / 4)  # fmt: skip
+        elif kind == 1:
+            add_prism(bm, layer, c, GRASS - 0.3, GRASS + 3.0, 2.4, 2.4, 14, TRAVERTINE)
+            add_prism(bm, layer, c, GRASS + 3.0, GRASS + 3.6, 2.5, 1.6, 14, CYPRESS)
+        else:
+            cypress(bm, layer, c, GRASS, 8.0)
+    new_object("tombs", bm, materials, collection)
+
+
+def build_walls(plan, materials, collection) -> None:
+    """City walls with merlons, and a tower at each end of every stretch."""
+    if not plan.get("walls"):
+        return
+    bm, layer = new_bmesh()
+    for rect in plan["walls"]:
+        x0, y0, x1, y1 = rect_m(rect)
+        add_box(bm, layer, (x0, y0, x1, y1), GRASS - 1.0, GRASS + 6.0, TRAVERTINE, TRAVERTINE)
+        along_x = x1 - x0 >= y1 - y0
+        length = (x1 - x0) if along_x else (y1 - y0)
+        for k in range(int(length / 2.0)):
+            u = (x0 if along_x else y0) + k * 2.0 + 0.5
+            merlon = (u, y0, u + 1.0, y1) if along_x else (x0, u, x1, u + 1.0)
+            add_box(bm, layer, merlon, GRASS + 6.0, GRASS + 7.0, TRAVERTINE, TRAVERTINE)
+        ends = ((x0, (y0 + y1) / 2), (x1, (y0 + y1) / 2)) if along_x else (
+            ((x0 + x1) / 2, y0), ((x0 + x1) / 2, y1))  # fmt: skip
+        for ex, ey in ends:
+            tower = (ex - 2.6, ey - 2.6, ex + 2.6, ey + 2.6)
+            add_box(bm, layer, tower, GRASS - 1.0, GRASS + 9.0, TRAVERTINE, TRAVERTINE)
+            add_hip(bm, layer, tower, GRASS + 9.0, oklch(plan["traits"]["palette"]["roof"]))
+    new_object("walls", bm, materials, collection)
+
+
+def build_aqueduct(plan, materials, collection) -> None:
+    """An aqueduct: piers every 7 m carrying arches and a channel on top."""
+    a = plan.get("aqueduct")
+    if not a:
+        return
+    bm, layer = new_bmesh()
+    x0, y0, x1, y1 = rect_m(a["rect"])
+    h = a["height"] * MM
+    along_x = a["axis"] == "x"
+    length = (x1 - x0) if along_x else (y1 - y0)
+    step = 7.0
+    count = max(1, int(length / step))
+    for k in range(count + 1):
+        u = (x0 if along_x else y0) + length * k / count
+        pier = (u - 0.8, y0, u + 0.8, y1) if along_x else (x0, u - 0.8, x1, u + 0.8)
+        add_box(bm, layer, pier, GRASS - 1.0, GRASS + h - 2.4, TRAVERTINE, TRAVERTINE)
+    add_box(bm, layer, (x0, y0, x1, y1), GRASS + h - 2.4, GRASS + h, TRAVERTINE, TRAVERTINE)
+    wall = Wall("aqueduct", None, (x0, y0), (x1, y0)) if along_x else Wall(
+        "aqueduct", None, (x1, y0), (x1, y1))  # fmt: skip
+    for k in range(count):
+        t0, t1 = (k + 0.12) / count, (k + 0.88) / count
+        arch(bm, layer, wall, t0, t1, GRASS + h - 2.4 - (t1 - t0) * wall.length * 0.4,
+             TRAVERTINE)  # fmt: skip
+    rim = (x0, y0, x1, y1)
+    if along_x:
+        add_box(bm, layer, (x0, y0, x1, y0 + 0.4), GRASS + h, GRASS + h + 0.6, MARBLE, MARBLE)
+        add_box(bm, layer, (x0, y1 - 0.4, x1, y1), GRASS + h, GRASS + h + 0.6, MARBLE, MARBLE)
+    else:
+        add_box(bm, layer, (x0, y0, x0 + 0.4, y1), GRASS + h, GRASS + h + 0.6, MARBLE, MARBLE)
+        add_box(bm, layer, (x1 - 0.4, y0, x1, y1), GRASS + h, GRASS + h + 0.6, MARBLE, MARBLE)
+    del rim
+    # The castellum aquae where it meets the walls: a square cistern under a dome.
+    end = {"x": ((x0, (y0 + y1) / 2), (x1, (y0 + y1) / 2)),
+           "y": (((x0 + x1) / 2, y0), ((x0 + x1) / 2, y1))}[a["axis"]]  # fmt: skip
+    centre = rect_m(plan["site"]["rect"])
+    mid = ((centre[0] + centre[2]) / 2, (centre[1] + centre[3]) / 2)
+    near = min(end, key=lambda e: math.dist(e, mid))
+    add_box(bm, layer, (near[0] - 3.0, near[1] - 3.0, near[0] + 3.0, near[1] + 3.0), GRASS - 1.0,
+            GRASS + h + 0.6, TRAVERTINE, TRAVERTINE)  # fmt: skip
+    for s in range(4):
+        a0, a1 = math.pi / 2 * s / 4, math.pi / 2 * (s + 1) / 4
+        top = GRASS + h + 0.6
+        add_prism(bm, layer, near, top + 2.6 * math.sin(a0), top + 2.6 * math.sin(a1),
+                  3.0 * math.cos(a0), 3.0 * math.cos(a1), 12, MARBLE, cap=s == 3)  # fmt: skip
+    new_object("aqueduct", bm, materials, collection)
+
+
+def cart_mesh(name: str, paint, materials):
+    """A two-wheeled wooden cart along +x."""
+    bm, layer = new_bmesh()
+    add_box(bm, layer, (-1.4, -0.75, 1.0, 0.75), 0.55, 1.35, WOOD, WOOD)
+    add_box(bm, layer, (-1.2, -0.6, 0.8, 0.6), 1.35, 1.6, paint, paint)
+    add_box(bm, layer, (1.0, -0.05, 2.4, 0.05), 0.6, 0.7, WOOD, WOOD)
+    for side in (-0.85, 0.85):
+        add_tube(bm, layer, (-0.2, side - 0.06, 0.55), (-0.2, side + 0.06, 0.55), 0.55, WOOD, 10)
+    return finish_mesh(name, bm, materials)
+
+
+def brazier_mesh(name: str, lit: bool, materials):
+    """A bronze brazier on three legs, burning when the lamps are on."""
+    bm, layer = new_bmesh()
+    for k in range(3):
+        a = 2 * math.pi * k / 3
+        add_beam(bm, layer, (0.35 * math.cos(a), 0.35 * math.sin(a), 0.0), (0.0, 0.0, 1.1), 0.06,
+                 STEEL)  # fmt: skip
+    add_prism(bm, layer, (0.0, 0.0), 1.05, 1.35, 0.25, 0.45, 8, (0.45, 0.30, 0.15))
+    fire = (1.0, 0.55, 0.15) if lit else (0.25, 0.20, 0.18)
+    add_prism(bm, layer, (0.0, 0.0), 1.3, 1.9 if lit else 1.4, 0.35, 0.0, 6, fire,
+              EMISSIVE if lit else BASE)  # fmt: skip
+    return finish_mesh(name, bm, materials)
+
+
 def build_props(plan, materials, scene_collection) -> None:
     """Plants, benches, street lights and vehicles as instances of a few shared meshes."""
     season = plan["traits"]["season"]
@@ -2505,7 +3213,7 @@ def build_props(plan, materials, scene_collection) -> None:
         place(f"bench_{k:04d}", bench, benches, x, y, GRASS, heading)
 
     lamps = collection("lamps")
-    lamp = lamp_mesh("lamp", lit, materials)
+    lamp = brazier_mesh("lamp", lit, materials) if BRAZIERS else lamp_mesh("lamp", lit, materials)
     for k, (x, y, heading) in enumerate(plan["lamps"]):
         place(f"lamp_{k:04d}", lamp, lamps, x, y, CURB, heading)
     street_lights(plan, lamps)
@@ -2518,6 +3226,8 @@ def build_props(plan, materials, scene_collection) -> None:
         name, length, width, height = catalogue["types"][kind]
         colour = catalogue["taxi"] if name == "taxi" else catalogue["paints"][paint]
         key = (kind, -1 if name == "taxi" else paint)
+        if key not in meshes and CARTS:
+            meshes[key] = cart_mesh(f"cart_{key[1]}", oklch(colour), materials)
         if key not in meshes:
             meshes[key] = vehicle_mesh(f"vehicle_{name}_{key[1]}", name, length * MM, width * MM,
                                        height * MM, oklch(colour), lit, materials)  # fmt: skip
@@ -2608,8 +3318,21 @@ def hydrant_mesh(name: str, materials):
 
 
 def dehors_mesh(name: str, colour, materials):
-    """A café table with two chairs under an umbrella in the shop's accent colour."""
+    """A café table with two chairs under an umbrella in the shop's accent colour; in a
+    Roman town, a market stall under a striped awning, with amphorae."""
     bm, layer = new_bmesh()
+    if STALLS:
+        for x, y in ((-1.0, -0.7), (1.0, -0.7), (-1.0, 0.7), (1.0, 0.7)):
+            add_box(bm, layer, (x - 0.05, y - 0.05, x + 0.05, y + 0.05), 0.0, 2.2, WOOD, WOOD)
+        add_box(bm, layer, (-1.0, -0.6, 1.0, 0.6), 0.75, 0.9, WOOD, WOOD)
+        for k in range(6):
+            stripe = (0.95, 0.94, 0.90) if k % 2 == 0 else (0.20, 0.36, 0.66)
+            x = -1.15 + 2.3 * k / 6
+            add_box(bm, layer, (x, -0.85, x + 2.3 / 6, 0.85), 2.2, 2.28, stripe, stripe)
+        for x in (-0.6, 0.0, 0.6):
+            add_prism(bm, layer, (x, 0.0), 0.9, 1.25, 0.14, 0.2, 7, AMPHORA)
+            add_prism(bm, layer, (x, 0.0), 1.25, 1.45, 0.2, 0.06, 7, AMPHORA)
+        return finish_mesh(name, bm, materials)
     add_prism(bm, layer, (0, 0), 0.0, 0.72, 0.05, 0.05, 6, LAMP_POST)
     add_prism(bm, layer, (0, 0), 0.72, 0.76, 0.42, 0.42, 10, WHITE)
     for y in (-0.62, 0.62):
@@ -2690,9 +3413,30 @@ def hull(bm, layer, length, width, depth, freeboard, colour, deck_colour, bow: f
     add_face(bm, layer, [(*p, freeboard) for p in top], deck_colour)
 
 
+def galley(bm, layer, length: float, width: float, paint) -> None:
+    """A Roman galley: a long low hull with a curled stern, a row of oars on each side and
+    a square sail striped in the boat's paint."""
+    hull(bm, layer, length, width, 0.5, 1.0, HULL_WOOD, WOOD, 0.2)
+    add_box(bm, layer, (-length / 2 - 0.6, -0.3, -length / 2 + 0.6, 0.3), 1.0, 2.6, HULL_WOOD,
+            HULL_WOOD)  # fmt: skip
+    for side in (-1, 1):
+        for k in range(9):
+            x = -length / 2 + length * (k + 1.5) / 11
+            oar = (x - 0.6, side * (width / 2 + 2.4), -0.1)
+            add_beam(bm, layer, (x, side * width / 2, 0.9), oar, 0.08, WOOD)
+    add_prism(bm, layer, (0.0, 0.0), 1.0, 9.0, 0.15, 0.12, 6, WOOD)
+    for k in range(4):
+        stripe = paint if k % 2 == 0 else (0.95, 0.92, 0.84)
+        add_box(bm, layer, (-0.08, -2.4, 0.08, 2.4), 3.6 + 1.25 * k, 3.6 + 1.25 * (k + 1), stripe,
+                stripe)  # fmt: skip
+
+
 def boat_mesh(name: str, kind: str, length, width, paint, lit: bool, materials):
     """Boats along +x centred on the origin, floating at z = 0."""
     bm, layer = new_bmesh()
+    if GALLEYS and kind != "rowboat":
+        galley(bm, layer, max(14.0, length * 0.6), max(3.6, width * 0.6), paint)
+        return finish_mesh(name, bm, materials)
     if kind == "rowboat":
         hull(bm, layer, length, width, 0.2, 0.35, paint, HULL_WOOD, 0.28)
         for x in (-0.6, 0.5):
@@ -3486,7 +4230,11 @@ def farmland(bm, layer, plan, season: str) -> None:
         while v + 1.0 <= across[1] - 0.3:
             row = (rect[0] + 0.4, v, rect[2] - 0.4, v + 1.0) if along_x else (
                 v, rect[1] + 0.4, v + 1.0, rect[3] - 0.4)  # fmt: skip
-            add_box(bm, layer, row, 0.16, 0.42, crops[crop], crops[crop])
+            if MEDITERRANEAN:
+                # A vineyard: low rows of vines on posts.
+                add_box(bm, layer, row, 0.16, 1.1, VINE, VINE)
+            else:
+                add_box(bm, layer, row, 0.16, 0.42, crops[crop], crops[crop])
             v += 1.8
     fruit = FRUIT[season]
     leaves = FOLIAGE_BY_SEASON[season]["round"]
@@ -3499,7 +4247,9 @@ def farmland(bm, layer, plan, season: str) -> None:
             while y <= rect[3] - 2.0:
                 trunk = (x - 0.12, y - 0.12, x + 0.12, y + 0.12)
                 add_box(bm, layer, trunk, 0.13, 1.3, TRUNK, TRUNK)
-                if season == "winter":
+                if MEDITERRANEAN:
+                    add_blob(bm, layer, (x, y), 0.9, 2.6, 1.3, 7, OLIVE)
+                elif season == "winter":
                     add_blob(bm, layer, (x, y), 1.1, 2.5, 0.9, 6, (0.45, 0.36, 0.28))
                 else:
                     add_blob(bm, layer, (x, y), 1.0, 3.0, 1.35, 7, leaves)
@@ -4423,6 +5173,9 @@ def main(argv: list[str]) -> None:
     build_elevated(plan, materials, collection)
     build_skybridges(plan, materials, collection)
     build_favelas(plan, materials, collection)
+    build_walls(plan, materials, collection)
+    build_aqueduct(plan, materials, collection)
+    build_tombs(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
     if args.holograms_in_glb:
         add_holograms(plan, collection)

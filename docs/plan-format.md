@@ -1,4 +1,4 @@
-# City plan format (plan_version 24, planner/24)
+# City plan format (plan_version 25, planner/25)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -227,7 +227,11 @@ river 30, inland 20, canal 10, lake 5; layout organic 30, warped 25, diagonal 20
 sunset 20, night 15, dawn 5; spring 30, summer 35, autumn 25, winter 10; fog 1 in 12;
 architecture modern 60, mixed 25, classic 15; palette `metro`; terrain seafront 30,
 river 30, inland 20, lake 10, canal 10; layout grid 45, diagonal 25, warped 15, radial
-15. A winding layout (warped
+15. `rome`: day 60, sunset 25, dawn 10, night 5; summer 45, spring 25, autumn 25,
+winter 5; fog 1 in 12; architecture classic; palette `roman`; terrain river 40, inland
+25, seafront 25, lake 10; layout grid 60, warped 25, radial 15; major landmarks forum 25,
+amphitheatre 20, grand temple 15, theatre 15, circus 10, triumphal arch 5, colonnade 5,
+honorary column 5; minor landmarks villa 60, tholos 40. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -319,7 +323,40 @@ or leaves out of today's look. `cyberpunk`:
 
 The builder's metropolis look has a clear blue sky and glossy curtain glass.
 
-Every other style leaves `holograms`, `corporate`, `skybridges` and `favelas` empty,
+`rome` (`core/rome.py`), drawn per lot from the root (streams `rome`, `aqueduct`, `tombs`):
+
+- Nothing modern: no traffic lights, bus stops, hydrants, kiosks, bicycles, railway or
+  container port; a third of the vehicles are kept (drawn as carts), market stalls stand
+  where café tables would. A dry block is a park 1 in 20 times.
+- Every building stands on one rectangle of its lot, 0.3 m in from its edges (an odd
+  lot's largest rectangle, the building then square to the plan), and a garden lot off
+  the river's bank gets a house like its neighbours. Its `roman` is drawn from what the
+  plan first put there: a large lot holds a `temple` 45, `domus` 20, `basilica` 15,
+  `baths` 10 or `insula` 10; a medium one a domus 45, insula 25, temple 20 or `tholos`
+  10; a small one a domus 60, insula 25 or tholos 15. A church becomes a temple, a
+  cinema baths, a theatre or skyscraper a basilica; a temple needs 12 m and at most two
+  stand on a block, a tholos 9 m, else a domus. Plants and benches that the larger
+  buildings would cover are left out.
+- An insula has 4 masonry floors of 3.2 m with shops and striped awnings and 4.2 m bays,
+  and `rickety` 1–2 ramshackle wooden floors piled on its flat roof. A domus has 1–2
+  floors of 3.6 m: a row of houses about 13 m long on a long lot, each with an atrium
+  open to the sky over a rainwater basin on its ground floor. Temples, tholoi, baths and
+  basilicas are 8–14 m high.
+- `walls`: rectangles 2.4 m thick, 6 m out from the city's bounding box, with a gate
+  gap where a country road leaves and none over the river or past the slab's edge.
+- `aqueduct` (5 in 6 towns): `{rect, axis, height}`, 3 m wide and 9–12 m high, straight
+  in from the slab's edge to the walls on a dry side, clear of roads and landmarks.
+- `tombs` `[x, y, kind]`: every 16 m along both sides of the country roads, 7.5 m out,
+  beyond the walls: a tomb under a pyramid (0), a round mausoleum (1) or a cypress (2),
+  clear of everything taken, the water and the river.
+
+The builder's Roman look: earthen carriageways with a band of basalt slabs, stone
+sidewalks, hay-coloured ground, stone pines, cypresses and olives, vineyards and olive
+groves, horti in the parks, braziers for lamps, galleys for the larger boats and stone
+bridges on arches.
+
+Every other style leaves `holograms`, `corporate`, `skybridges`, `favelas`, `walls` and
+`tombs` empty, `aqueduct` null,
 `sewers` with no manholes or outfalls and `elevated` null. The builder draws the
 holograms and the corporate rings only in the render, unless `--holograms-in-glb`;
 rain (streaks over the slab) and steam over the manholes only in the render. A style
@@ -751,7 +788,8 @@ the city and the landmarks, plants keep off the tracks, fields and orchards, and
 the port's cranes and containers stand on its quay; shacks stay on the site and in
 their block, the countryside ones off corridors and water; manholes lie on a
 driveable corridor; holograms and corporate rings stand on a building; parked cars
-stay inside their car park. Property tests
+stay inside their car park; a Roman town's walls, aqueduct and tombs stay on the site,
+off the city and the water. Property tests
 run it on random datasets and roots, and check that appending a leaf keeps the water
 when the style stays, and in a contemporary city every complete block that is not a
 major landmark's block in either plan, apart from the style fields that follow the

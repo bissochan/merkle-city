@@ -183,7 +183,7 @@ def _river_jetty(river: River, site: Rect, ground: list[Rect], stream: Stream):
 def plan_water_life(
     water: Water, site: dict[str, Any], streets: list[dict], intersections: list[dict],
     blocks: list[dict], landmarks: list[dict], ground: list[Rect], clearance: Clearance,
-    terrain_seed: bytes, rail_decks: list[Rect] = (), always_port: bool = False,
+    terrain_seed: bytes, rail_decks: list[Rect] = (), port_rule: str = "maybe",
 ) -> dict[str, Any]:  # fmt: skip
     """Jetties, boats and ducks; their footprints go into `clearance`."""
     stream = Stream(terrain_seed, "water-life")
@@ -256,7 +256,7 @@ def plan_water_life(
                 x, y = s.between(rect[0], rect[2]), s.between(rect[1], rect[3])
                 harbour.flock(x, y, 0 if axis == "h" else 90, s)
     elif water.kind == "sea":
-        port = _sea(water, site_rect, harbour, jetties, stream, always_port)
+        port = _sea(water, site_rect, harbour, jetties, stream, port_rule)
 
     # Ducks on park ponds.
     for block in blocks:
@@ -343,10 +343,10 @@ def _clip(rect, site: Rect) -> Rect | None:
 
 
 def _port(water: Water, site: Rect, harbour: Harbour, stream: Stream,
-          always: bool = False) -> dict[str, Any] | None:  # fmt: skip
+          rule: str = "maybe") -> dict[str, Any] | None:  # fmt: skip
     """A container quay out from the promenade, two cranes at its sea edge and a cargo ship
     moored along it."""
-    if not stream.fork("exists").chance(*PORT_CHANCE) and not always:
+    if rule == "never" or (not stream.fork("exists").chance(*PORT_CHANCE) and rule != "always"):
         return None
     side = water.side
     s0 = water.sea_start
@@ -390,10 +390,10 @@ def _port(water: Water, site: Rect, harbour: Harbour, stream: Stream,
 
 
 def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
-         stream: Stream, always_port: bool = False) -> dict[str, Any] | None:  # fmt: skip
+         stream: Stream, rule: str = "maybe") -> dict[str, Any] | None:  # fmt: skip
     """A port, a jetty from the promenade, a ferry along the shore and sailboats under one
     wind. Returns the port."""
-    port = _port(water, site, harbour, stream.fork("port"), always_port)
+    port = _port(water, site, harbour, stream.fork("port"), rule)
     side = water.side
     s0 = water.sea_start
     out = {"north": 90, "south": 270, "east": 0, "west": 180}[side]

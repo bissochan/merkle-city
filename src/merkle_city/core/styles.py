@@ -34,8 +34,15 @@ class Style:
     stretch: tuple[int, int] = (1, 1)
     """Every building is this many times taller (a whole factor, drawn per building), up
     to STRETCH_MAX_FLOORS."""
-    always_port: bool = False
-    """A seafront always has its container port."""
+    port: str = "maybe"
+    """A seafront's container port: `maybe` (2 in 3), `always` or `never`."""
+    modern: bool = True
+    """Cars, buses, traffic lights, bus stops, hydrants, kiosks, bicycles and the railway;
+    without them a third of the vehicles are kept, drawn as carts."""
+    rome: bool = False
+    """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    major_landmarks: Table = ()
+    """The style's own major landmarks, or the usual ones when empty."""
     elevated: bool = False
     """An elevated railway over the streets (core/elevated.py)."""
     skybridges: bool = False
@@ -51,6 +58,9 @@ class Style:
     """Manholes, some steaming, and outfall pipes into the water (core/sewers.py)."""
     lit_percent: int = 100
     """Share of the usual lit windows, in percent."""
+    parks: tuple[int, int] | None = None
+    """The chance a block is a park, when the style sets its own instead of the usual
+    one, which grows rarer with the dataset's scale."""
     trees: bool = True
     """Trees and bushes in the streets, parks and countryside."""
     farmland: bool = True
@@ -91,7 +101,7 @@ CYBERPUNK = Style(
     corporate=True,
     slums=True,
     lit_percent=55,
-    always_port=True,
+    port="always",
     trees=False,
     farmland=False,
     minor_landmarks=(("radio_mast", 55), ("water_tower", 45)),
@@ -115,7 +125,28 @@ METROPOLIS = Style(
 """A bright, clean forest of glass towers, each of a recognisable shape, among historic
 walkups and green parks, mostly by day."""
 
+ROME = Style(
+    time_of_day=(("day", 60), ("sunset", 25), ("dawn", 10), ("night", 5)),
+    season=(("summer", 45), ("spring", 25), ("autumn", 25), ("winter", 5)),
+    fog=(1, 12),
+    architecture=(("classic", 1),),
+    palettes=(("roman", 1),),
+    terrain=(("river", 40), ("inland", 25), ("seafront", 25), ("lake", 10)),
+    layouts=(("grid", 60), ("warped", 25), ("radial", 15)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    modern=False,
+    parks=(1, 20),
+    rome=True,
+    major_landmarks=(("forum", 25), ("amphitheatre", 20), ("grand_temple", 15),
+                     ("roman_theatre", 15), ("circus", 10), ("triumphal_arch", 5),
+                     ("colonnade", 5), ("column", 5)),
+    minor_landmarks=(("villa", 60), ("tholos", 40)),
+)  # fmt: skip
+"""A Roman town of tiled insulae, domus, temples and baths inside its walls, an
+amphitheatre or a grand temple at its heart and an aqueduct striding in."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
-                            "metropolis": METROPOLIS}  # fmt: skip
+                            "metropolis": METROPOLIS, "rome": ROME}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

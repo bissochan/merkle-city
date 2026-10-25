@@ -36,9 +36,13 @@ HEIGHT_MM = {
     "stadium": (10_000, 14_000), "lighthouse": (16_000, 22_000),
     "radio_mast": (40_000, 60_000), "windmill": (14_000, 18_000),
     "water_tower": (18_000, 24_000), "observatory": (10_000, 13_000),
+    "amphitheatre": (14_000, 18_000), "grand_temple": (16_000, 22_000),
+    "colonnade": (8_000, 10_000), "column": (22_000, 28_000), "villa": (7_000, 9_000),
+    "tholos": (9_000, 12_000), "forum": (12_000, 16_000), "roman_theatre": (12_000, 16_000),
+    "circus": (8_000, 11_000),
 }  # fmt: skip
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
-                 "observatory": 14_000}  # fmt: skip
+                 "observatory": 14_000, "villa": 18_000, "tholos": 12_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
 BIG_CITY_SCALE = 2
 """From this scale on, a city always has a major landmark and more minor ones."""
@@ -49,7 +53,7 @@ MINOR_COUNT = (0, 2)
 MARGIN_MM = 4_000
 PLAZA_TREE_INSET_MM = 4_000
 WITH_PLAZA = ("fountain", "ferris_wheel", "clock_tower", "tv_tower", "triumphal_arch",
-              "obelisk", "statue", "museum")  # fmt: skip
+              "obelisk", "statue", "museum", "colonnade", "column")  # fmt: skip
 
 
 def _pick(stream: Stream, table) -> str:
@@ -58,7 +62,7 @@ def _pick(stream: Stream, table) -> str:
 
 def choose_major(
     root: bytes, blocks: list[Block], water: Water, scale: int = 0,
-    sites: dict[int, tuple[Rect, list]] | None = None,
+    sites: dict[int, tuple[Rect, list]] | None = None, kinds_table=MAJOR,
 ) -> dict[str, Any] | None:  # fmt: skip
     """The major landmark and its block, decided before blocks are planned. `sites` gives
     each block's landmark rectangle and its polygons when it is not its cell's square."""
@@ -75,11 +79,11 @@ def choose_major(
     chance = (1, 1) if scale >= BIG_CITY_SCALE else MAJOR_CHANCE
     if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*chance):
         return None
-    return _major(stream, dry[0], sites)
+    return _major(stream, dry[0], sites, kinds_table)
 
 
-def _major(stream: Stream, block: Block, sites=None) -> dict[str, Any]:
-    kind = _pick(stream.fork("major-kind"), MAJOR)
+def _major(stream: Stream, block: Block, sites=None, kinds_table=MAJOR) -> dict[str, Any]:
+    kind = _pick(stream.fork("major-kind"), kinds_table)
     rect = sites[block.index][0] if sites else block.rect
     return {"id": "lm_major", "kind": kind, "block": block.index, "rect": list(rect),
             "height": stream.fork("major-height").between(*HEIGHT_MM[kind])}  # fmt: skip
@@ -149,6 +153,7 @@ def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bo
     return landmarks
 
 
-def fallback_major(root: bytes, blocks: list[Block], sites=None) -> dict[str, Any]:
+def fallback_major(root: bytes, blocks: list[Block], sites=None,
+                   kinds_table=MAJOR) -> dict[str, Any]:  # fmt: skip
     """When nothing else could be placed, the first block carries a major landmark."""
-    return _major(Stream(root, "landmarks-fallback"), blocks[0], sites)
+    return _major(Stream(root, "landmarks-fallback"), blocks[0], sites, kinds_table)

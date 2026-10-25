@@ -242,3 +242,14 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   con archi e serbatoi d'acqua; eliporti; parcheggi a raso; parchi alberati.
 - Quasi sempre di giorno, cielo limpido, vetro lucido, finestre accese dimezzate. Niente
   allungamento degli edifici: le torri hanno già la loro altezza.
+
+## Antica Roma (planner/25) — decisioni confermate
+
+- Domus soprattutto (a schiera sui lotti lunghi, atrio aperto con la vasca per l'acqua
+  piovana a terra), templi, tholoi, terme, basiliche; insulae di 4 piani con 1–2 piani
+  posticci di legno; edifici che riempiono il lotto; parchi rari (1 su 20), a horti.
+- Foro, anfiteatro, grande tempio, teatro, circo, arco, colonnato, colonna; ville e tholoi
+  in campagna. Mura con porte, acquedotto in 5 città su 6 con il castello d'acqua, tombe e
+  cipressi lungo le vie fuori dalle mura.
+- Niente di moderno: carretti, bracieri, banchi del mercato, galee, ponti ad archi; strade
+  di terra con lastre di basalto; campagna color fieno, vigneti e oliveti, pini e cipressi.

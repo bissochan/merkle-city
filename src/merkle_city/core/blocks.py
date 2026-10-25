@@ -117,16 +117,18 @@ def plan_park(block: Block, stream: Stream) -> tuple[dict[str, Any], list, list]
 
 def plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
                river: River | None = None, scale: int = 0, parts: list | None = None,
-               layout: str = "grid") -> dict[str, Any]:  # fmt: skip
+               layout: str = "grid",
+               parks: tuple[int, int] | None = None) -> dict[str, Any]:  # fmt: skip
     """The block's plan entry plus the plants and benches it adds to the city. Nothing is
     planted, seated or built on the river or its banks. `parts` are the block's polygons
     on a layout other than the grid; a grid block is its cell's square."""
     if parts is None:
         entry, plants, benches = _plan_block(block, architecture, palette, landmark, river,
-                                             scale)  # fmt: skip
+                                             scale, parks)  # fmt: skip
     else:
         entry, plants, benches = _plan_polygon_block(block, parts, architecture, palette,
-                                                     landmark, river, scale, layout)  # fmt: skip
+                                                     landmark, river, scale, layout,
+                                                     parks)  # fmt: skip
     if river:
         plants = [p for p in plants if not point_near(river, (p[0], p[1]), BANK_MM)]
         benches = [b for b in benches if not point_near(river, (b[0], b[1]), BANK_MM)]
@@ -138,7 +140,7 @@ def _wet(river: River | None, rect) -> bool:
 
 
 def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landmark: bool,
-                river: River | None, scale: int):  # fmt: skip
+                river: River | None, scale: int, parks: tuple[int, int] | None = None):  # fmt: skip
     stream = Stream(block.seed, "block")
     entry: dict[str, Any] = {
         "index": block.index,
@@ -156,7 +158,7 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
     transpose = stream.fork("transpose").chance(1, 2)
     cells = TEMPLATES[template]
     all_wet = all(_wet(river, _rect(block.rect, cell, transpose)) for cell in cells)
-    park_chance = (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
     if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
         park, plants, benches = plan_park(block, stream.fork("park-layout"))
         if park["pond"] and _wet(river, park["pond"]):
@@ -261,7 +263,7 @@ def _wet_polygon(river: River | None, polygon) -> bool:
 
 def _plan_polygon_block(block: Block, parts: list, architecture: str, palette: dict[str, Any],
                         landmark: bool, river: River | None, scale: int,
-                        layout: str = "warped"):  # fmt: skip
+                        layout: str = "warped", parks: tuple[int, int] | None = None):  # fmt: skip
     """A block of any outline: lots cut from its parts, each with a building in its own
     frame, or a park or a landmark on the largest rectangle that fits."""
     stream = Stream(block.seed, "block")
@@ -277,7 +279,7 @@ def _plan_polygon_block(block: Block, parts: list, architecture: str, palette: d
     if landmark:
         return {**entry, "kind": "landmark", "lots": []}, [], []
     all_wet = all(_wet_polygon(river, part) for part in parts)
-    park_chance = (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
     if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
         park, plants, benches = plan_polygon_park(parts, stream.fork("park-layout"))
         if park["pond"] and _wet(river, park["pond"]):
