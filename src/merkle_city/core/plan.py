@@ -17,6 +17,7 @@ from merkle_city.core.countryside import (
     road_boxes,
 )
 from merkle_city.core.elevated import plan_elevated
+from merkle_city.core.farm import dress_farm
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
@@ -72,9 +73,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 26
+PLAN_VERSION = 27
 """Schema of the JSON document."""
-ALGORITHM = "planner/26"
+ALGORITHM = "planner/27"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 SITE_BORDER_MM = 30_000
@@ -382,8 +383,9 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                            rails + [tuple(r) for r in site["water"]], water, root)  # fmt: skip
         rails += [(x - 2_500, y - 2_500, x + 2_500, y + 2_500) for x, y, _ in tombs]
     farmland = plan_farmland(site["fill"] if style.farmland else [], ground + rails, water,
-                             terrain_seed)  # fmt: skip
+                             terrain_seed, style.farmland_counts)  # fmt: skip
     farms = [tuple(r[:4]) for k in ("fields", "orchards", "woods") for r in farmland[k]]
+    farms += [tuple(p["rect"]) for p in farmland["pastures"]]
 
     # Landmarks: a major one on a block, countryside ones, and always at least one.
     sites = None
@@ -433,15 +435,17 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
         dress_metropolis(entries, root, len(catalogue()["paints"]))
-    if style.rome or style.medieval:
+    if style.rome or style.medieval or style.farm:
         if style.rome:
             dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
-        else:
+        elif style.medieval:
             dress_medieval(entries, root, len(traits["palette"]["walls"]), water.river)
+        else:
+            dress_farm(entries, root, len(traits["palette"]["walls"]))
         # Buildings now fill their lots: no tree stays where a house stands.
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
                   for lot in e["lots"] if lot["use"] == "build"
-                  and (lot["building"].get("roman") or lot["building"].get("medieval"))
+                  and any(lot["building"].get(k) for k in ("roman", "medieval", "farm"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
@@ -574,6 +578,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             "roads": [{k: v for k, v in r.items() if k != "vehicles"} for r in country_roads],
             "railway": railway,
             "fields": farmland["fields"],
+            "pastures": farmland["pastures"],
             "orchards": farmland["orchards"],
             "woods": farmland["woods"],
         },

@@ -40,12 +40,15 @@ HEIGHT_MM = {
     "colonnade": (8_000, 10_000), "column": (22_000, 28_000), "villa": (7_000, 9_000),
     "tholos": (9_000, 12_000), "forum": (12_000, 16_000), "roman_theatre": (12_000, 16_000),
     "circus": (8_000, 11_000), "castle": (22_000, 30_000),
-    "gothic_cathedral": (26_000, 34_000), "market_square": (6_000, 8_000),
+    "gothic_cathedral": (26_000, 34_000),
+    "grain_elevator": (22_000, 30_000), "wind_pump": (10_000, 13_000),
+    "wind_turbine": (30_000, 40_000), "market_square": (6_000, 8_000),
     "town_hall": (24_000, 32_000), "gallows": (4_000, 5_000), "farmstead": (6_000, 8_000),
 }  # fmt: skip
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
                  "observatory": 14_000, "villa": 18_000, "tholos": 12_000,
-                 "gallows": 10_000, "farmstead": 22_000}  # fmt: skip
+                 "gallows": 10_000, "farmstead": 22_000, "wind_pump": 8_000,
+                 "wind_turbine": 12_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
 BIG_CITY_SCALE = 2
 """From this scale on, a city always has a major landmark and more minor ones."""

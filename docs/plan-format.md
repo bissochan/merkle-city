@@ -1,4 +1,4 @@
-# City plan format (plan_version 26, planner/26)
+# City plan format (plan_version 27, planner/27)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -235,7 +235,12 @@ honorary column 5; minor landmarks villa 60, tholos 40. `medieval`: day 50, suns
 dawn 15, night 10; autumn 30, spring 25, summer 25, winter 20; fog 1 in 4; palette
 `medieval`; terrain river 40, inland 30, lake 15, seafront 15; layout organic 50, warped
 30, radial 20; the major landmark is always a castle, even with few blocks; 1–3
-countryside landmarks: gallows 45, windmill 30, farmstead 25. A winding layout (warped
+countryside landmarks: gallows 45, windmill 30, farmstead 25. `countryside`: day 60,
+sunset 25, dawn 10, night 5; summer 35, autumn 35, spring 25, winter 5; fog 1 in 10;
+palette `farm`; terrain inland 40, river 30, lake 20, seafront 10; layout grid 40, warped
+30, organic 30; major landmarks grain elevator 50, chapel 30, water tower 20; 2–4
+countryside landmarks: wind pump 30, windmill 25, wind turbine 20, farmstead 25. A
+winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -374,6 +379,27 @@ The builder's metropolis look has a clear blue sky and glossy curtain glass.
 - With 6 blocks or more, 3 towns in 10 have walls (as in a Roman town) and a `moat`:
   5 m of water outside every stretch of wall.
 
+`countryside` (`core/farm.py`), drawn per lot from the root (stream `farm`):
+
+- Nothing modern, as in a Roman town; a dry block is a park 1 in 4 times. The
+  countryside holds 1–2 woods, 5–9 fields, 2–3 orchards and 2–4 `pastures`
+  (`countryside.pastures`, `{rect, animals}`): animals of one kind `[x, y, heading,
+  kind]` (0 sheep, 1 pig, 2 cow) about every 4 m, one point in three.
+- Every lot takes a `farm` role from what the plan first put there: a large lot holds a
+  barn 35, a field 25, a house 15, a pen 15 or a store 10; a medium one a house 30, a
+  barn 20, a field 20, a pen 15 or an orchard 15; a small one a house 40, a field 15, a
+  pen 15, an orchard 15, beehives 10 or a store 5. A church becomes a chapel (one per
+  block), a cinema or theatre a store, a skyscraper a barn. Fields, pens, orchards and
+  beehives are lots without a building (`use` `field` with its `crop`, `pen` with its
+  `animals` about every 3.5 m, two points in five, `orchard`, `hives`). A building stands
+  on one rectangle of its lot, as in a Roman town; a house (1–2 floors of 3.2 m) is at
+  most 12 × 9 m, a store (1–2 floors) 14 × 10 m and a chapel 18 × 10 m, in the middle of
+  that rectangle; barns are 7–10 m high, 2 in 3 with a `silo`, half with a `gambrel`
+  roof. Plants and benches under the buildings are left out.
+
+The builder's countryside look: orange dirt streets without sidewalks, plank bridges,
+wooden utility poles for lamps, tractors and pickups, bright green grass.
+
 The builder's medieval look: beaten-earth streets without sidewalks, a street in four
 gone back to grass with two wheel ruts, narrow earth footpaths in the parks, plank
 bridges on timber trestles, lanterns on wooden posts, carts, firs and broadleaves.
@@ -384,7 +410,7 @@ groves, horti in the parks, braziers for lamps, galleys for the larger boats and
 bridges on arches.
 
 Every other style leaves `holograms`, `corporate`, `skybridges`, `favelas`, `walls` and
-`tombs` and `moat` empty, `aqueduct` null,
+`tombs`, `moat` and `countryside.pastures` empty, `aqueduct` null,
 `sewers` with no manholes or outfalls and `elevated` null. The builder draws the
 holograms and the corporate rings only in the render, unless `--holograms-in-glb`;
 rain (streaks over the slab) and steam over the manholes only in the render. A style
@@ -817,7 +843,8 @@ the port's cranes and containers stand on its quay; shacks stay on the site and 
 their block, the countryside ones off corridors and water; manholes lie on a
 driveable corridor; holograms and corporate rings stand on a building; parked cars
 stay inside their car park; a Roman town's walls, aqueduct and tombs stay on the site,
-off the city and the water, and so does a medieval town's moat. Property tests
+off the city and the water, and so do a medieval town's moat and a farming town's
+pastures. Property tests
 run it on random datasets and roots, and check that appending a leaf keeps the water
 when the style stays, and in a contemporary city every complete block that is not a
 major landmark's block in either plan, apart from the style fields that follow the

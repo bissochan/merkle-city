@@ -52,6 +52,10 @@ class Style:
     """Medieval buildings (core/medieval.py)."""
     rome: bool = False
     """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    farm: bool = False
+    """A farming town: houses, barns, fields, pens and orchards (core/farm.py)."""
+    farmland_counts: dict | None = None
+    """The style's own ranges of woods, fields, orchards and pastures."""
     always_major: bool = False
     """The city always has its major landmark, even with few blocks."""
     forest: bool = False
@@ -191,8 +195,31 @@ MEDIEVAL = Style(
 """A walled medieval town of half-timbered houses round a castle or a cathedral, with
 its market square, its gallows outside the gates and mills in the fields."""
 
+COUNTRYSIDE = Style(
+    time_of_day=(("day", 60), ("sunset", 25), ("dawn", 10), ("night", 5)),
+    season=(("summer", 35), ("autumn", 35), ("spring", 25), ("winter", 5)),
+    fog=(1, 10),
+    architecture=(("classic", 1),),
+    palettes=(("farm", 1),),
+    terrain=(("inland", 40), ("river", 30), ("lake", 20), ("seafront", 10)),
+    layouts=(("grid", 40), ("warped", 30), ("organic", 30)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    modern=False,
+    parks=(1, 4),
+    farm=True,
+    farmland_counts={"woods": (1, 2), "fields": (5, 9), "orchards": (2, 3),
+                     "pastures": (2, 4)},
+    minor_count=(2, 4),
+    major_landmarks=(("grain_elevator", 50), ("chapel", 30), ("water_tower", 20)),
+    minor_landmarks=(("wind_pump", 30), ("windmill", 25), ("wind_turbine", 20),
+                     ("farmstead", 25)),
+)  # fmt: skip
+"""A small farming town among fields, orchards and pastures: wooden houses with porches,
+red barns and silos, tractors on dirt roads."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
-                            "metropolis": METROPOLIS, "rome": ROME,
-                            "medieval": MEDIEVAL}  # fmt: skip
+                            "metropolis": METROPOLIS, "rome": ROME, "medieval": MEDIEVAL,
+                            "countryside": COUNTRYSIDE}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

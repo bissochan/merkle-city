@@ -346,15 +346,45 @@ def _carve(piece, size, stream: Stream, avoid: list[Rect], water: Water):
     return rect
 
 
+GRAZING_SPACING_MM = 4_000
+GRAZING_KEEP = (1, 3)
+
+
+def _grazing(rect, s: Stream) -> list[list[int]]:
+    """Animals of one kind scattered in a pasture: `[x, y, heading, kind]`."""
+    kind = s.fork("kind").below(3)
+    x0, y0, x1, y1 = rect
+    animals = []
+    x, k = x0 + GRAZING_SPACING_MM, 0
+    while x < x1 - 1_500:
+        y = y0 + GRAZING_SPACING_MM
+        while y < y1 - 1_500:
+            a = s.fork(str(k))
+            if a.chance(*GRAZING_KEEP):
+                animals.append([x + a.between(-1_000, 1_000), y + a.between(-1_000, 1_000),
+                                a.below(360), kind])  # fmt: skip
+            y += GRAZING_SPACING_MM
+            k += 1
+        x += GRAZING_SPACING_MM
+    return animals
+
+
 def plan_farmland(fill: list[list[int]], avoid: list[Rect], water: Water,
-                  terrain_seed: bytes) -> dict[str, Any]:  # fmt: skip
-    """Fields with crops in stripes, orchards in rows and dense woods, plus the woods' trees."""
+                  terrain_seed: bytes, counts: dict | None = None) -> dict[str, Any]:  # fmt: skip
+    """Fields with crops in stripes, orchards in rows and dense woods, plus the woods' trees;
+    with `counts`, a style's own ranges, and pastures with grazing animals."""
     stream = Stream(terrain_seed, "farmland")
     pieces = [tuple(p) for p in fill]
     taken = list(avoid)
-    result: dict[str, Any] = {"fields": [], "orchards": [], "woods": [], "plants": []}
-    for kind, count, size in (("woods", WOODS, WOOD_MM), ("fields", FIELDS, FIELD_MM),
-                              ("orchards", ORCHARDS, FIELD_MM)):  # fmt: skip
+    counts = {"woods": WOODS, "fields": FIELDS, "orchards": ORCHARDS, "pastures": (0, 0),
+              **(counts or {})}  # fmt: skip
+    result: dict[str, Any] = {"fields": [], "orchards": [], "woods": [], "pastures": [],
+                              "plants": []}  # fmt: skip
+    for kind, size in (("woods", WOOD_MM), ("fields", FIELD_MM), ("orchards", FIELD_MM),
+                       ("pastures", FIELD_MM)):  # fmt: skip
+        count = counts[kind]
+        if count == (0, 0):
+            continue
         s = stream.fork(kind)
         wanted = s.fork("count").between(*count)
         for attempt in range(40):
@@ -369,6 +399,10 @@ def plan_farmland(fill: list[list[int]], avoid: list[Rect], water: Water,
                 result["fields"].append([*rect, a.below(CROPS)])
             elif kind == "orchards":
                 result["orchards"].append(list(rect))
+            elif kind == "pastures":
+                result["pastures"].append(
+                    {"rect": list(rect), "animals": _grazing(rect, a.fork("animals"))}
+                )
             else:
                 result["woods"].append(list(rect))
                 result["plants"] += scatter(rect, WOOD_SPACING_MM, WOOD_KEEP, 1_000,

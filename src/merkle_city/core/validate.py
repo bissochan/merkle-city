@@ -256,8 +256,9 @@ def _style_extras(plan: dict[str, Any], river: River | None) -> list[str]:
                 corners = vehicle_corners([x, y, heading, 0, 0])
                 if not all(contains_point(_poly(lot["polygon"]), c) for c in corners):
                     problems.append(f"{lot['id']}: a parked car leaves its car park")
-    # Walls, a moat, an aqueduct and tombs stand on the site, off the city and the water.
+    # Walls, a moat, pastures, an aqueduct and tombs stand on the site, off the city and the water.
     pieces = [tuple(w) for w in plan.get("walls", []) + plan.get("moat", [])]
+    pieces += [tuple(p["rect"]) for p in plan["countryside"].get("pastures", [])]
     if plan.get("aqueduct"):
         pieces.append(tuple(plan["aqueduct"]["rect"]))
     pieces += [(x - 1_600, y - 1_600, x + 1_600, y + 1_600) for x, y, _ in plan.get("tombs", [])]

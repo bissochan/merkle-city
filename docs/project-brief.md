@@ -263,3 +263,11 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Strade di terra senza marciapiedi, alcune ridotte a solchi nell'erba; ponti di assi;
   sentieri color terra. Mura col fossato solo nel 30% dei borghi di almeno 6 isolati.
   Pochi alberi in paese, foreste fitte attorno.
+
+## Campagna (planner/27) — decisioni confermate
+
+- Paese di campagna e rurale uniti in un solo stile, sulle immagini di fattorie: case di
+  legno col portico, fienili rossi con silos, emporio, chiesetta bianca; campi, orti,
+  frutteti, arnie, recinti e pascoli con pecore, maiali e mucche.
+- Strade di terra arancione, ponti di legno, pali della luce, trattori e pick-up; elevatore
+  del grano, pompe a vento, mulini e pale eoliche.

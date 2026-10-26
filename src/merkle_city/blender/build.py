@@ -163,6 +163,10 @@ ROMAN_ROADS = False
 """Earthen carriageways paved with stones down the middle, without markings."""
 BASALT = ((0.46, 0.45, 0.43), (0.54, 0.52, 0.49), (0.40, 0.39, 0.38))
 CARTS = False
+TRACTORS = False
+"""Vehicles drawn as tractors and pickups."""
+POLES = False
+"""Street lights drawn as wooden utility poles."""
 DIRT_ROADS = False
 TRACK = (0.40, 0.31, 0.20)
 """A worn earth footpath."""
@@ -192,6 +196,25 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "countryside": {
+        "TRACTORS": True,
+        "POLES": True,
+        "DIRT_ROADS": True,
+        "WOODEN_BRIDGES": True,
+        "ASPHALT": (0.66, 0.44, 0.26),
+        "LINE_WHITE": (0.66, 0.44, 0.26),
+        "LINE_YELLOW": (0.66, 0.44, 0.26),
+        "SIDEWALK": (0.66, 0.44, 0.26),
+        "CURB_SIDE": (0.60, 0.40, 0.24),
+        "PAVING": (0.70, 0.50, 0.32),
+        "PAVING_JOINT": (0.62, 0.44, 0.28),
+        "PLAZA": (0.70, 0.50, 0.32),
+        "PLAZA_RING": (0.62, 0.44, 0.28),
+        "LOT_PAVING": (0.40, 0.62, 0.20),
+        "GRASS_BY_SEASON": {"spring": (0.40, 0.70, 0.18), "summer": (0.36, 0.66, 0.14),
+                            "autumn": (0.56, 0.60, 0.18)},
+        "SKY": {"day": ((0.36, 0.64, 0.92), (0.88, 0.94, 0.98))},
+    },
     "medieval": {
         "CARTS": True,
         "LANTERNS": True,
@@ -1242,6 +1265,10 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("farm") in FARM_SHAPES:
+        FARM_SHAPES[b["farm"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
+                               windows)  # fmt: skip
+        return
     if b.get("medieval"):
         medieval_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
         return
@@ -2298,6 +2325,8 @@ LANDMARK_SHAPES = {
     "market_square": lambda *a: lm_market_square(*a),
     "town_hall": lambda *a: lm_town_hall(*a), "gallows": lambda *a: lm_gallows(*a),
     "farmstead": lambda *a: lm_farmstead(*a),
+    "grain_elevator": lambda *a: lm_grain_elevator(*a), "wind_pump": lambda *a: lm_wind_pump(*a),
+    "wind_turbine": lambda *a: lm_wind_turbine(*a),
 }  # fmt: skip
 
 
@@ -2484,8 +2513,8 @@ def build_blocks(plan, materials, collection) -> list:
                 elif lot["use"] == "garden":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
                              CURB_SIDE, grass)  # fmt: skip
-                elif lot["use"] == "field":
-                    town_field(ground, ground_layer, lot, season)
+                elif lot["use"] in ("field", "pen", "orchard", "hives"):
+                    farm_lot(ground, ground_layer, bm, layer, lot, season, grass)
                 elif lot["use"] == "parking":
                     outline = poly_m(lot["polygon"], 0.3)
                     add_slab(ground, ground_layer, outline, CURB, CURB + 0.03, ASPHALT, ASPHALT)
@@ -3223,6 +3252,362 @@ def build_moat(plan, materials, collection) -> None:
     new_object("moat", bm, materials, collection)
 
 
+# ------------------------------------------------------------------------------ farm
+
+BARN_RED = (0.66, 0.14, 0.10)
+BARN_ROOF = (0.30, 0.30, 0.32)
+SILO_GREY = (0.70, 0.72, 0.74)
+WHITE_TRIM = (0.95, 0.94, 0.90)
+ANIMALS = (((0.95, 0.94, 0.90), (0.15, 0.14, 0.14)), ((0.96, 0.66, 0.68), (0.90, 0.56, 0.58)),
+           ((0.40, 0.26, 0.16), (0.95, 0.94, 0.90)))  # fmt: skip
+"""Sheep, pigs and cows: body and head colours."""
+APPLE = (0.85, 0.15, 0.10)
+HIVE = ((0.35, 0.62, 0.86), (0.96, 0.85, 0.40), (0.95, 0.95, 0.92), (0.90, 0.55, 0.25))
+
+
+def gambrel(bm, layer, rect, z: float, rise: float, roof, wall) -> None:
+    """A barn's gambrel roof along the rectangle's longer side: steep lower slopes, flat
+    upper ones, closed by the gable walls."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    span = (y1 - y0) if along_x else (x1 - x0)
+    o = 0.3
+    # Profile across the span: (offset from the low side, height).
+    prof = [(-o, 0.0), (span * 0.18, rise * 0.62), (span * 0.5, rise), (span * 0.82, rise * 0.62),
+            (span + o, 0.0)]  # fmt: skip
+
+    def p(u, v, h):
+        return (u, y0 + v, z + h) if along_x else (x0 + v, u, z + h)
+
+    a0, a1 = (x0 - o, x1 + o) if along_x else (y0 - o, y1 + o)
+    for (v0, h0), (v1, h1) in zip(prof, prof[1:], strict=False):
+        add_face(bm, layer, (p(a0, v0, h0), p(a1, v0, h0), p(a1, v1, h1), p(a0, v1, h1)), roof)
+        add_face(bm, layer, (p(a0, v1, h1), p(a1, v1, h1), p(a1, v0, h0), p(a0, v0, h0)), roof)
+    for a in (a0 + o, a1 - o):
+        gable = [p(a, v, h) for v, h in prof[1:-1]]
+        gable = [p(a, 0.0, 0.0)] + gable + [p(a, span, 0.0)]
+        add_face(bm, layer, gable, wall)
+        add_face(bm, layer, gable[::-1], wall)
+
+
+def barn(bm, layer, b, rect, base, colours, windows) -> None:
+    """A red barn with white trim, crossed doors on its gable ends, a hay loft door, a gable
+    or gambrel roof with a cupola, and often a silo with a dome beside it."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    if b.get("silo"):
+        r = min(2.4, min(x1 - x0, y1 - y0) * 0.22)
+        if along_x:
+            silo_c = (x1 - r - 0.3, y0 + r + 0.3)
+            rect = (x0, y0, x1 - 2 * r - 1.0, y1)
+        else:
+            silo_c = (x0 + r + 0.3, y1 - r - 0.3)
+            rect = (x0, y0, x1, y1 - 2 * r - 1.0)
+        top = base + b["floor_height"] * MM * 1.6
+        add_prism(
+            bm, layer, silo_c, base, top, r, r, 12, SILO_GREY if b["colour"] % 2 else BARN_RED
+        )
+        for k in range(3):
+            z = base + 2.0 + k * (top - base - 2.0) / 3
+            add_prism(bm, layer, silo_c, z, z + 0.15, r + 0.04, r + 0.04, 12, WHITE_TRIM, cap=False)
+        add_prism(bm, layer, silo_c, top, top + r * 0.8, r, 0.3, 12, SILO_GREY)
+    x0, y0, x1, y1 = rect
+    h = b["floor_height"] * MM * 0.55
+    add_box(bm, layer, rect, base, base + h, BARN_RED, BARN_RED)
+    add_ring(bm, layer, rect, base + h - 0.25, base + h, 0.05, WHITE_TRIM, WHITE_TRIM)
+    span = min(x1 - x0, y1 - y0)
+    if b.get("gambrel"):
+        gambrel(bm, layer, rect, base + h, span * 0.55, BARN_ROOF, BARN_RED)
+    else:
+        add_gable(bm, layer, rect, base + h, span * 0.45, BARN_ROOF, BARN_RED, 0.4)
+    for wall in walls(rect):
+        if (wall.name in ("e", "w")) != along_x:
+            continue
+        a, c = 0.3, 0.7
+        wall.quad(bm, layer, a, c, base, base + h * 0.7, 0.05, BARN_RED)
+        wall.quad(bm, layer, a - 0.02, c + 0.02, base, base + 0.18, 0.06, WHITE_TRIM)
+        for t in (a - 0.02, 0.5, c):
+            wall.quad(bm, layer, t, t + 0.02, base, base + h * 0.7, 0.07, WHITE_TRIM)
+        wall.quad(bm, layer, a - 0.02, c + 0.02, base + h * 0.7, base + h * 0.7 + 0.18, 0.07,
+                  WHITE_TRIM)  # fmt: skip
+        for (t0, z0), (t1, z1) in (
+            ((a, base), (c, base + h * 0.7)),
+            ((a, base + h * 0.7), (c, base)),
+        ):
+            add_beam(bm, layer, wall.point(t0, z0 + 0.1, 0.08), wall.point(t1, z1 - 0.1, 0.08),
+                     0.12, WHITE_TRIM)  # fmt: skip
+        wall.quad(bm, layer, 0.42, 0.58, base + h + 0.6, base + h + 1.8, 0.05, WHITE_TRIM)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    ridge = base + h + span * (0.55 if b.get("gambrel") else 0.45)
+    add_box(bm, layer, (cx - 0.6, cy - 0.6, cx + 0.6, cy + 0.6), ridge - 0.4, ridge + 0.9,
+            WHITE_TRIM, WHITE_TRIM)  # fmt: skip
+    add_prism(bm, layer, (cx, cy), ridge + 0.9, ridge + 1.8, 1.0, 0.0, 4, BARN_ROOF,
+              rotation=math.pi / 4)  # fmt: skip
+
+
+def farmhouse(bm, layer, b, rect, base, colours, windows) -> None:
+    """A wooden house: clapboard walls in its colour, white-framed windows, a porch with
+    posts on its street front, a grey gable roof and a brick chimney."""
+    floor_h = b["floor_height"] * MM
+    floors = b["floors"]
+    x0, y0, x1, y1 = rect
+    front = b["fronts"][0] if b["fronts"] else "s"
+    porch = 2.4
+    body = {
+        "s": (x0, y0 + porch, x1, y1),
+        "n": (x0, y0, x1, y1 - porch),
+        "w": (x0 + porch, y0, x1, y1),
+        "e": (x0, y0, x1 - porch, y1),
+    }[front]
+    top = base + floors * floor_h
+    add_box(bm, layer, body, base, top, colours["wall"], colours["wall"])
+    for wall in walls(body):
+        z = base + 0.6
+        while z < top - 0.4:
+            wall.quad(bm, layer, 0, 1, z, z + 0.05, 0.02, tuple(c * 0.85 for c in colours["wall"]))
+            z += 0.5
+        small_windows(bm, layer, b, wall, base, floors, floor_h, windows, WHITE_TRIM)
+        if wall.name == front:
+            wall.quad(bm, layer, 0.45, 0.55, base, base + 2.2, 0.06, DOOR)
+    span = min(body[2] - body[0], body[3] - body[1])
+    add_gable(bm, layer, body, top, span * 0.4, colours["roof"], colours["wall"], 0.4)
+    lean = {
+        "s": (x0, y0, x1, y0 + porch),
+        "n": (x0, y1 - porch, x1, y1),
+        "w": (x0, y0, x0 + porch, y1),
+        "e": (x1 - porch, y0, x1, y1),
+    }[front]
+    add_box(bm, layer, lean, base, base + 0.3, WOOD, WOOD)
+    add_box(bm, layer, lean, base + floor_h - 0.1, base + floor_h + 0.15, colours["roof"],
+            colours["roof"])  # fmt: skip
+    for wall in walls(lean):
+        if wall.name != front:
+            continue
+        for t in (0.03, 0.35, 0.65, 0.97):
+            x, y, _ = wall.point(t, 0, -0.2)
+            add_box(bm, layer, (x - 0.1, y - 0.1, x + 0.1, y + 0.1), base + 0.3, base + floor_h,
+                    WHITE_TRIM, WHITE_TRIM)  # fmt: skip
+    cx = body[0] + (body[2] - body[0]) * 0.75
+    cy = body[1] + (body[3] - body[1]) * 0.5
+    add_box(bm, layer, (cx - 0.4, cy - 0.4, cx + 0.4, cy + 0.4), top, top + span * 0.4 + 0.8,
+            (0.55, 0.25, 0.18), (0.40, 0.18, 0.12))  # fmt: skip
+
+
+def general_store(bm, layer, b, rect, base, colours, windows) -> None:
+    """A general store: a false front taller than its roof, a sign and a shop window
+    under a porch roof."""
+    farmhouse(bm, layer, {**b, "floors": 1}, rect, base, colours, windows)
+    front = b["fronts"][0] if b["fronts"] else "s"
+    wall = next(w for w in walls(rect) if w.name == front)
+    h = b["floor_height"] * MM
+    add_box(bm, layer, wall.slab(0, 1, -0.2, 0.0), base, base + h * 1.9, colours["wall"],
+            WHITE_TRIM)  # fmt: skip
+    wall.quad(bm, layer, 0.15, 0.85, base + h * 1.25, base + h * 1.7, 0.03, colours["accent"])
+    wall.quad(bm, layer, 0.2, 0.8, base + 0.6, base + h * 0.85, 0.03, LIT_WINDOW
+              if windows.next_is_lit() else GLASS)  # fmt: skip
+
+
+def farm_chapel(bm, layer, b, rect, base, colours, windows) -> None:
+    """A white wooden chapel with a steeple over its door."""
+    x0, y0, x1, y1 = rect
+    h = b["floor_height"] * MM * 0.6
+    add_box(bm, layer, rect, base, base + h, WHITE_TRIM, WHITE_TRIM)
+    span = min(x1 - x0, y1 - y0)
+    add_gable(bm, layer, rect, base + h, span * 0.55, BARN_ROOF, WHITE_TRIM, 0.3)
+    front = b["fronts"][0] if b["fronts"] else "s"
+    wall = next(w for w in walls(rect) if w.name == front)
+    x, y, _ = wall.point(0.5, 0, -1.6)
+    tower = (x - 1.3, y - 1.3, x + 1.3, y + 1.3)
+    add_box(bm, layer, tower, base, base + h + span * 0.55 + 2.0, WHITE_TRIM, WHITE_TRIM)
+    z = base + h + span * 0.55 + 2.0
+    add_prism(bm, layer, (x, y), z, z + 6.0, 1.6, 0.0, 4, BARN_ROOF, rotation=math.pi / 4)
+    wall.quad(bm, layer, 0.42, 0.58, base, base + 2.4, 0.06, DOOR)
+    for w in walls(rect):
+        if w.name == front:
+            continue
+        for t in (0.25, 0.5, 0.75):
+            w.quad(bm, layer, t - 0.04, t + 0.04, base + 1.2, base + h - 0.6, 0.05, GLASS)
+
+
+FARM_SHAPES = {"barn": barn, "house": farmhouse, "store": general_store, "chapel": farm_chapel}
+
+
+def animal(bm, layer, x: float, y: float, heading: float, kind: int, z: float) -> None:
+    """A sheep, a pig or a cow standing on the ground, facing `heading` degrees."""
+    body, head = ANIMALS[kind]
+    length, width, height = ((1.1, 0.7, 0.75), (1.1, 0.6, 0.6), (1.9, 0.8, 1.3))[kind]
+    a = math.radians(heading)
+    dx, dy = math.cos(a), math.sin(a)
+
+    def box(u0, u1, w, z0, z1, colour):
+        c = (x + dx * (u0 + u1) / 2, y + dy * (u0 + u1) / 2)
+        half_l, half_w = (u1 - u0) / 2, w / 2
+        corners = []
+        for su, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            u, v = su * half_l, sw * half_w
+            corners.append((c[0] + dx * u - dy * v, c[1] + dy * u + dx * v))
+        add_slab(bm, layer, corners, z + z0, z + z1, colour, colour)
+
+    legs = height * 0.4
+    box(-length / 2, length / 2, width, legs, height, body)
+    box(length / 2 - 0.05, length / 2 + length * 0.28, width * 0.6, height * 0.6, height * 1.05,
+        head)  # fmt: skip
+    for su in (-0.35, 0.35):
+        for sw in (-0.3, 0.3):
+            cx = x + dx * su * length - dy * sw * width
+            cy = y + dy * su * length + dx * sw * width
+            add_box(
+                bm, layer, (cx - 0.06, cy - 0.06, cx + 0.06, cy + 0.06), z, z + legs, head, head
+            )
+
+
+def farm_lot(ground, ground_layer, bm, layer, lot, season, grass) -> None:
+    """A lot without a building: a field, an orchard of apple trees, beehives in rows, or a
+    fenced pen with its animals."""
+    use = lot["use"]
+    if use == "field":
+        town_field(ground, ground_layer, lot, season)
+        return
+    outline = poly_m(lot["polygon"], 0.4)
+    add_slab(ground, ground_layer, outline, CURB, CURB + 0.03, grass, grass)
+    xs, ys = [p[0] for p in outline], [p[1] for p in outline]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    if use == "pen":
+        fence(bm, layer, (x0 + 0.6, y0 + 0.6, x1 - 0.6, y1 - 0.6))
+        for x, y, heading, kind in lot.get("animals", []):
+            animal(bm, layer, x * MM, y * MM, heading, kind, CURB + 0.03)
+        return
+    if use == "orchard":
+        x = x0 + 2.5
+        while x < x1 - 2.0:
+            y = y0 + 2.5
+            while y < y1 - 2.0:
+                if inside(outline, x, y):
+                    add_box(bm, layer, (x - 0.15, y - 0.15, x + 0.15, y + 0.15), CURB, CURB + 1.4,
+                            TRUNK, TRUNK)  # fmt: skip
+                    leaves = FOLIAGE_BY_SEASON[season]["round"]
+                    add_blob(bm, layer, (x, y), CURB + 1.1, CURB + 3.4, 1.5, 7, leaves)
+                    if season in ("summer", "autumn"):
+                        for k in range(4):
+                            t = 2 * math.pi * k / 4 + x
+                            fx, fy = x + 1.3 * math.cos(t), y + 1.3 * math.sin(t)
+                            add_box(bm, layer, (fx - 0.14, fy - 0.14, fx + 0.14, fy + 0.14),
+                                    CURB + 2.0, CURB + 2.28, APPLE, APPLE)  # fmt: skip
+                y += 4.5
+            x += 4.5
+        return
+    # Beehives on short stands in rows.
+    k = 0
+    x = x0 + 1.5
+    while x < x1 - 1.0:
+        y = y0 + 1.5
+        while y < y1 - 1.0:
+            if inside(outline, x, y):
+                paint = HIVE[mix32(k, 3) % len(HIVE)]
+                add_box(bm, layer, (x - 0.35, y - 0.3, x + 0.35, y + 0.3), CURB, CURB + 0.9,
+                        paint, WHITE_TRIM)  # fmt: skip
+            y += 2.0
+            k += 1
+        x += 2.4
+
+
+def build_pastures(plan, materials, collection) -> None:
+    """Fenced pastures in the countryside with their grazing animals."""
+    pastures = plan["countryside"].get("pastures") or []
+    if not pastures:
+        return
+    bm, layer = new_bmesh()
+    for p in pastures:
+        x0, y0, x1, y1 = rect_m(p["rect"])
+        fence(bm, layer, (x0, y0, x1, y1))
+        for x, y, heading, kind in p["animals"]:
+            animal(bm, layer, x * MM, y * MM, heading, kind, GRASS)
+    new_object("pastures", bm, materials, collection)
+
+
+def lm_grain_elevator(bm, layer, c, h, p, lit):
+    """A grain elevator: a row of tall concrete silos and a taller headhouse beside them."""
+    cx, cy = c
+    for k in range(4):
+        x = cx - 9.0 + k * 4.6
+        add_prism(bm, layer, (x, cy), GRASS, GRASS + h * 0.75, 2.2, 2.2, 12, CONCRETE)
+        add_prism(bm, layer, (x, cy), GRASS + h * 0.75, GRASS + h * 0.8, 2.2, 1.0, 12, SILO_GREY)
+    head = (cx + 9.5, cy - 3.0, cx + 14.0, cy + 3.0)
+    add_box(bm, layer, head, GRASS, GRASS + h, CONCRETE, CONCRETE)
+    add_gable(bm, layer, head, GRASS + h, 1.6, BARN_ROOF, CONCRETE, 0.2)
+    add_beam(bm, layer, (cx + 9.5, cy, GRASS + h * 0.9), (cx - 9.0, cy, GRASS + h * 0.8), 0.6,
+             STEEL)  # fmt: skip
+    add_box(bm, layer, (cx - 12.0, cy + 4.0, cx + 14.0, cy + 6.5), GRASS, GRASS + 0.2, SOIL, SOIL)
+
+
+def lm_wind_pump(bm, layer, c, h, p, lit):
+    """An American wind pump: a lattice tower, a many-bladed wheel and a tail vane."""
+    cx, cy = c
+    top = GRASS + h * 0.85
+    for dx, dy in ((-1.5, -1.5), (1.5, -1.5), (1.5, 1.5), (-1.5, 1.5)):
+        add_beam(bm, layer, (cx + dx, cy + dy, GRASS), (cx + dx * 0.15, cy + dy * 0.15, top), 0.12,
+                 STEEL)  # fmt: skip
+    for k in range(4):
+        z = GRASS + 1.0 + k * (top - GRASS - 1.0) / 4
+        s = 1.5 * (1 - 0.85 * (z - GRASS) / (top - GRASS))
+        add_ring(bm, layer, (cx - s, cy - s, cx + s, cy + s), z, z + 0.08, 0.05, STEEL, STEEL)
+    hub = (cx + 0.6, cy, top + 0.3)
+    for k in range(16):
+        a = 2 * math.pi * k / 16
+        tip = (cx + 0.6, cy + 1.8 * math.cos(a), top + 0.3 + 1.8 * math.sin(a))
+        add_beam(bm, layer, hub, tip, 0.18, WHITE_TRIM if k % 2 else (0.75, 0.75, 0.72))
+    add_beam(bm, layer, (cx, cy, top + 0.3), (cx - 2.6, cy, top + 0.4), 0.08, STEEL)
+    add_box(bm, layer, (cx - 3.4, cy - 0.04, cx - 2.4, cy + 0.04), top - 0.1, top + 0.9,
+            (0.75, 0.15, 0.10), (0.75, 0.15, 0.10))  # fmt: skip
+    add_prism(bm, layer, (cx + 2.5, cy + 2.0), GRASS, GRASS + 0.9, 1.4, 1.4, 12, STEEL)
+    add_prism(bm, layer, (cx + 2.5, cy + 2.0), GRASS + 0.8, GRASS + 0.85, 1.3, 1.3, 12, WATER)
+
+
+def lm_wind_turbine(bm, layer, c, h, p, lit):
+    """A modern wind turbine: a white tapering tower, a nacelle and three long blades."""
+    cx, cy = c
+    add_prism(bm, layer, c, GRASS, GRASS + h, 1.1, 0.55, 10, WHITE_TRIM)
+    top = GRASS + h
+    add_box(bm, layer, (cx - 1.0, cy - 0.7, cx + 2.4, cy + 0.7), top - 0.4, top + 1.2, WHITE_TRIM,
+            WHITE_TRIM)  # fmt: skip
+    hub = (cx + 2.7, cy, top + 0.4)
+    for k in range(3):
+        a = 2 * math.pi * k / 3 + 0.4
+        tip = (cx + 2.7, cy + h * 0.42 * math.cos(a), top + 0.4 + h * 0.42 * math.sin(a))
+        add_beam(bm, layer, hub, tip, 0.5, WHITE_TRIM)
+
+
+def tractor_mesh(name: str, paint, materials, pickup: bool = False):
+    """A tractor with big back wheels and a cab, or a pickup truck, along +x."""
+    bm, layer = new_bmesh()
+    if pickup:
+        add_box(bm, layer, (-2.2, -0.9, 2.2, 0.9), 0.4, 1.1, paint, paint)
+        add_box(bm, layer, (-0.2, -0.85, 1.4, 0.85), 1.1, 1.8, GLASS, paint)
+        for x in (-1.4, 1.4):
+            for y in (-0.95, 0.7):
+                add_box(bm, layer, (x - 0.38, y, x + 0.38, y + 0.25), 0.0, 0.76, TYRE, TYRE)
+        return finish_mesh(name, bm, materials)
+    add_box(bm, layer, (-0.4, -0.5, 1.8, 0.5), 0.7, 1.5, paint, paint)
+    add_box(bm, layer, (-1.4, -0.75, -0.2, 0.75), 0.9, 2.6, GLASS, paint)
+    add_box(bm, layer, (1.3, -0.1, 1.5, 0.1), 1.5, 2.3, STEEL, STEEL)
+    for x, r, y in ((-0.9, 0.85, 0.85), (1.3, 0.5, 0.75)):
+        for side in (-1, 1):
+            add_tube(bm, layer, (x, side * y, r), (x, side * (y + 0.35), r), r, TYRE, 10)
+    return finish_mesh(name, bm, materials)
+
+
+def pole_mesh(name: str, lit: bool, materials):
+    """A wooden utility pole with a crossarm and a small lamp."""
+    bm, layer = new_bmesh()
+    add_prism(bm, layer, (0.0, 0.0), 0.0, 7.0, 0.13, 0.11, 6, (0.38, 0.26, 0.16))
+    add_box(bm, layer, (-0.08, -0.9, 0.08, 0.9), 6.4, 6.55, (0.38, 0.26, 0.16), (0.38, 0.26, 0.16))
+    for y in (-0.75, 0.0, 0.75):
+        add_prism(bm, layer, (0.0, y), 6.55, 6.75, 0.05, 0.05, 6, WHITE_TRIM)
+    glow = LAMP_LIGHT if lit else (0.80, 0.80, 0.76)
+    add_box(bm, layer, (0.1, -0.15, 0.6, 0.15), 4.4, 4.6, glow, STEEL, EMISSIVE if lit else BASE)
+    return finish_mesh(name, bm, materials)
+
+
 # ------------------------------------------------------------------------------ rome
 
 MARBLE = (0.93, 0.91, 0.86)
@@ -3852,7 +4237,9 @@ def build_props(plan, materials, scene_collection) -> None:
         place(f"bench_{k:04d}", bench, benches, x, y, GRASS, heading)
 
     lamps = collection("lamps")
-    if LANTERNS:
+    if POLES:
+        lamp = pole_mesh("lamp", lit, materials)
+    elif LANTERNS:
         lamp = lantern_mesh("lamp", lit, materials)
     elif BRAZIERS:
         lamp = brazier_mesh("lamp", lit, materials)
@@ -3870,6 +4257,9 @@ def build_props(plan, materials, scene_collection) -> None:
         name, length, width, height = catalogue["types"][kind]
         colour = catalogue["taxi"] if name == "taxi" else catalogue["paints"][paint]
         key = (kind, -1 if name == "taxi" else paint)
+        if key not in meshes and TRACTORS:
+            meshes[key] = tractor_mesh(f"tractor_{key[1]}", oklch(colour), materials,
+                                       name != "car")  # fmt: skip
         if key not in meshes and CARTS:
             meshes[key] = cart_mesh(f"cart_{key[1]}", oklch(colour), materials)
         if key not in meshes:
@@ -5821,6 +6211,7 @@ def main(argv: list[str]) -> None:
     build_aqueduct(plan, materials, collection)
     build_tombs(plan, materials, collection)
     build_moat(plan, materials, collection)
+    build_pastures(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
     if args.holograms_in_glb:
         add_holograms(plan, collection)
