@@ -1,4 +1,4 @@
-# City plan format (plan_version 27, planner/27)
+# City plan format (plan_version 28, planner/28)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -239,8 +239,12 @@ countryside landmarks: gallows 45, windmill 30, farmstead 25. `countryside`: day
 sunset 25, dawn 10, night 5; summer 35, autumn 35, spring 25, winter 5; fog 1 in 10;
 palette `farm`; terrain inland 40, river 30, lake 20, seafront 10; layout grid 40, warped
 30, organic 30; major landmarks grain elevator 50, chapel 30, water tower 20; 2–4
-countryside landmarks: wind pump 30, windmill 25, wind turbine 20, farmstead 25. A
-winding layout (warped
+countryside landmarks: wind pump 30, windmill 25, wind turbine 20, farmstead 25.
+`solarpunk`: day 65, sunset 20, dawn 10, night 5; spring 35, summer 35, autumn 20, winter
+10; fog 1 in 6; palette `solar`; terrain river 30, seafront 30, lake 25, inland 15;
+layout warped 30, organic 25, radial 25, grid 20; major landmarks supertrees 40, biodome
+30, geodesic dome 15, wind tower 15; 1–3 countryside landmarks: wind turbine 60,
+greenhouse farm 40. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -397,6 +401,36 @@ The builder's metropolis look has a clear blue sky and glossy curtain glass.
   that rectangle; barns are 7–10 m high, 2 in 3 with a `silo`, half with a `gambrel`
   roof. Plants and benches under the buildings are left out.
 
+`solarpunk` (`core/solar.py`), drawn per lot from the root (stream `solar`):
+
+- Buildings take the dataset's scale plus 2; a third of the vehicles are kept; there
+  are skybridges and an elevated railway (a light tram) as in a cyberpunk city, and the
+  countryside holds 1–2 woods, 1–2 fields and 3–5 orchards.
+- Half the cities are `dense` (stream `solar-density`): a dry block is a park 1 in 30
+  times instead of 1 in 10, and lots take the dense mix below.
+- Every lot takes a `solar` role from what the plan first put there. Towers are
+  `forest` (a vertical forest of staggered planted balconies), `rings` (glass rings
+  wrapped in hedges), `pebbles` (stacked glass pebbles with gardens), `waves` (terraces
+  swelling and narrowing) and `modules` (white modules with trees growing out of them).
+  A large lot holds a forest 20, rings 15, pebbles 15, waves 15, modules 15 or a plaza
+  20; a medium one a `condo` 40, a forest 15, rings 10, waves 10, modules 10 or a plaza
+  15; a small one a condo 80 or a plaza 20. In a dense city: forest 20, rings 20,
+  pebbles 15, waves 20, modules 15, plaza 10; condo 25, forest 20, rings 15, waves 15,
+  modules 15, plaza 10; condo 35, rings 20, forest 20, waves 15, plaza 10. A block has
+  at most one plaza; an odd lot with no room for a building becomes that plaza, or a
+  garden.
+- A tower stands on a square of its lot at most 26 m across, at least 9 m (7 m in a
+  dense city), 18–34 floors of 3.4 m plus 2 a scale step; a condo fills its rectangle,
+  4–8 floors of 3.2 m (8–14 in a dense city). Each takes a `green_roof` (garden 40,
+  greenhouse 20, solar panels 25, turbines 15), `vines` 1 in 2 and `water` (none 55, a
+  waterfall down its street wall into a basin 25, a pool on its roof 20).
+- A plaza (`use` `plaza`) holds 2–4 round `pools` `[x, y, r]`, 3–7 m in radius, apart
+  from one another and from its edges; its `feature` is a fountain.
+
+The builder's solarpunk look: pale teal streets, cream paving, white tram and
+skybridges, palms in place of poplars and blossom, bright grass, a teal sky and white
+airships (render only).
+
 The builder's countryside look: orange dirt streets without sidewalks, plank bridges,
 wooden utility poles for lamps, tractors and pickups, bright green grass.
 
@@ -409,7 +443,8 @@ sidewalks, hay-coloured ground, stone pines, cypresses and olives, vineyards and
 groves, horti in the parks, braziers for lamps, galleys for the larger boats and stone
 bridges on arches.
 
-Every other style leaves `holograms`, `corporate`, `skybridges`, `favelas`, `walls` and
+`dense` is false in every other style, which also leaves `holograms`, `corporate`,
+`skybridges`, `favelas`, `walls` and
 `tombs`, `moat` and `countryside.pastures` empty, `aqueduct` null,
 `sewers` with no manholes or outfalls and `elevated` null. The builder draws the
 holograms and the corporate rings only in the render, unless `--holograms-in-glb`;

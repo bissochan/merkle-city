@@ -57,7 +57,8 @@ def test_every_kind_of_furniture_and_boat_appears():
 
 
 def test_dehors_stand_in_front_of_shops_in_their_accent():
-    plan = build_plan(dataset(b"shops", 9))
+    plan = next(p for p in (build_plan(dataset(b"shops" + bytes([k]), 9)) for k in range(100))
+                if p["traits"]["style"] == "contemporary" and p["furniture"]["dehors"])  # fmt: skip
     accents = {lot["building"]["accent"] for b in plan["blocks"] for lot in b["lots"]
                if lot["use"] == "build" and lot["building"]["ground"] == "shop"}  # fmt: skip
     assert plan["furniture"]["dehors"]

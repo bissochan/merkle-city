@@ -52,6 +52,10 @@ class Style:
     """Medieval buildings (core/medieval.py)."""
     rome: bool = False
     """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    solar: bool = False
+    """Green towers, condominiums and water plazas (core/solar.py)."""
+    vehicle_every: int = 1
+    """Keep one vehicle in this many."""
     farm: bool = False
     """A farming town: houses, barns, fields, pens and orchards (core/farm.py)."""
     farmland_counts: dict | None = None
@@ -218,8 +222,32 @@ COUNTRYSIDE = Style(
 """A small farming town among fields, orchards and pastures: wooden houses with porches,
 red barns and silos, tractors on dirt roads."""
 
+SOLARPUNK = Style(
+    time_of_day=(("day", 65), ("sunset", 20), ("dawn", 10), ("night", 5)),
+    season=(("spring", 35), ("summer", 35), ("autumn", 20), ("winter", 10)),
+    fog=(1, 6),
+    architecture=(("modern", 1),),
+    palettes=(("solar", 1),),
+    terrain=(("river", 30), ("seafront", 30), ("lake", 25), ("inland", 15)),
+    layouts=(("warped", 30), ("organic", 25), ("radial", 25), ("grid", 20)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    scale_bonus=2,
+    parks=(1, 10),
+    solar=True,
+    elevated=True,
+    skybridges=True,
+    vehicle_every=3,
+    farmland_counts={"woods": (1, 2), "fields": (1, 2), "orchards": (3, 5), "pastures": (0, 0)},
+    minor_count=(1, 3),
+    major_landmarks=(("supertrees", 40), ("biodome", 30), ("geodesic", 15), ("wind_tower", 15)),
+    minor_landmarks=(("wind_turbine", 60), ("greenhouse_farm", 40)),
+)  # fmt: skip
+"""A dense city of green towers and condominiums wrapped in gardens, with water plazas,
+supertrees and glass domes, a light tram and skybridges."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
                             "metropolis": METROPOLIS, "rome": ROME, "medieval": MEDIEVAL,
-                            "countryside": COUNTRYSIDE}  # fmt: skip
+                            "countryside": COUNTRYSIDE, "solarpunk": SOLARPUNK}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

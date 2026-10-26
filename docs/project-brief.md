@@ -271,3 +271,11 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   frutteti, arnie, recinti e pascoli con pecore, maiali e mucche.
 - Strade di terra arancione, ponti di legno, pali della luce, trattori e pick-up; elevatore
   del grano, pompe a vento, mulini e pale eoliche.
+
+## Solarpunk (planner/28) — decisioni confermate
+
+- Città fitta di torri verdi (bosco verticale, anelli, ciottoli, onde, moduli) e condomini
+  con tetti a giardino, serre, pannelli e turbine; rampicanti; piazze d'acqua a vasche
+  tonde con jacaranda; supertree, biodomi, cupole geodetiche, torri del vento.
+- Metà delle città sono dense: quasi solo torri e condomini alti. Palme, cascate lungo le
+  facciate e piscine sui tetti; tram bianco sopraelevato, passerelle, dirigibili nel render.

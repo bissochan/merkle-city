@@ -6,8 +6,9 @@ from hashlib import sha256
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from merkle_city.core.landmarks import MAJOR, MINOR
+from merkle_city.core.landmarks import MAJOR, MINOR, _pick
 from merkle_city.core.plan import build_plan, root_leaves
+from merkle_city.core.rng import Stream
 from merkle_city.core.styles import STYLES
 from merkle_city.core.validate import validate_plan
 
@@ -45,7 +46,10 @@ def test_every_city_has_a_landmark_and_every_kind_appears():
     tables = [MAJOR, MINOR] + [t for s in STYLES.values()
                                for t in (s.major_landmarks, s.minor_landmarks)]  # fmt: skip
     assert set(kinds) <= {k for table in tables for k, _ in table} | {"lighthouse"}
-    assert {k for k, _ in MAJOR} | {k for k, _ in MINOR} <= set(kinds)
+    # Every kind of every table can be drawn (the full plans above sample only some).
+    for table in filter(None, tables):
+        drawn = {_pick(Stream(sha256(bytes([k])).digest(), "t"), table) for k in range(200)}
+        assert drawn == {k for k, _ in table}
 
 
 STYLE = ("roof", "parapet", "cornice", "string_course", "windows", "trim", "awning",
@@ -94,11 +98,19 @@ def test_validator_reports_problems():
 
 
 def test_a_fallback_landmark_keeps_its_plaza_trees_out_of_the_river():
-    # One block crossed by the river, no room in the countryside: the fallback landmark
-    # stands on the wet block, and its plaza trees must stay off the banks.
-    plan = build_plan(dataset(b'\x8b\xa9\x00\xbd"\t\x95\xbb', 1))
-    assert plan["water"]["kind"] == "river"
-    assert validate_plan(plan) == []
+    # One block crossed by the river: a block landmark may stand on the wet block, and its
+    # plaza trees must stay off the banks.
+    found = 0
+    for i in range(600):
+        plan = build_plan(dataset(i.to_bytes(2, "big"), 1))
+        if plan["water"]["kind"] != "river" or not any(
+                lm["block"] is not None for lm in plan["landmarks"]):  # fmt: skip
+            continue
+        assert validate_plan(plan) == []
+        found += 1
+        if found == 5:
+            break
+    assert found
 
 
 def test_traffic_lights_keep_off_the_river_bank():

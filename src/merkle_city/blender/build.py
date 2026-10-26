@@ -163,6 +163,10 @@ ROMAN_ROADS = False
 """Earthen carriageways paved with stones down the middle, without markings."""
 BASALT = ((0.46, 0.45, 0.43), (0.54, 0.52, 0.49), (0.40, 0.39, 0.38))
 CARTS = False
+PALMS = False
+"""Poplars and blossom trees drawn as palms."""
+AIRSHIPS = False
+"""White airships in the sky (render only)."""
 TRACTORS = False
 """Vehicles drawn as tractors and pickups."""
 POLES = False
@@ -196,6 +200,29 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "solarpunk": {
+        "AIRSHIPS": True,
+        "PALMS": True,
+        "ASPHALT": (0.62, 0.74, 0.72),
+        "LINE_WHITE": (0.92, 0.94, 0.92),
+        "LINE_YELLOW": (0.92, 0.94, 0.92),
+        "SIDEWALK": (0.90, 0.90, 0.86),
+        "CURB_SIDE": (0.80, 0.84, 0.82),
+        "PAVING": (0.92, 0.90, 0.84),
+        "PAVING_JOINT": (0.70, 0.84, 0.82),
+        "PLAZA": (0.93, 0.91, 0.85),
+        "PLAZA_RING": (0.72, 0.86, 0.84),
+        "LOT_PAVING": (0.90, 0.89, 0.84),
+        "VIADUCT": (0.92, 0.93, 0.92),
+        "TRAIN_BODY": (0.95, 0.96, 0.95),
+        "TRAIN_GLOW": (0.40, 0.75, 0.80),
+        "SKYBRIDGE": (0.94, 0.95, 0.93),
+        "CURTAIN_GLASS": (0.34, 0.62, 0.66),
+        "GRASS_BY_SEASON": {"spring": (0.30, 0.66, 0.20), "summer": (0.26, 0.62, 0.18),
+                            "autumn": (0.46, 0.58, 0.20)},
+        "SKY": {"day": ((0.32, 0.66, 0.76), (0.86, 0.95, 0.94))},
+        "AMBIENT": {"day": ((0.84, 0.92, 0.92), 1.05)},
+    },
     "countryside": {
         "TRACTORS": True,
         "POLES": True,
@@ -1265,6 +1292,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("solar"):
+        solar_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
+        return
     if b.get("farm") in FARM_SHAPES:
         FARM_SHAPES[b["farm"]](bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours,
                                windows)  # fmt: skip
@@ -2327,6 +2357,9 @@ LANDMARK_SHAPES = {
     "farmstead": lambda *a: lm_farmstead(*a),
     "grain_elevator": lambda *a: lm_grain_elevator(*a), "wind_pump": lambda *a: lm_wind_pump(*a),
     "wind_turbine": lambda *a: lm_wind_turbine(*a),
+    "supertrees": lambda *a: lm_supertrees(*a), "biodome": lambda *a: lm_biodome(*a),
+    "geodesic": lambda *a: lm_geodesic(*a), "wind_tower": lambda *a: lm_wind_tower(*a),
+    "greenhouse_farm": lambda *a: lm_greenhouse_farm(*a),
 }  # fmt: skip
 
 
@@ -2508,7 +2541,9 @@ def build_blocks(plan, materials, collection) -> list:
                 add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE,
                          LOT_PAVING)  # fmt: skip
             for lot in entry["lots"]:
-                if lot["use"] == "plaza":
+                if lot["use"] == "plaza" and "pools" in lot:
+                    water_plaza(ground, ground_layer, bm, layer, lot)
+                elif lot["use"] == "plaza":
                     plaza(ground, ground_layer, bm, layer, lot, palette)
                 elif lot["use"] == "garden":
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
@@ -2588,6 +2623,9 @@ def plant_mesh(name: str, variant, season: str, materials):
     if MEDITERRANEAN and kind != "bush":
         mediterranean_tree(bm, layer, kind, trunk, crown, radius)
         return finish_mesh(name, bm, materials)
+    if PALMS and kind in ("poplar", "blossom"):
+        palm(bm, layer, trunk + crown, radius)
+        return finish_mesh(name, bm, materials)
     if CONIFERS and kind in ("poplar", "blossom"):
         kind = "conifer" if kind == "poplar" else "round"
         foliage = FOLIAGE_BY_SEASON[season][kind]
@@ -2624,6 +2662,39 @@ def mediterranean_tree(bm, layer, kind: str, trunk: float, crown: float, radius:
     else:
         add_prism(bm, layer, (0, 0), 0.0, 0.8, 0.18, 0.18, 6, TRUNK)
         add_prism(bm, layer, (0, 0), 0.6, trunk + crown * 1.5, radius * 0.5, 0.0, 7, CYPRESS)
+
+
+PALM_FROND = (0.24, 0.56, 0.18)
+PALM_TRUNK = (0.52, 0.40, 0.26)
+
+
+def palm(bm, layer, height: float, radius: float) -> None:
+    """A palm: a slim, slightly leaning trunk of rings and a crown of drooping fronds."""
+    lean = height * 0.12
+    segments = 6
+    for k in range(segments):
+        t0, t1 = k / segments, (k + 1) / segments
+        a = (lean * t0 * t0, 0.0, height * t0)
+        b = (lean * t1 * t1, 0.0, height * t1)
+        add_prism(bm, layer, (a[0], a[1]), a[2], b[2], 0.22 - 0.06 * t0, 0.22 - 0.06 * t1, 6,
+                  PALM_TRUNK if k % 2 else (0.46, 0.34, 0.22), cap=False)  # fmt: skip
+    top = (lean, 0.0, height)
+    reach = max(2.4, radius * 1.4)
+    for k in range(8):
+        ang = 2 * math.pi * k / 8
+        mid = (top[0] + math.cos(ang) * reach * 0.55, math.sin(ang) * reach * 0.55, height + 0.5)
+        tip = (top[0] + math.cos(ang) * reach, math.sin(ang) * reach, height - 0.9)
+        side = (-math.sin(ang) * 0.45, math.cos(ang) * 0.45)
+        for p0, p1 in ((top, mid), (mid, tip)):
+            sx, sy = side
+            quad = (
+                (p0[0] - sx, p0[1] - sy, p0[2]),
+                (p1[0] - sx, p1[1] - sy, p1[2]),
+                (p1[0] + sx, p1[1] + sy, p1[2]),
+                (p0[0] + sx, p0[1] + sy, p0[2]),
+            )
+            add_face(bm, layer, quad, PALM_FROND)
+            add_face(bm, layer, quad[::-1], PALM_FROND)
 
 
 def lamp_mesh(name: str, lit: bool, materials):
@@ -3250,6 +3321,371 @@ def build_moat(plan, materials, collection) -> None:
         x0, y0, x1, y1 = rect_m(rect)
         add_box(bm, layer, (x0, y0, x1, y1), GRASS - 0.5, GRASS + 0.02, STONE, WATER, GLOSS)
     new_object("moat", bm, materials, collection)
+
+
+# ------------------------------------------------------------------------- solarpunk
+
+LEAF = ((0.24, 0.58, 0.18), (0.32, 0.66, 0.22), (0.18, 0.48, 0.16), (0.40, 0.70, 0.26))
+SOLAR_WHITE = (0.94, 0.95, 0.93)
+SOLAR_GLASS = (0.34, 0.62, 0.66)
+PANEL = (0.14, 0.20, 0.34)
+JACARANDA = (0.62, 0.46, 0.86)
+
+
+def leaf(seed: int, k: int):
+    return LEAF[mix32(seed, k) % len(LEAF)]
+
+
+def shrub(bm, layer, x: float, y: float, z: float, size: float, colour) -> None:
+    add_blob(bm, layer, (x, y), z, z + size * 1.3, size, 6, colour)
+
+
+def vine(bm, layer, wall: Wall, t: float, z0: float, z1: float, colour) -> None:
+    """A strip of climbers hanging down a wall."""
+    h = 0.6 / wall.length
+    wall.quad(bm, layer, t - h, t + h, z0, z1, 0.09, colour)
+
+
+def roof_garden(bm, layer, b, rect, z: float) -> None:
+    """The roof of a green building: a garden with trees, a glass greenhouse, tilted solar
+    panels or small vertical-axis wind turbines, as its plan names."""
+    x0, y0, x1, y1 = rect
+    seed = b["lit_seed"]
+    kind = b.get("green_roof", "garden")
+    add_ring(bm, layer, (x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3), z, z + 0.9, 0.3, SOLAR_WHITE,
+             SOLAR_WHITE)  # fmt: skip
+    if kind == "garden" or kind == "turbines":
+        add_box(bm, layer, (x0 + 0.8, y0 + 0.8, x1 - 0.8, y1 - 0.8), z, z + 0.3, SOIL,
+                GRASS_BY_SEASON["summer"])  # fmt: skip
+        count = max(2, int((x1 - x0) * (y1 - y0) / 30))
+        for k in range(min(count, 10)):
+            x = x0 + 1.5 + (x1 - x0 - 3.0) * (mix32(seed, 10 + k) % 1000) / 1000
+            y = y0 + 1.5 + (y1 - y0 - 3.0) * (mix32(seed, 20 + k) % 1000) / 1000
+            shrub(bm, layer, x, y, z + 0.3, 0.8 + 0.4 * (k % 3), leaf(seed, k))
+    if kind == "greenhouse":
+        g = (x0 + 1.2, y0 + 1.2, x1 - 1.2, (y0 + y1) / 2)
+        add_box(bm, layer, g, z, z + 2.6, SOLAR_GLASS, SOLAR_GLASS)
+        add_gable(bm, layer, g, z + 2.6, 1.2, SOLAR_GLASS, SOLAR_GLASS, 0.1)
+        add_box(bm, layer, (x0 + 1.2, (y0 + y1) / 2 + 0.6, x1 - 1.2, y1 - 1.2), z, z + 0.4, SOIL,
+                LEAF[0])  # fmt: skip
+    if kind == "solar":
+        y = y0 + 1.2
+        while y < y1 - 2.0:
+            add_face(bm, layer, ((x0 + 1.0, y, z + 0.4), (x1 - 1.0, y, z + 0.4),
+                                 (x1 - 1.0, y + 1.6, z + 1.4), (x0 + 1.0, y + 1.6, z + 1.4)),
+                     PANEL)  # fmt: skip
+            y += 2.4
+    if kind == "turbines":
+        for k in range(2):
+            x = x0 + (x1 - x0) * (0.3 + 0.4 * k)
+            y = (y0 + y1) / 2
+            add_prism(bm, layer, (x, y), z + 0.3, z + 4.0, 0.08, 0.08, 6, STEEL)
+            add_prism(bm, layer, (x, y), z + 2.5, z + 4.5, 0.7, 0.7, 6, SOLAR_WHITE, cap=False)
+
+
+def green_tower(bm, layer, b, rect, base, colours, windows) -> None:
+    """A solarpunk tower of the shape its plan names: a vertical forest of staggered
+    planted balconies, glass rings wrapped in hedges, stacked glass pebbles, waving
+    terraces, or white modules with trees growing out of them."""
+    kind = b["solar"]
+    x0, y0, x1, y1 = rect
+    centre, half = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0) / 2
+    floors, floor_h = b["floors"], b["floor_height"] * MM
+    seed = b["lit_seed"]
+    top = base + floors * floor_h
+    glass = SOLAR_GLASS
+    if kind == "forest":
+        core = (x0 + 1.5, y0 + 1.5, x1 - 1.5, y1 - 1.5)
+        add_box(bm, layer, core, base, top, (0.66, 0.68, 0.68), SOLAR_WHITE)
+        for f in range(1, floors):
+            z = base + f * floor_h
+            for k, w in enumerate(walls(core)):
+                t0 = 0.05 + 0.45 * ((f + k) % 2)
+                add_box(bm, layer, w.slab(t0, t0 + 0.5, 0.0, 2.4), z - 0.35, z, SOLAR_WHITE,
+                        SOLAR_WHITE)  # fmt: skip
+                for j, t in enumerate((t0 + 0.12, t0 + 0.38)):
+                    x, y, _ = w.point(t, 0, 1.4)
+                    shrub(
+                        bm, layer, x, y, z, 0.8 + 0.3 * ((f + j) % 3), leaf(seed, f * 8 + k * 2 + j)
+                    )
+        roof_garden(bm, layer, b, core, top)
+        return
+    if kind == "rings":
+        z = base
+        f = 0
+        while f < floors:
+            z0, z1 = base + f * floor_h, base + (f + 1) * floor_h
+            add_prism(bm, layer, centre, z0, z1, half * 0.8, half * 0.8, 16, glass, cap=False)
+            add_prism(bm, layer, centre, z1 - 0.2, z1, half * 0.92, half * 0.92, 20, SOLAR_WHITE)
+            add_prism(bm, layer, centre, z1, z1 + 0.6, half * 0.9, half * 0.88, 20,
+                      leaf(seed, f), cap=False)  # fmt: skip
+            f += 1
+        add_prism(bm, layer, centre, top, top + 0.3, half * 0.85, half * 0.85, 20, SOLAR_WHITE)
+        shrub(bm, layer, centre[0], centre[1], top + 0.3, half * 0.45, leaf(seed, 99))
+        return
+    if kind == "pebbles":
+        z = base
+        k = 0
+        while z < top:
+            r = half * (0.75 + 0.2 * ((mix32(seed, k) % 100) / 100))
+            dx = half * 0.15 * ((mix32(seed, k + 50) % 3) - 1)
+            dy = half * 0.15 * ((mix32(seed, k + 70) % 3) - 1)
+            c = (centre[0] + dx, centre[1] + dy)
+            h = floor_h * 2
+            add_prism(bm, layer, c, z, z + h * 0.45, r * 0.8, r, 14, glass, cap=False)
+            add_prism(bm, layer, c, z + h * 0.45, z + h * 0.55, r + 0.15, r + 0.15, 14, SOLAR_WHITE)
+            add_prism(bm, layer, c, z + h * 0.55, z + h, r, r * 0.8, 14, glass)
+            add_prism(bm, layer, c, z + h, z + h + 0.3, r * 0.78, r * 0.7, 14, leaf(seed, k))
+            for j in range(3):
+                a = 2 * math.pi * j / 3 + k
+                shrub(bm, layer, c[0] + r * 0.5 * math.cos(a), c[1] + r * 0.5 * math.sin(a),
+                      z + h + 0.3, 0.9, leaf(seed, k * 3 + j))  # fmt: skip
+            z += h
+            k += 1
+        return
+    if kind == "waves":
+        for f in range(floors):
+            z0 = base + f * floor_h
+            r = half * (0.78 + 0.12 * math.sin(f * 0.6 + seed % 7))
+            add_prism(bm, layer, centre, z0, z0 + floor_h, r * 0.85, r * 0.85, 18, glass, cap=False)
+            add_prism(bm, layer, centre, z0 + floor_h - 0.25, z0 + floor_h, r, r, 18, SOLAR_WHITE)
+            if f % 2 == 1:
+                add_prism(bm, layer, centre, z0 + floor_h, z0 + floor_h + 0.7, r * 0.98, r * 0.9,
+                          18, leaf(seed, f), cap=False)  # fmt: skip
+        crown = half * 0.6
+        roof_rect = (centre[0] - crown, centre[1] - crown, centre[0] + crown, centre[1] + crown)
+        roof_garden(bm, layer, b, roof_rect, top)
+        return
+    # modules: white panels with dark bands, trees growing out of cut-outs.
+    add_box(bm, layer, rect, base, top, SOLAR_WHITE, SOLAR_WHITE)
+    for f in range(1, floors, 3):
+        add_ring(bm, layer, rect, base + f * floor_h, base + f * floor_h + 0.4, 0.05,
+                 (0.30, 0.32, 0.34), (0.30, 0.32, 0.34))  # fmt: skip
+    for w in walls(rect):
+        for f in range(0, floors, 2):
+            z = base + f * floor_h + 1.0
+            w.quad(bm, layer, 0.15, 0.85, z, z + floor_h * 0.5, 0.04, glass)
+        for k in range(3):
+            if mix32(seed, k + len(w.name)) % 2:
+                continue
+            z = base + (floors * (k + 1) // 4) * floor_h
+            x, y, _ = w.point(0.3 + 0.2 * k, 0, 1.2)
+            add_box(bm, layer, w.slab(0.2 + 0.2 * k, 0.4 + 0.2 * k, 0.0, 2.4), z - 0.3, z,
+                    SOLAR_WHITE, SOLAR_WHITE)  # fmt: skip
+            shrub(bm, layer, x, y, z, 1.4, leaf(seed, k + 30))
+    roof_garden(bm, layer, b, rect, top)
+
+
+def condo(bm, layer, b, rect, base, colours, windows) -> None:
+    """A low condominium: bands of windows between white slabs with planters along them,
+    climbers down some walls, and its roof garden, greenhouse or solar panels."""
+    floors, floor_h = b["floors"], b["floor_height"] * MM
+    top = base + floors * floor_h
+    seed = b["lit_seed"]
+    add_box(bm, layer, rect, base, top, colours["wall"], SOLAR_WHITE)
+    for f in range(floors):
+        z = base + f * floor_h
+        for w in walls(rect):
+            lit = windows.next_is_lit()
+            w.quad(bm, layer, 0.06, 0.94, z + 0.9, z + floor_h - 0.5, 0.04,
+                   LIT_WINDOW if lit else SOLAR_GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+        if f:
+            add_ring(bm, layer, rect, z - 0.2, z + 0.1, 0.6, SOLAR_WHITE, SOLAR_WHITE)
+            add_ring(bm, layer, (rect[0] - 0.3, rect[1] - 0.3, rect[2] + 0.3, rect[3] + 0.3),
+                     z + 0.1, z + 0.5, 0.25, leaf(seed, f), leaf(seed, f))  # fmt: skip
+    if b.get("vines"):
+        for k, w in enumerate(walls(rect)):
+            for i in range(max(1, int(w.length / 6))):
+                if mix32(seed, 40 + k * 10 + i) % 2:
+                    continue
+                t = (i + 0.5) / max(1, int(w.length / 6))
+                drop = floor_h * (1 + mix32(seed, 60 + i) % max(1, floors - 1))
+                vine(bm, layer, w, t, top - drop, top, leaf(seed, i))
+    roof_garden(bm, layer, b, rect, top)
+
+
+def solar_building(bm, layer, b, rect, base, colours, windows) -> None:
+    if b["solar"] == "condo":
+        condo(bm, layer, b, rect, base, colours, windows)
+    else:
+        green_tower(bm, layer, b, rect, base, colours, windows)
+    building_water(bm, layer, b, rect, base)
+
+
+FALL = (0.55, 0.80, 0.92)
+FOAM_WHITE = (0.90, 0.96, 0.98)
+
+
+def building_water(bm, layer, b, rect, base: float) -> None:
+    """A waterfall down a building's longest street wall into a basin at its foot, or a
+    pool set into its roof, as its plan names."""
+    kind = b.get("water", "none")
+    if kind == "none":
+        return
+    top = base + b["tiers"][0]["z"][1] * MM
+    x0, y0, x1, y1 = rect
+    if kind == "pool":
+        if b["solar"] in ("rings", "waves", "pebbles"):
+            return
+        w, d = x1 - x0, y1 - y0
+        pool = (x0 + w * 0.25, y0 + d * 0.55, x1 - w * 0.25, y1 - d * 0.12)
+        add_box(bm, layer, (pool[0] - 0.4, pool[1] - 0.4, pool[2] + 0.4, pool[3] + 0.4), top,
+                top + 0.55, SOLAR_WHITE, SOLAR_WHITE)  # fmt: skip
+        add_box(bm, layer, pool, top + 0.5, top + 0.58, WATER, WATER, GLOSS)
+        return
+    front = b["fronts"][0] if b["fronts"] else "s"
+    wall = next(w for w in walls(rect) if w.name == front)
+    t0, t1 = 0.4, 0.4 + min(0.25, 3.0 / wall.length)
+    wall.quad(bm, layer, t0, t1, base + 1.0, top - 0.3, 0.25, FALL, GLOSS)
+    z = base + 1.0
+    while z < top - 1.0:
+        wall.quad(bm, layer, t0, t1, z, z + 0.15, 0.28, FOAM_WHITE)
+        z += 3.7
+    basin = wall.slab(t0 - 0.05, t1 + 0.05, 0.2, 2.6)
+    add_box(bm, layer, basin, base, base + 0.6, SOLAR_WHITE, SOLAR_WHITE)
+    inner = wall.slab(t0, t1, 0.4, 2.4)
+    add_box(bm, layer, inner, base + 0.55, base + 0.62, WATER, WATER, GLOSS)
+
+
+def water_plaza(ground, ground_layer, bm, layer, lot) -> None:
+    """A paved plaza with round pools set in white rims, a raised round bed of jacaranda
+    at each pool's side and curved benches."""
+    add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, CURB + 0.05, PLAZA_RING,
+             PLAZA)  # fmt: skip
+    z = CURB + 0.05
+    for k, (x, y, r) in enumerate(lot["pools"]):
+        c = (x * MM, y * MM)
+        rr = r * MM
+        add_prism(bm, layer, c, z, z + 0.45, rr + 0.4, rr + 0.4, 24, SOLAR_WHITE)
+        add_prism(bm, layer, c, z, z + 0.4, rr, rr, 24, WATER, GLOSS)
+        bed = (c[0] + rr * 0.8, c[1] - rr * 0.8)
+        add_prism(bm, layer, bed, z, z + 0.6, 1.6, 1.6, 12, SOLAR_WHITE)
+        add_prism(bm, layer, bed, z + 0.6, z + 2.6, 0.18, 0.14, 6, TRUNK)
+        add_blob(bm, layer, bed, z + 2.2, z + 4.4, 2.0, 7, JACARANDA if k % 2 == 0 else LEAF[1])
+    if not lot["pools"]:
+        x, y = (v * MM for v in lot["feature"]["point"])
+        add_prism(bm, layer, (x, y), z, z + 0.45, 3.0, 3.0, 24, SOLAR_WHITE)
+        add_prism(bm, layer, (x, y), z, z + 0.4, 2.6, 2.6, 24, WATER, GLOSS)
+
+
+def lm_supertrees(bm, layer, c, h, p, lit):
+    """A grove of supertrees: steel trunks wrapped in climbers, each crowned by an open
+    lattice canopy, two of them joined by a yellow skywalk."""
+    cx, cy = c
+    spots = ((0.0, 0.0, 1.0), (-11.0, 6.0, 0.75), (10.0, 7.0, 0.8), (-6.0, -10.0, 0.65),
+             (8.0, -9.0, 0.7))  # fmt: skip
+    trunk = (0.55, 0.18, 0.32)
+    for dx, dy, s in spots:
+        x, y = cx + dx, cy + dy
+        top = GRASS + h * s
+        add_prism(bm, layer, (x, y), GRASS, GRASS + 0.4, 3.2 * s, 3.2 * s, 16, SOLAR_WHITE)
+        add_prism(bm, layer, (x, y), GRASS + 0.4, top * 0.98, 1.4 * s, 1.0 * s, 10, LEAF[2])
+        add_prism(bm, layer, (x, y), top * 0.7, top, 1.0 * s, 5.5 * s, 12, trunk, cap=False)
+        for j in range(16):
+            a = 2 * math.pi * j / 16
+            add_beam(bm, layer, (x, y, top - 1.5), (x + 6.5 * s * math.cos(a),
+                                                     y + 6.5 * s * math.sin(a), top + 0.6),
+                     0.12, trunk)  # fmt: skip
+        if lit:
+            add_prism(bm, layer, (x, y), top - 0.3, top, 5.0 * s, 5.0 * s, 16, (0.95, 0.55, 0.85),
+                      EMISSIVE)  # fmt: skip
+    a, b = spots[0], spots[1]
+    za = GRASS + h * 0.55
+    add_beam(bm, layer, (cx + a[0], cy + a[1], za), (cx + b[0], cy + b[1], za), 1.2,
+             (0.95, 0.75, 0.10))  # fmt: skip
+
+
+def lm_biodome(bm, layer, c, h, p, lit):
+    """A glass biodome: a long shell of white ribs over glass, a garden inside."""
+    cx, cy = c
+    ribs = 9
+    length, width = 30.0, 18.0
+    prev = None
+    for k in range(ribs + 1):
+        x = cx - length / 2 + length * k / ribs
+        s = math.sin(math.pi * (0.15 + 0.7 * k / ribs))
+        angles = [math.pi * j / 10 for j in range(11)]
+        arc = [(x, cy + width / 2 * math.cos(a), GRASS + h * s * math.sin(a)) for a in angles]
+        for a, b in zip(arc, arc[1:], strict=False):
+            add_beam(bm, layer, a, b, 0.35, SOLAR_WHITE)
+        if prev:
+            for j in range(10):
+                add_face(bm, layer, (prev[j], arc[j], arc[j + 1], prev[j + 1]), SOLAR_GLASS)
+        prev = arc
+    for k in range(6):
+        x = cx - 10.0 + 4.0 * k
+        add_blob(bm, layer, (x, cy + (k % 2) * 3 - 1.5), GRASS, GRASS + 5.0, 2.2, 7, LEAF[k % 4])
+
+
+def lm_geodesic(bm, layer, c, h, p, lit):
+    """A geodesic glass dome on a planted base."""
+    r = 12.0
+    add_prism(bm, layer, c, GRASS, GRASS + 1.0, r + 1.5, r + 1.5, 20, SOLAR_WHITE)
+    steps = 5
+    for k in range(steps):
+        a0, a1 = math.pi / 2 * k / steps, math.pi / 2 * (k + 1) / steps
+        add_prism(bm, layer, c, GRASS + 1.0 + h * math.sin(a0), GRASS + 1.0 + h * math.sin(a1),
+                  r * math.cos(a0), r * math.cos(a1), 12, SOLAR_GLASS,
+                  cap=k == steps - 1)  # fmt: skip
+        z = GRASS + 1.0 + h * math.sin(a1)
+        add_prism(bm, layer, c, z - 0.1, z + 0.1, r * math.cos(a1) + 0.1, r * math.cos(a1) + 0.1,
+                  12, SOLAR_WHITE, cap=False)  # fmt: skip
+    for k in range(5):
+        a = 2 * math.pi * k / 5
+        add_blob(bm, layer, (c[0] + 6 * math.cos(a), c[1] + 6 * math.sin(a)), GRASS + 1.0,
+                 GRASS + 6.0, 2.0, 7, LEAF[k % 4])  # fmt: skip
+
+
+def lm_wind_tower(bm, layer, c, h, p, lit):
+    """A tall white wind tower: a vertical-axis turbine of twisted blades on a slim mast,
+    over a planted base."""
+    add_prism(bm, layer, c, GRASS, GRASS + 2.0, 5.0, 4.0, 12, SOLAR_WHITE)
+    add_prism(bm, layer, c, GRASS + 2.0, GRASS + h, 1.0, 0.6, 10, SOLAR_WHITE)
+    r = 3.5
+    for k in range(3):
+        for j in range(8):
+            a0 = 2 * math.pi * k / 3 + j * 0.12
+            a1 = a0 + 0.12
+            z0 = GRASS + h * 0.45 + j * h * 0.06
+            add_beam(bm, layer, (c[0] + r * math.cos(a0), c[1] + r * math.sin(a0), z0),
+                     (c[0] + r * math.cos(a1), c[1] + r * math.sin(a1), z0 + h * 0.06), 0.4,
+                     SOLAR_WHITE)  # fmt: skip
+    add_blob(bm, layer, c, GRASS + 2.0, GRASS + 4.5, 4.5, 8, LEAF[1])
+
+
+def lm_greenhouse_farm(bm, layer, c, h, p, lit):
+    """Rows of glass greenhouses among vegetable beds."""
+    cx, cy = c
+    for k in range(3):
+        g = (cx - 8.0, cy - 7.0 + k * 5.0, cx + 8.0, cy - 4.0 + k * 5.0)
+        add_box(bm, layer, g, GRASS, GRASS + h * 0.55, SOLAR_GLASS, SOLAR_GLASS)
+        add_gable(bm, layer, g, GRASS + h * 0.55, h * 0.45, SOLAR_GLASS, SOLAR_GLASS, 0.1)
+
+
+def airships(plan, framing) -> None:
+    """One or two white airships over the city. Render only, from the root through Dice."""
+    dice = Dice(int(plan["root"][32:40], 16))
+    camera = bpy.context.scene.camera.matrix_world
+    scale = framing.scale
+    bm, layer = new_bmesh()
+    for _ in range(1 + int(dice.unit() * 2)):
+        u, v = dice.between(0.15, 0.85), dice.between(0.72, 0.88)
+        centre = camera @ Vector(((u - 0.5) * scale, (v - 0.5) * scale * ASPECT,
+                                  -(framing.focus - 0.1 * scale)))  # fmt: skip
+        length = scale * 0.06
+        x, y, z = centre
+        for s in range(8):
+            t0, t1 = s / 8, (s + 1) / 8
+            r0 = length * 0.16 * math.sin(math.pi * max(0.08, t0))
+            r1 = length * 0.16 * math.sin(math.pi * min(0.92, t1))
+            a, b = x - length / 2 + length * t0, x - length / 2 + length * t1
+            add_tube(bm, layer, (a, y, z), (b, y, z), max(r0, r1), SOLAR_WHITE, 10)
+        add_box(bm, layer, (x - length * 0.1, y - length * 0.04, x + length * 0.1,
+                            y + length * 0.04), z - length * 0.2, z - length * 0.13, SOLAR_GLASS,
+                SOLAR_WHITE)  # fmt: skip
+    sky = bpy.data.collections.new("airships")
+    bpy.context.scene.collection.children.link(sky)
+    new_object("airships", bm, (vertex_colour_material("city_airships"),), sky)
 
 
 # ------------------------------------------------------------------------------ farm
@@ -6240,6 +6676,8 @@ def main(argv: list[str]) -> None:
         add_holograms(plan, collection)
         add_corporate(plan, collection)
     add_steam(plan)
+    if AIRSHIPS:
+        airships(plan, framing)
     if rain:
         add_rain(plan, framing)
     if args.highlight is not None:

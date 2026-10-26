@@ -12,51 +12,55 @@ def leaves(count: int, start: int = 0) -> list[bytes]:
 
 # Regression goldens: a change here means every city changes. Update them only
 # together with a bump of ALGORITHM (or PLAN_VERSION for schema changes).
-# (count, first leaf index) -> plan hash. Nine leaves give contemporary cities from 1 (a
-# warped seafront), 3 (a three-bend river), 7 (an inland radial), 16 (a lake on the grid),
-# 62 (a canal) and 51 (inland, organic); cyberpunk ones from 4 (an organic seafront), 15 (a
-# river in the rain) and 26 (an inland grid in the rain); metropolises from 0 (inland,
-# warped), 8 (an inland diagonal), 10 (a radial river), 28 (a diagonal lake), 31 (a canal)
-# and 32 (a diagonal seafront); Roman towns from 5 (a river on the grid), 11 (a lake), 22 (a
-# warped seafront) and 35 (an inland radial); medieval towns from 6 (a lake), 25 (a radial
-# river), 38 (a warped river), 44 (a seafront) and 54 (inland); and farming towns from 2 (a
-# lake), 13 (a river on the grid), 23 (a seafront) and 58 (inland).
+# (count, first leaf index) -> plan hash. Nine leaves give contemporary cities from 0 (a
+# radial seafront), 33 (inland, warped), 40 (an inland grid), 41 (a lake), 62 (a canal) and
+# 24 (an organic seafront); cyberpunk ones from 5 (inland), 18 (a river in the rain), 28 (a
+# diagonal seafront) and 17 (a canal); metropolises from 1 (a diagonal lake), 19 (a
+# three-bend river), 45 (a canal), 77 (a seafront) and 47 (inland); Roman towns from 15 (a
+# river), 31 (a lake), 8 (a seafront) and 13 (inland); medieval towns from 29 (inland), 21
+# (a warped river), 34 (a seafront) and 61 (a radial river); farming towns from 3 (a
+# three-bend river), 16 (a seafront), 25 (inland) and 72 (a river); and solarpunk cities
+# from 6 (a lake), 14 (a seafront), 20 (a dense lake), 32 (a dense river) and 11 (inland).
 GOLDEN_PLAN_HASHES = {
-    (1, 0): "cbb3cd0ae29e4c756a1dd32ab123a2ff91f4eb55a56530c5c9265c650275b3dd",
-    (9, 0): "02cc9b6611edfb0c79bbaacac440d71fc902ab80a779d75d6f39fa4f52325ad8",
-    (9, 1): "83358387359d0a92c5a20dfe4da528e53ab91cc5e657b690c8bf20c96f453b3e",
-    (9, 2): "03c88906376d7382f40e4f87f7d543536fc52cb29473ed6cd915df996fe8c6a5",
-    (9, 3): "2f6f8078f0c84813259d8eb7c8163aaf4eb2a2218acd4d530d1b93a09842b323",
-    (9, 4): "aaadc47816564f8a068704199e7b359c87dff5b66d6d92fb9ec7bd7310840802",
-    (9, 5): "285b672aecd5f8e5a8ec06a4faca8d7705997e7d338f222cca14fb07671aada5",
-    (9, 6): "cd39c0b46670a0601160e84f6d561634b0abcfb13268ad545303c84cee94ee0c",
-    (9, 7): "4dfd53a56ffa387426bd923f7196d40f73975273113aea9db6b6ac05816012e5",
-    (9, 8): "2c0d212a6fc66aebccafc33b03578e4e21894a2f4504ae56aa2e9ff6afe89951",
-    (9, 10): "820266692791b7c37f0dc90cb96e5878e6f18d2acf8a2d71bb46915652eb3fc3",
-    (9, 11): "14e4b085bd857baa4716036af7a8bb3500926718e5677a9889269a2645b81edc",
-    (9, 13): "7450a09dc0611fb65e7589ef682eaa06811e4bb238dc608d3bbdc702e9d9d180",
-    (9, 15): "6b51d87db1efffb632f44422c7f14eb6f9e8447fb1772a404469de0377c95069",
-    (9, 16): "46081d43c1a3e98ef802facbfb1f2556cae5ec085ecfd19f36f683d5d63f1f92",
-    (9, 22): "833a6dea528b0293e474e3f281a0e1f5c1e4c8f900c7e0c032ff52ae40d3f66a",
-    (9, 23): "f3c1877e74e9bc5cb336c5cd80c650b3308c6d1040df9335f2c8c95813484898",
-    (9, 25): "638c5bba2b4b7d90e1944a08377a029b6d1171f35f867591aa60d51bb5a1dcba",
-    (9, 26): "cec7bee697f5613e1a90c83cfbfd341739274b9c04c1944cfa7f4e202caf31ee",
-    (9, 28): "35df6927dd0b45c15ae8c548b946b00e1ff44b935d3446427cc03f22ba04d4f0",
-    (9, 31): "cf023881882ff2b274a0484ae67140079cf3343f0625177aa3df64f76630e662",
-    (9, 32): "e91f42a365e433212ed808ba56f42f31584602e8a19eca9230da252b619b5863",
-    (9, 35): "27aebdbb98332bb4359f2927ef2b3929e19b45c7ce7142f5fb2f6704624b484a",
-    (9, 38): "c1074f318ab19445a3177e0b9d9187251875585dec2a1706f799d49acc7e3401",
-    (9, 44): "4965b0221c24e1c67932782ce084f1586afef321cac4414ddd0e266db36c7155",
-    (9, 51): "bf0c34fa76cac1dd338025ecd8536161b8a1f5862260cb09485b7a78b8b49505",
-    (9, 54): "9ee17b1303a682f781c2152ea4effea1617ab970ccd697b2cfff850e07c83ddb",
-    (9, 58): "76e09622f66aa2eef20fcd6277a6d77fe56e874a871f912a032f3af4ba2de53e",
-    (9, 62): "90417cde20a9760514f493c0976580f59afaff5d59146a4b671e3a7503ffb205",
+    (1, 0): "c45dea7c717bf070562b400873a270d48a8e0eefc027bc8c47ecd534827b5603",
+    (9, 0): "155c185afd64bffa439f802819e04a1614ef70dc0a3a0447238eb1b17c319f48",
+    (9, 1): "d5c47c47f3e88d8efa3c164a13f6c4cc1dc01f012b1f0f3d2767b14732161903",
+    (9, 3): "5bdbf9b84956f5ce9abe5c6573ca0d3b3f88dd1aa178576f2a1c25663051d036",
+    (9, 5): "9da110e9220c9c0c322be9ff035c80ed9bd2779d3822eb2889c6f8511095b064",
+    (9, 6): "351f753f7cf49f1813b60c2e071d66b1869853d83c2eae08682e994ce739a7bf",
+    (9, 8): "ef3b2243b63a15e6f9c83ebca64b7a66763812c2f3b015e1bd7cae65477aa2b5",
+    (9, 11): "5be8c3c276f5c47c3f3d096aeaf3972240ff2a9669ead4a9ab1a2bb13d507b83",
+    (9, 13): "7e3a8ebe7b6d73d4711a9bf02d6a364f27757268af187ff37c89ededbddcec27",
+    (9, 14): "acf49dcb9bb95dc89e08fbecf0b7cfa969253cbf9029a7f7c39e75bdfd5f6a1b",
+    (9, 15): "fc8fbdc2e1e10613a5977b4b9985219f7859bd1bd8976cb725bd9d2cd10d734c",
+    (9, 16): "5518d18db7b85d1fa6bb10289fa56bd484906c1f351cfb5500e41593c84b9ebb",
+    (9, 17): "5068ed39b6cb9edfd210b420a0e98035b98c74ba0d016871d65813844fad2ccf",
+    (9, 18): "b466dba7aad7646123bed6b099506e509bce3b7d20585f9191a9d49ad71e2a20",
+    (9, 19): "daae79dc4e96d3c2796ead74e0bf8d2677c2dd36041b83d4e0bfc9663015e0de",
+    (9, 20): "277fba089ac993cf9cb525a1bdc21ab0fe5b88530422634fbef81f584ffdc518",
+    (9, 21): "e9b872f5b152b85e77496e8b7cf3666f68dc255436caeecb2b2cd85b1f85398a",
+    (9, 24): "0985ba956ae8d8581540205a8db7dba0f0ae09f86ff73b3b2f81a8c602aa106c",
+    (9, 25): "6ac859336e453cffbac7115a1e143a12fecb2492f27bf48f62618dc9f4012d5a",
+    (9, 28): "69bc739255600caec3b8741c1211e60f2bf5484f7c3d08b8b3b3ac95cb67b318",
+    (9, 29): "d4f607cf705939bfdbfc9aa35963b2f730e3cc55262f68aa71bfb2c86b0f88cc",
+    (9, 31): "4024591f79123f56040e2dd3c23a330b6a5d39450a9a437c6fe8210f787006d4",
+    (9, 32): "76cd4dd3ab56ff4eb0da262cf8892a7c46f506595f59ab2195bf4e7511ad1157",
+    (9, 33): "9f408ebc3ffe26474f7d8736534551f6278d999787ad0bc72715e60548995704",
+    (9, 34): "f0f5a03aef87c515fa630ca309b9dea637fa4af6ae839ec2be71355741b5dd94",
+    (9, 40): "c1e6e7ee7b1da7f7e8b212a4673afd144b63b1b2e784adbde8b8c577b502d490",
+    (9, 41): "d099f8ea08e18b1cac59807aa52d9795038c1dc4c71c380fa62b1f189328465c",
+    (9, 45): "90fa2adfe5885b3dd310cbfc2bf360ed23cfda38e72ee82e269ec7f4f3593542",
+    (9, 47): "d5b843ed36ae53a43297d3ad9aa674428557b9074557d55a33f85a49b9939ab2",
+    (9, 61): "b25ed9bb955ed42818b77655240ede5bf6dc5474f109143c772895ad01dee4f0",
+    (9, 62): "fd60073767c2d5f6d924e0bf4475f7d0e82f6770def42533096511c272c4b942",
+    (9, 72): "e9ba95fe4187a89126dc5e1ee8c741b0dec04e5943d40d1469ebe687c438fcd5",
+    (9, 77): "db7db905241e90277249717c56b9d883137fae6fcd46976fa07a04ef7be58b12",
 }
 
 
 @pytest.mark.parametrize(("count", "start"), sorted(GOLDEN_PLAN_HASHES))
 def test_golden_plan_hashes(count, start):
-    assert (PLAN_VERSION, ALGORITHM) == (27, "planner/27")
+    assert (PLAN_VERSION, ALGORITHM) == (28, "planner/28")
     assert plan_hash(build_plan(leaves(count, start))) == GOLDEN_PLAN_HASHES[(count, start)]
 
 
@@ -80,7 +84,7 @@ def test_site_is_a_square_that_shows_the_water():
     assert canal["water"]["kind"] == "canal" and canal["site"]["water"]
     assert any(s["kind"] == "canal" for s in canal["streets"])
     assert any(x["bridge"] for x in canal["intersections"])
-    sea = build_plan(leaves(9, 1))
+    sea = build_plan(leaves(9, 0))
     assert sea["water"]["kind"] == "sea" and sea["site"]["water"] and sea["site"]["promenade"]
     river = build_plan(leaves(9, 3))
     assert river["water"]["kind"] == "river" and river["water"]["river"]["bends"] == 3

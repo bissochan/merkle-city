@@ -61,6 +61,7 @@ from merkle_city.core.rng import Stream
 from merkle_city.core.rome import dress_rome, plan_aqueduct, plan_tombs, plan_walls
 from merkle_city.core.sewers import plan_sewers
 from merkle_city.core.slums import favela_blocks, mark_megablocks, ring_favelas
+from merkle_city.core.solar import dress_solar
 from merkle_city.core.streets import PROFILES, plan_streets
 from merkle_city.core.styles import STYLES
 from merkle_city.core.traits import city_traits
@@ -73,11 +74,13 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 27
+PLAN_VERSION = 28
 """Schema of the JSON document."""
-ALGORITHM = "planner/27"
+ALGORITHM = "planner/28"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
+DENSE_CHANCE = (1, 2)
+DENSE_PARKS = (1, 30)
 SITE_BORDER_MM = 30_000
 """Countryside around the outer streets on the diorama slab."""
 SEA_VIEW_MM = 30_000
@@ -410,6 +413,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         benches += [b for b in dressing_benches if dry(b)]
 
     building_scale = min(MAX_SCALE, scale + style.scale_bonus)
+    # Half the solarpunk cities are dense: towers and taller condominiums nearly everywhere.
+    dense = style.solar and Stream(root, "solar-density").chance(*DENSE_CHANCE)
     entries = []
     for block in city:
         is_landmark = major is not None and block.index == major["block"]
@@ -422,7 +427,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             building_scale,
             None if square[block.cell] else network.faces[block.cell],
             traits["layout"],
-            style.parks,
+            DENSE_PARKS if dense else style.parks,
         )
         entries.append(entry)
         plants += block_plants
@@ -435,17 +440,19 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
         dress_metropolis(entries, root, len(catalogue()["paints"]))
-    if style.rome or style.medieval or style.farm:
+    if style.solar:
+        dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense)
+    if style.rome or style.medieval or style.farm or style.solar:
         if style.rome:
             dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
         elif style.medieval:
             dress_medieval(entries, root, len(traits["palette"]["walls"]), water.river)
-        else:
+        elif style.farm:
             dress_farm(entries, root, len(traits["palette"]["walls"]))
         # Buildings now fill their lots: no tree stays where a house stands.
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
                   for lot in e["lots"] if lot["use"] == "build"
-                  and any(lot["building"].get(k) for k in ("roman", "medieval", "farm"))
+                  and any(lot["building"].get(k) for k in ("roman", "medieval", "farm", "solar"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
@@ -501,6 +508,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         for key in ("traffic_lights", "bus_stops", "hydrants", "kiosks", "bicycles"):
             furniture[key] = []
         vehicles = vehicles[::3]
+    vehicles = vehicles[:: style.vehicle_every]
     # Hills in the countryside, flat wherever something stands or water flows.
     flat = taken + [tuple(r) for r in site["water"] + site["promenade"]] + piers
     flat = [r for r in flat if r not in [tuple(w) for w in farmland["woods"]]]
@@ -554,6 +562,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         "landmarks": landmarks,
         "holograms": holograms,
         "favelas": shanties,
+        "dense": dense,
         "walls": walls,
         "moat": moat,
         "aqueduct": aqueduct,

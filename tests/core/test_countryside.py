@@ -37,8 +37,10 @@ def test_countryside_features_appear():
 
 def test_civic_buildings_and_skyscrapers_appear():
     kinds: Counter = Counter()
-    for i in range(80):
+    for i in range(400):
         plan = build_plan(dataset(i.to_bytes(2, "big"), 9 * 32))
+        if plan["traits"]["style"] != "contemporary":
+            continue  # other styles turn their buildings into their own
         for block in plan["blocks"]:
             civic = [lot for lot in block["lots"] if lot.get("building", {}).get("type")
                      in dict(CIVIC)]  # fmt: skip
