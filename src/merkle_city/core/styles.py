@@ -52,6 +52,10 @@ class Style:
     """Medieval buildings (core/medieval.py)."""
     rome: bool = False
     """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    asian: bool = False
+    """Asian buildings, karst pillars and cliff houses (core/asian.py)."""
+    mountains: bool = False
+    """Steep mountains round the valley instead of soft hills (core/relief.py)."""
     ruins: bool = False
     """An overgrown ruined city (core/ruins.py): no traffic, no street lights."""
     widen_water: int = 100
@@ -299,9 +303,38 @@ RUINS = Style(
 """An ancient city overgrown by nature: broken colonnades, walls and arches among sand,
 grass, palms and wide water."""
 
+ASIAN = Style(
+    time_of_day=(("day", 50), ("sunset", 20), ("dawn", 15), ("night", 15)),
+    season=(("spring", 40), ("autumn", 30), ("summer", 20), ("winter", 10)),
+    fog=(1, 3),
+    architecture=(("classic", 1),),
+    palettes=(("asian", 1),),
+    terrain=(("river", 40), ("lake", 35), ("seafront", 15), ("inland", 10)),
+    layouts=(("grid", 35), ("organic", 30), ("warped", 20), ("radial", 15)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    modern=False,
+    parks=(1, 8),
+    walls=True,
+    walls_chance=(1, 2),
+    walls_min_blocks=6,
+    asian=True,
+    mountains=True,
+    farmland_counts={"woods": (2, 3), "fields": (3, 5), "orchards": (1, 2), "pastures": (0, 0)},
+    forest=True,
+    minor_count=(2, 3),
+    major_landmarks=(("pagoda", 30), ("tenshu", 25), ("sect_hall", 25), ("lake_pavilion", 20)),
+    always_major=True,
+    minor_landmarks=(("hanging_temple", 30), ("peak_pavilion", 25), ("waterfall_shrine", 25),
+                     ("paifang", 20)),
+)  # fmt: skip
+"""A town of Japan, China and the murim in a valley among steep mountains and karst
+pillars: curved tiled roofs, pagodas, temples, training yards, cherry trees and paddies."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
                             "metropolis": METROPOLIS, "rome": ROME, "medieval": MEDIEVAL,
                             "countryside": COUNTRYSIDE, "solarpunk": SOLARPUNK,
-                            "futuristic": FUTURISTIC, "ruins": RUINS}  # fmt: skip
+                            "futuristic": FUTURISTIC, "ruins": RUINS,
+                            "asian": ASIAN}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

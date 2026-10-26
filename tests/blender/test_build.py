@@ -44,9 +44,9 @@ def build_twice(blender, tmp_path, leaf_count: int, start: int = 0):
     return plan, outputs
 
 
-@pytest.mark.parametrize(("start", "kind"), [(62, "canal"), (19, "river"), (16, "lake")])
+@pytest.mark.parametrize(("start", "kind"), [(118, "canal"), (74, "river"), (44, "lake")])
 def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, kind):
-    # Nine leaves from 62: a canal city; from 19: a river, and from 16 a lake,
+    # Nine leaves from 118: a canal city; from 74: a river, and from 44 a lake,
     # carved out of the ground with a boolean, which must stay bit-identical too.
     plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=start)
     assert plan["water"]["kind"] == kind
@@ -61,8 +61,8 @@ def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, k
 
 
 def test_cyberpunk_city_builds_its_dressing_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 38: a cyberpunk river city in the rain.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=38)
+    # Nine leaves from 137: a cyberpunk river city in the rain.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=137)
     assert plan["traits"]["style"] == "cyberpunk" and plan["traits"]["rain"]
     glb = (first / "city.glb").read_bytes()
     assert b'"plant_00000"' not in glb
@@ -75,8 +75,8 @@ def test_cyberpunk_city_builds_its_dressing_with_a_deterministic_glb(blender, tm
 
 
 def test_metropolis_builds_its_towers_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 13: a metropolis on a river.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=13)
+    # Nine leaves from 75: a metropolis on a river.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=75)
     assert plan["traits"]["style"] == "metropolis"
     lots = [lot for b in plan["blocks"] for lot in b["lots"]]
     assert any(lot["use"] == "build" and lot["building"]["type"] == "skyscraper" for lot in lots)
@@ -86,8 +86,8 @@ def test_metropolis_builds_its_towers_with_a_deterministic_glb(blender, tmp_path
 
 
 def test_roman_town_builds_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 7: a Roman town on a river.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=7)
+    # Nine leaves from 19: a Roman town on a river.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=19)
     assert plan["traits"]["style"] == "rome" and plan["walls"]
     glb = (first / "city.glb").read_bytes()
     assert b'"walls"' in glb and b'"traffic_light_000"' not in glb
@@ -97,8 +97,8 @@ def test_roman_town_builds_with_a_deterministic_glb(blender, tmp_path):
 
 
 def test_medieval_town_builds_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 15: a medieval town on a river, with its castle and wooden bridges.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=15)
+    # Nine leaves from 77: a medieval town on a river, with its castle and wooden bridges.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=77)
     assert plan["traits"]["style"] == "medieval"
     assert any(lm["kind"] == "castle" for lm in plan["landmarks"])
     glb = (first / "city.glb").read_bytes()
@@ -108,8 +108,8 @@ def test_medieval_town_builds_with_a_deterministic_glb(blender, tmp_path):
 
 
 def test_farming_town_builds_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 8: a farming town on a river, with its pastures.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=8)
+    # Nine leaves from 29: a farming town on a river, with its pastures.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=29)
     assert plan["traits"]["style"] == "countryside"
     glb = (first / "city.glb").read_bytes()
     assert b'"traffic_light_000"' not in glb
@@ -118,8 +118,8 @@ def test_farming_town_builds_with_a_deterministic_glb(blender, tmp_path):
 
 
 def test_solarpunk_city_builds_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 60: a dense solarpunk city on a river.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=60)
+    # Nine leaves from 71: a dense solarpunk city on a river.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=71)
     assert plan["traits"]["style"] == "solarpunk" and plan["dense"]
     glb = (first / "city.glb").read_bytes()
     assert b'"elevated"' in glb and b'"airships"' not in glb
@@ -136,11 +136,25 @@ def test_futuristic_city_builds_with_a_deterministic_glb(blender, tmp_path):
 
 
 def test_ruins_build_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 55: ruins on a wide river, with broken bridges and no traffic.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=55)
+    # Nine leaves from 3: ruins on a wide river, with broken bridges and no traffic.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=3)
     assert plan["traits"]["style"] == "ruins" and not plan["vehicles"]["items"]
     glb = (first / "city.glb").read_bytes()
     assert b'"river"' in glb and b'"bridges"' in glb and b'_landmark"' in glb
+    assert b'"traffic_light_000"' not in glb
+    assert glb == (second / "city.glb").read_bytes()
+
+
+def test_asian_town_builds_with_a_deterministic_glb(blender, tmp_path):
+    # Nine leaves from 96: a dense, walled Asian town on a river, with a mountain block,
+    # karst pillars and cliff houses, and a red gate in the river.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=96)
+    assert plan["traits"]["style"] == "asian" and plan["dense"] and plan["water_torii"]
+    mountain = next(e for e in plan["blocks"] if e["kind"] == "mountain")
+    glb = (first / "city.glb").read_bytes()
+    assert f'"block_{mountain["index"]}_mountain"'.encode() in glb
+    for name in (b'"peaks"', b'"water_torii"', b'"walls"', b'"bridges"'):
+        assert name in glb, name
     assert b'"traffic_light_000"' not in glb
     assert glb == (second / "city.glb").read_bytes()
 
@@ -157,8 +171,8 @@ def test_build_writes_outputs_and_a_deterministic_glb(blender, tmp_path):
 
 
 def test_night_glb_has_lit_windows_and_no_overlay(blender, tmp_path):
-    # Nine leaves from 5: a contemporary city, whose windows can light up.
-    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(5, 14)])
+    # Nine leaves from 10: a contemporary city, whose windows can light up.
+    plan = build_plan([leaf_hash(i.to_bytes(4, "big")) for i in range(10, 19)])
     plan["traits"]["time_of_day"] = "night"
     plan["lighting"]["lit_permille"] = dict.fromkeys(plan["lighting"]["lit_permille"], 1000)
     plan["lighting"]["lamps_on"] = True

@@ -9,6 +9,13 @@ from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any
 
+from merkle_city.core.asian import (
+    dress_asian,
+    park_hamlets,
+    plan_peaks,
+    plan_water_torii,
+    raise_mountains,
+)
 from merkle_city.core.blocks import largest, plan_block, scatter_inside
 from merkle_city.core.countryside import (
     plan_country_roads,
@@ -76,9 +83,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 30
+PLAN_VERSION = 31
 """Schema of the JSON document."""
-ALGORITHM = "planner/30"
+ALGORITHM = "planner/31"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 DENSE_CHANCE = (1, 2)
@@ -417,7 +424,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
 
     building_scale = min(MAX_SCALE, scale + style.scale_bonus)
     # Half the solarpunk cities are dense: towers and taller condominiums nearly everywhere.
-    dense = style.solar and Stream(root, "solar-density").chance(*DENSE_CHANCE)
+    dense = (style.solar or style.asian) and Stream(root, "solar-density").chance(*DENSE_CHANCE)
     entries = []
     for block in city:
         is_landmark = major is not None and block.index == major["block"]
@@ -445,12 +452,23 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         dress_metropolis(entries, root, len(catalogue()["paints"]))
     if style.ruins:
         dress_ruins(entries, root, len(traits["palette"]["walls"]))
+    rocks = []
+    if style.asian:
+        dress_asian(entries, root, len(traits["palette"]["walls"]), water.river, dense)
+        rocks = raise_mountains(entries, root, water.river)
+        rocks += [rect_polygon(r) for r in park_hamlets(entries, root, water.river, dense)]
+
+        def off_rock(item):
+            return not any(contains_point(r, (item[0], item[1])) for r in rocks)
+
+        plants = [p for p in plants if off_rock(p)]
+        benches = [b for b in benches if off_rock(b)]
     if style.futuristic:
         dress_futuristic(entries, root, len(traits["palette"]["walls"]), scale)
     if style.solar:
         dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense)
     if style.rome or style.medieval or style.farm or style.solar or style.futuristic or (
-            style.ruins):  # fmt: skip
+            style.ruins or style.asian):  # fmt: skip
         if style.rome:
             dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
         elif style.medieval:
@@ -461,7 +479,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
                   for lot in e["lots"] if lot["use"] == "build"
                   and any(lot["building"].get(k)
-                          for k in ("roman", "medieval", "farm", "solar", "futur", "ruin"))
+                          for k in ("roman", "medieval", "farm", "solar", "futur", "ruin",
+                                    "asian"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
@@ -498,6 +517,10 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                                               for b in road_boxes(r)],
                                  style.port)  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
+    water_torii = []
+    if style.asian:
+        water_torii = plan_water_torii(water, tuple(site["rect"]), streets["streets"],
+                                       water_life, root)  # fmt: skip
     sewers = {"manholes": [], "outfalls": []}
     if style.sewers:
         avoid = [tuple(map(tuple, s["polygon"])) for s in streets["streets"]]
@@ -523,7 +546,19 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     flat = [r for r in flat if r not in [tuple(w) for w in farmland["woods"]]]
     if water_life["port"]:
         flat.append(tuple(water_life["port"]["quay"]))
-    site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed)
+    site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed,
+                                 style.mountains)  # fmt: skip
+    peaks = {"pillars": [], "cliff_houses": []}
+    if style.asian:
+        peaks = plan_peaks(site["relief"], tuple(site["rect"]), root)
+        # No tree grows inside a pillar or a cliff house.
+        rocks = [(x, y, r + 1_500) for x, y, r, _ in peaks["pillars"]]
+        rocks += [(x, y, 5_000) for x, y, *_ in peaks["cliff_houses"]]
+
+        def clear(p):
+            return all((p[0] - x) ** 2 + (p[1] - y) ** 2 > r * r for x, y, r in rocks)
+
+        plants = [p for p in plants if clear(p)]
 
     if not style.trees:
         plants = []
@@ -576,6 +611,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         "moat": moat,
         "aqueduct": aqueduct,
         "tombs": tombs,
+        "peaks": peaks,
+        "water_torii": water_torii,
         "corporate": plan_corporate(entries, holograms, root) if style.corporate else [],
         "sewers": sewers,
         "skybridges": plan_skybridges(entries, root) if style.skybridges else [],

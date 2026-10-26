@@ -298,3 +298,18 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Acqua dominante (fiumi e laghi larghi il 70% in più, niente porto), strade e piazze di
   sabbia, foreste e palme, verde in ogni stagione; niente traffico né lampioni; ponti
   spezzati con pietre di guado.
+
+## Orientale di montagna (planner/31) — decisioni confermate
+
+- Città fra Giappone, Cina e immaginario murim in una valle: montagne ripide ai bordi, con
+  roccia nuda, muschio e terrazze, pinnacoli carsici con pini e padiglioni, case su
+  palafitte aggrappate ai pendii; uno o due isolati possono essere essi stessi montagne.
+- Case a schiera (machiya), capanne, case da tè e locande con balconate e lanterne, case a
+  corte, templi, pagode, torri della campana e di guardia, santuari con torii, cortili di
+  addestramento, palco da duello, giardini zen; villaggi di casette nei parchi; metà
+  delle città dense.
+- Monumenti: pagoda, castello, sala della setta, padiglione sul laghetto; fuori città
+  monastero appeso, padiglione sul pinnacolo, santuario con cascata, paifang.
+- Palette viva: tetti neri, verde acqua, arancio, blu, giada e rossi; lacca rossa, intonaco
+  bianco, legno caldo; strade di terra ocra; ciliegi rosa in primavera, aceri rossi in
+  autunno; torii rossi nell'acqua, ponti a schiena d'asino, sampan, risaie e tè.

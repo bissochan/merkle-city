@@ -202,10 +202,63 @@ BRAZIERS = False
 SUSPENSION = False
 """Suspension towers and cables on river bridges (a style's look turns them on)."""
 TOWER_HEIGHT = 16.0
+ASIAN_BRIDGES = False
+"""Humped stone bridges with red railings."""
+SAMPANS = False
+"""Boats drawn as covered sampans."""
+STONE_LANTERNS = False
+"""Street lights drawn as stone lanterns."""
+PADDIES = False
+"""Fields drawn as flooded rice paddies and orchards as rows of tea bushes."""
+ROCKY_SLOPES = False
+"""Steep slopes drawn as bare rock and moss, gentler ones in terraced bands."""
+GROVES = False
+"""Poplars drawn as bamboo clumps and conifers as wind-shaped pines."""
+ASIAN_ROOFS = False
+"""Curved tiled roofs on the wall towers."""
 SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "asian": {
+        "ASIAN_BRIDGES": True,
+        "SAMPANS": True,
+        "STONE_LANTERNS": True,
+        "PADDIES": True,
+        "ROCKY_SLOPES": True,
+        "GROVES": True,
+        "ASIAN_ROOFS": True,
+        "CARTS": True,
+        "STALLS": True,
+        "ASPHALT": (0.82, 0.66, 0.42),
+        "LINE_WHITE": (0.82, 0.66, 0.42),
+        "LINE_YELLOW": (0.82, 0.66, 0.42),
+        "SIDEWALK": (0.84, 0.83, 0.80),
+        "CURB_SIDE": (0.66, 0.65, 0.62),
+        "PAVING": (0.86, 0.85, 0.82),
+        "PAVING_JOINT": (0.70, 0.69, 0.66),
+        "PLAZA": (0.88, 0.86, 0.80),
+        "PLAZA_RING": (0.80, 0.22, 0.10),
+        "LOT_PAVING": (0.84, 0.74, 0.54),
+        "WATER": (0.08, 0.62, 0.70),
+        "WALL_STONE": (0.92, 0.91, 0.87),
+        "LAMP_LIGHT": (1.0, 0.66, 0.34),
+        "BIRD": (0.94, 0.94, 0.92),
+        "GRASS_BY_SEASON": {"spring": (0.42, 0.76, 0.20), "summer": (0.34, 0.70, 0.16),
+                            "autumn": (0.62, 0.62, 0.20)},
+        "SKY": {"day": ((0.42, 0.70, 0.94), (0.96, 0.92, 0.88))},
+        "FOLIAGE_BY_SEASON": {
+            "spring": {"round": (0.96, 0.62, 0.76), "poplar": (0.46, 0.66, 0.22),
+                       "conifer": (0.12, 0.34, 0.16), "blossom": (0.99, 0.86, 0.90),
+                       "bush": (0.30, 0.56, 0.16)},
+            "summer": {"round": (0.32, 0.64, 0.18), "poplar": (0.44, 0.68, 0.20),
+                       "conifer": (0.10, 0.30, 0.14), "blossom": (0.98, 0.80, 0.86),
+                       "bush": (0.20, 0.46, 0.12)},
+            "autumn": {"round": (0.84, 0.22, 0.10), "poplar": (0.62, 0.64, 0.20),
+                       "conifer": (0.10, 0.30, 0.14), "blossom": (0.94, 0.52, 0.14),
+                       "bush": (0.72, 0.30, 0.10)},
+        },
+    },
     "ruins": {
         "NO_LAMPS": True,
         "BROKEN_BRIDGES": True,
@@ -1352,6 +1405,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("asian"):
+        asian_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
+        return
     if b.get("ruin"):
         ruin_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
         return
@@ -1655,6 +1711,19 @@ def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
             c.box(u, u + 0.9, v - 0.5, v + 0.5, WATER_LEVEL - 1.0, WATER_LEVEL + 0.25,
                   RUIN_DARK, RUIN_STONE)  # fmt: skip
             u += 1.6
+        return
+    if ASIAN_BRIDGES:
+        # A humped stone deck with red railings on posts.
+        n = max(4, int((u1 - u0) / 1.5))
+        hump = min(2.2, (u1 - u0) * 0.1)
+        for k in range(n):
+            a, b = u0 + (u1 - u0) * k / n, u0 + (u1 - u0) * (k + 1) / n
+            z = CURB + hump * math.sin(math.pi * (k + 0.5) / n)
+            c.box(a, b, 0.3, c.width - 0.3, z - 0.7, z, STONE, PAVING)
+            for v0, v1 in ((0.3, 0.5), (c.width - 0.5, c.width - 0.3)):
+                c.box(a, b, v0, v1, z + 0.85, z + 1.0, LACQUER, LACQUER)
+                if k % 2 == 0:
+                    c.box(a, a + 0.2, v0, v1, z, z + 1.1, LACQUER, LACQUER)
         return
     if WOODEN_BRIDGES:
         # Planks across the corridor on timber trestles, with rails.
@@ -2056,7 +2125,7 @@ def flower_bed(bm, layer, r, k, season) -> None:
 # ---------------------------------------------------------------------------- landmarks
 
 
-LAWN_LANDMARKS = ("chapel", "cathedral", "theatre", "stadium")
+LAWN_LANDMARKS = ("chapel", "cathedral", "theatre", "stadium", "lake_pavilion")
 
 
 def landmark_ground(bm, layer, lm, season, parts) -> None:
@@ -2448,6 +2517,11 @@ LANDMARK_SHAPES = {
     "sculpture_fountain": lambda *a: lm_sculpture_fountain(*a),
     "sky_arch": lambda *a: lm_sky_arch(*a), "spaceport": lambda *a: lm_spaceport(*a),
     "solar_field": lambda *a: lm_solar_field(*a), "radar": lambda *a: lm_radar(*a),
+    "pagoda": lambda *a: lm_pagoda(*a), "tenshu": lambda *a: lm_tenshu(*a),
+    "sect_hall": lambda *a: lm_sect_hall(*a), "lake_pavilion": lambda *a: lm_lake_pavilion(*a),
+    "hanging_temple": lambda *a: lm_hanging_temple(*a),
+    "peak_pavilion": lambda *a: lm_peak_pavilion(*a),
+    "waterfall_shrine": lambda *a: lm_waterfall_shrine(*a), "paifang": lambda *a: lm_paifang(*a),
 }  # fmt: skip
 
 
@@ -2532,8 +2606,9 @@ def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
             a, b, c, d = top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]
             for tri in ((a, b, c), (a, c, d)):
                 face = bm.faces.new(tri)
+                colour = slope_colour(tri, grass, i + j) if ROCKY_SLOPES else grass
                 for loop in face.loops:
-                    loop[layer] = (*grass, 1.0)
+                    loop[layer] = (*colour, 1.0)
     rim = ([top[0][i] for i in range(len(px))] + [top[j][-1] for j in range(1, len(py))]
            + [top[-1][i] for i in range(len(px) - 2, -1, -1)]
            + [top[j][0] for j in range(len(py) - 2, 0, -1)])  # fmt: skip
@@ -2542,6 +2617,21 @@ def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
         ha, hb = a.co.z - 0.1, b.co.z - 0.1
         add_face(bm, layer, ((*b.co.xy, b.co.z), (*a.co.xy, a.co.z), (*a.co.xy, soil_bottom(ha)),
                              (*b.co.xy, soil_bottom(hb))), BANK)  # fmt: skip
+
+
+def slope_colour(tri, grass, parity: int):
+    """Bare rock on cliffs, moss on steep slopes, and terraced bands of two greens on the
+    gentler slopes of the mountains."""
+    zs = [v.co.z for v in tri]
+    run = max(math.dist(p.co.xy, q.co.xy) for p in tri for q in tri)
+    slope = (max(zs) - min(zs)) / max(run, 0.01)
+    if slope > 0.85:
+        return ROCK if parity % 2 else ROCK_DARK
+    if slope > 0.5:
+        return ROCK_MOSS
+    if min(zs) > 1.0 and int(sum(zs) / 3 / 1.4) % 2:
+        return tuple(c * 0.84 for c in grass)
+    return grass
 
 
 def strata(bm, layer, plan, relief: Relief, xs, ys) -> None:
@@ -2616,10 +2706,14 @@ def build_blocks(plan, materials, collection) -> list:
         bm, layer = new_bmesh()
         if entry["kind"] == "park":
             park(ground, ground_layer, entry, season)
+            if entry["park"].get("houses"):
+                park_houses(bm, layer, entry, palette, plan["lighting"])
         elif entry["kind"] == "favela" and entry.get("shacks"):
             for part in entry["polygons"]:
                 add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE, DIRT)
             shacks(bm, layer, entry["shacks"], CURB, entry["index"])
+        elif entry["kind"] == "mountain":
+            mountain_block(ground, ground_layer, bm, layer, entry, season, lit)
         elif entry["kind"] == "landmark":
             lm = by_block[entry["index"]]
             landmark_ground(ground, ground_layer, lm, season, entry["polygons"])
@@ -2713,6 +2807,12 @@ def plant_mesh(name: str, variant, season: str, materials):
         return finish_mesh(name, bm, materials)
     if PALMS and kind in ("poplar", "blossom"):
         palm(bm, layer, trunk + crown, radius)
+        return finish_mesh(name, bm, materials)
+    if GROVES and kind == "poplar":
+        bamboo(bm, layer, trunk + crown, radius)
+        return finish_mesh(name, bm, materials)
+    if GROVES and kind == "conifer" and season != "winter":
+        pine(bm, layer, (0.0, 0.0), 0.0, trunk + crown, radius * 1.2)
         return finish_mesh(name, bm, materials)
     if CONIFERS and kind in ("poplar", "blossom"):
         kind = "conifer" if kind == "poplar" else "round"
@@ -3409,6 +3509,987 @@ def build_moat(plan, materials, collection) -> None:
         x0, y0, x1, y1 = rect_m(rect)
         add_box(bm, layer, (x0, y0, x1, y1), GRASS - 0.5, GRASS + 0.02, STONE, WATER, GLOSS)
     new_object("moat", bm, materials, collection)
+
+
+# ----------------------------------------------------------------------------- asian
+
+TILES = {"black": (0.13, 0.14, 0.17), "teal": (0.06, 0.52, 0.50),
+         "orange": (0.92, 0.42, 0.10), "slate": (0.20, 0.34, 0.60),
+         "jade": (0.24, 0.62, 0.26), "red": (0.78, 0.12, 0.08)}  # fmt: skip
+LACQUER = (0.82, 0.10, 0.05)
+PLASTER = (0.97, 0.96, 0.92)
+DARK_WOOD = (0.30, 0.18, 0.10)
+PAPER = (0.96, 0.90, 0.74)
+GOLD = (0.86, 0.66, 0.20)
+LANTERN_RED = (0.92, 0.22, 0.10)
+GRAVEL = (0.86, 0.85, 0.80)
+RAKE = (0.76, 0.75, 0.70)
+ROCK = (0.58, 0.57, 0.52)
+ROCK_DARK = (0.44, 0.43, 0.40)
+ROCK_MOSS = (0.40, 0.56, 0.22)
+STONE_DARK = (0.52, 0.50, 0.46)
+MAPLE = (0.82, 0.22, 0.10)
+BAMBOO = (0.46, 0.66, 0.22)
+PADDY_WATER = (0.36, 0.52, 0.46)
+RICE_BY_SEASON = {"spring": (0.46, 0.74, 0.24), "summer": (0.30, 0.62, 0.16),
+                  "autumn": (0.88, 0.72, 0.30), "winter": (0.56, 0.46, 0.30)}  # fmt: skip
+TEA = (0.18, 0.42, 0.14)
+AWNING_MAT = (0.62, 0.48, 0.28)
+
+
+def curved_roof(bm, layer, rect, z: float, rise: float, colour, overhang: float = 0.8,
+                flare: float = 0.6) -> float:  # fmt: skip
+    """A hipped roof of tiles whose eaves sweep up at the corners and sag between them,
+    with a dark ridge; a pyramid on a square. Returns the ridge height."""
+    x0, y0 = rect[0] - overhang, rect[1] - overhang
+    x1, y1 = rect[2] + overhang, rect[3] + overhang
+    xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+    top = z + rise
+    sw, se, ne, nw = ((x0, y0, z + flare), (x1, y0, z + flare), (x1, y1, z + flare),
+                      (x0, y1, z + flare))  # fmt: skip
+    s, e, n, w = (xm, y0, z), (x1, ym, z), (xm, y1, z), (x0, ym, z)
+    if x1 - x0 >= y1 - y0:
+        h = (y1 - y0) / 2
+        r0, r1 = (min(xm, x0 + h), ym, top), (max(xm, x1 - h), ym, top)
+        faces = ((sw, s, r0), (s, se, r1), (s, r1, r0), (se, e, r1), (e, ne, r1), (ne, n, r1),
+                 (n, nw, r0), (n, r0, r1), (nw, w, r0), (w, sw, r0))  # fmt: skip
+    else:
+        h = (x1 - x0) / 2
+        r0, r1 = (xm, min(ym, y0 + h), top), (xm, max(ym, y1 - h), top)
+        faces = ((sw, s, r0), (s, se, r0), (se, e, r0), (e, ne, r1), (e, r1, r0), (ne, n, r1),
+                 (n, nw, r1), (nw, w, r1), (w, sw, r0), (w, r0, r1))  # fmt: skip
+    for face in faces:
+        if len({f for f in face}) == 3:
+            add_face(bm, layer, face, colour)
+    if math.dist(r0, r1) > 0.3:
+        add_beam(bm, layer, (r0[0], r0[1], top + 0.08), (r1[0], r1[1], top + 0.08), 0.3,
+                 (0.16, 0.16, 0.18))  # fmt: skip
+    return top
+
+
+def skirt(bm, layer, rect, z: float, out: float, colour, flare: float = 0.3) -> None:
+    """A pent roof of tiles round a wall between floors, its corners turned up."""
+    x0, y0, x1, y1 = rect
+    drop = out * 0.5
+    inner = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    outer = ((x0 - out, y0 - out), (x1 + out, y0 - out), (x1 + out, y1 + out),
+             (x0 - out, y1 + out))  # fmt: skip
+    for k in range(4):
+        j = (k + 1) % 4
+        im = ((inner[k][0] + inner[j][0]) / 2, (inner[k][1] + inner[j][1]) / 2, z)
+        om = ((outer[k][0] + outer[j][0]) / 2, (outer[k][1] + outer[j][1]) / 2, z - drop)
+        ia, ib = (*inner[k], z), (*inner[j], z)
+        oa, ob = (*outer[k], z - drop + flare), (*outer[j], z - drop + flare)
+        add_face(bm, layer, (ia, im, om, oa), colour)
+        add_face(bm, layer, (im, ib, ob, om), colour)
+
+
+def paper_windows(bm, layer, wall: Wall, z0: float, floors: int, floor_h: float,
+                  windows) -> None:  # fmt: skip
+    """Wide paper screens in dark frames, glowing warm when lit."""
+    count = max(1, int(wall.length / 3.0))
+    for f in range(floors):
+        z = z0 + f * floor_h
+        for i in range(count):
+            t = (i + 0.5) / count
+            h = min(0.7, wall.length / count * 0.35) / wall.length
+            m = 0.07 / wall.length
+            lit = windows.next_is_lit()
+            wall.quad(bm, layer, t - h - m, t + h + m, z + floor_h * 0.3 - 0.07,
+                      z + floor_h * 0.78 + 0.07, 0.05, DARK_WOOD)  # fmt: skip
+            wall.quad(bm, layer, t - h, t + h, z + floor_h * 0.3, z + floor_h * 0.78, 0.07,
+                      LIT_WINDOW if lit else PAPER, EMISSIVE if lit else BASE)  # fmt: skip
+            wall.quad(bm, layer, t - 0.03 / wall.length, t + 0.03 / wall.length,
+                      z + floor_h * 0.3, z + floor_h * 0.78, 0.08, DARK_WOOD)  # fmt: skip
+
+
+def hanging_lantern(bm, layer, x: float, y: float, z: float, lit: bool,
+                    colour=LANTERN_RED) -> None:  # fmt: skip
+    """A round paper lantern hanging with its top at z."""
+    glow = (1.0, 0.42, 0.18) if lit else colour
+    add_prism(bm, layer, (x, y), z - 0.55, z - 0.3, 0.18, 0.24, 6, glow, EMISSIVE if lit else BASE,
+              cap=False)  # fmt: skip
+    add_prism(bm, layer, (x, y), z - 0.3, z - 0.08, 0.24, 0.16, 6, glow,
+              EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def torii(bm, layer, x: float, y: float, z: float, along_x: bool, width: float,
+          height: float) -> None:  # fmt: skip
+    """A red shrine gate: two posts, a tie beam and a black lintel curving up at its ends."""
+    half = width / 2
+    for s in (-1, 1):
+        px, py = (x + s * half, y) if along_x else (x, y + s * half)
+        add_prism(bm, layer, (px, py), z, z + height, 0.22, 0.18, 8, LACQUER)
+    a = (x - half - 0.6, y) if along_x else (x, y - half - 0.6)
+    b = (x + half + 0.6, y) if along_x else (x, y + half + 0.6)
+    add_beam(bm, layer, (*a, z + height * 0.78), (*b, z + height * 0.78), 0.22, LACQUER)
+    lift = height * 0.06
+    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    add_beam(bm, layer, (*a, z + height + lift), (*m, z + height), 0.32, (0.14, 0.12, 0.12))
+    add_beam(bm, layer, (*m, z + height), (*b, z + height + lift), 0.32, (0.14, 0.12, 0.12))
+
+
+def red_posts(bm, layer, rect, z0: float, z1: float, spacing: float = 3.0) -> None:
+    """Lacquered columns round a rectangle."""
+    for w in walls(rect):
+        count = max(1, round(w.length / spacing))
+        for i in range(count):
+            x, y, _ = w.point(i / count, 0.0)
+            add_prism(bm, layer, (x, y), z0, z1, 0.22, 0.22, 6, LACQUER)
+
+
+def railing(bm, layer, rect, z: float, colour=LACQUER) -> None:
+    """A low railing round a rectangle, on posts."""
+    add_ring(bm, layer, rect, z + 0.85, z + 0.95, 0.06, colour, colour)
+    for w in walls(rect):
+        count = max(1, round(w.length / 1.5))
+        for i in range(count):
+            x, y, _ = w.point(i / count, 0.0, 0.03)
+            add_box(bm, layer, (x - 0.05, y - 0.05, x + 0.05, y + 0.05), z, z + 0.9, colour,
+                    colour)  # fmt: skip
+
+
+def front_of(b) -> str:
+    return b["fronts"][0] if b.get("fronts") else "s"
+
+
+def side_strip(rect, side: str, depth: float):
+    """The strip `depth` metres deep along one side of a rectangle."""
+    x0, y0, x1, y1 = rect
+    return {"s": (x0, y0, x1, y0 + depth), "n": (x0, y1 - depth, x1, y1),
+            "w": (x0, y0, x0 + depth, y1), "e": (x1 - depth, y0, x1, y1)}[side]  # fmt: skip
+
+
+OPPOSITE = {"s": "n", "n": "s", "e": "w", "w": "e"}
+ASIAN_WIDTH = (4.5, 7.0)
+ASIAN_GAP = (0.4, 1.4)
+ASIAN_DEPTH = (6.0, 9.0)
+
+
+def asian_building(bm, layer, b, rect, base, colours, windows) -> None:
+    """An Asian building of the kind its plan names (docs/plan-format.md, "Styles")."""
+    roof = TILES[b["tiles"]]
+    kind = b["asian"]
+    if kind in ("machiya", "hut"):
+        asian_rows(bm, layer, b, rect, base, colours, windows, roof)
+        return
+    ASIAN_SHAPES[kind](bm, layer, b, rect, base, colours, windows, roof)
+
+
+def park_houses(bm, layer, entry, palette, lighting) -> None:
+    """The little wooden houses of a hamlet among a park's trees."""
+    seed = entry["index"] * 7919
+    for k, (x0, y0, x1, y1, floors, tiles) in enumerate(entry["park"]["houses"]):
+        colours = {"wall": oklch(palette["walls"][mix32(seed, k) % len(palette["walls"])]),
+                   "accent": oklch(palette["accents"][mix32(seed, k + 50) % 4]),
+                   "lamps_on": lighting["lamps_on"]}  # fmt: skip
+        windows = Windows(seed + k, lighting["lit_permille"]["walkup"])
+        rect = rect_m((x0, y0, x1, y1))
+        if floors == 1 and mix32(seed, k + 99) % 3 == 0:
+            one_hut(bm, layer, rect, CURB, colours, windows, seed + k)
+            continue
+        b = {"floor_height": 3_200, "fronts": [("s", "e", "n", "w")[mix32(seed, k + 7) % 4]]}
+        one_machiya(bm, layer, b, rect, CURB, colours, windows, TILES[tiles], floors)
+
+
+def asian_rows(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """Rows of small wooden houses of different widths and heights along the lot."""
+    x0, y0, x1, y1 = rect
+    along_x = x1 - x0 >= y1 - y0
+    length = (x1 - x0) if along_x else (y1 - y0)
+    depth = (y1 - y0) if along_x else (x1 - x0)
+    dense = b.get("dense")
+    rows = max(1, int(depth / (8.5 if dense else 10.0)))
+    gap = (0.2, 0.6) if dense else ASIAN_GAP
+    seed = b["lit_seed"]
+
+    def share(n):
+        return (mix32(seed, n) % 1000) / 1000
+
+    k = 0
+    for row in range(rows):
+        band0, band1 = depth * row / rows, depth * (row + 1) / rows
+        u = share(k + 7)
+        while u < length - ASIAN_WIDTH[0]:
+            width = min(length - u, ASIAN_WIDTH[0] + (ASIAN_WIDTH[1] - ASIAN_WIDTH[0]) * share(k))
+            lo, hi = ASIAN_DEPTH
+            deep = min(band1 - band0 - 0.4, lo + (hi - lo) * share(k + 1000))
+            d0 = band0 + 0.2 if row < rows - 1 or rows == 1 else band1 - deep - 0.2
+            part = ((x0 + u, y0 + d0, x0 + u + width, y0 + d0 + deep) if along_x
+                    else (x0 + d0, y0 + u, x0 + d0 + deep, y0 + u + width))  # fmt: skip
+            floors = max(1, min(3 if dense else 2, b["floors"] + mix32(seed, k + 100) % 3 - 1))
+            tiles = roof if mix32(seed, k + 500) % 4 else TILES["black"]
+            hut = b["asian"] == "hut" or mix32(seed, k + 300) % 6 == 0
+            if hut:
+                one_hut(bm, layer, part, base, colours, windows, seed + k)
+            else:
+                one_machiya(bm, layer, b, part, base, colours, windows, tiles, floors)
+            u += width + gap[0] + (gap[1] - gap[0]) * share(k + 400)
+            k += 1
+
+
+def one_machiya(bm, layer, b, rect, base, colours, windows, roof, floors: int) -> None:
+    """A wooden town house: a dark slatted ground floor, plaster or wood above, a pent roof
+    between the floors and a curved roof on top."""
+    floor_h = b["floor_height"] * MM
+    top = base + floors * floor_h
+    wall = colours["wall"]
+    add_box(bm, layer, rect, base, top, wall, wall)
+    add_ring(bm, layer, rect, base, base + floor_h, 0.04, DARK_WOOD, DARK_WOOD)
+    front = front_of(b)
+    for w in walls(rect):
+        if w.name == front:
+            count = max(2, int(w.length / 0.45))
+            for i in range(count):
+                t = (i + 0.5) / count
+                w.quad(bm, layer, t - 0.035 / w.length, t + 0.035 / w.length, base + 0.2,
+                       base + floor_h - 0.3, 0.08, (0.20, 0.12, 0.07))  # fmt: skip
+            w.quad(bm, layer, 0.4, 0.6, base, base + 2.1, 0.09, DOOR)
+            w.quad(bm, layer, 0.38, 0.62, base + 1.6, base + 2.3, 0.11, colours["accent"])
+            if floors > 1:
+                paper_windows(bm, layer, w, base + floor_h, floors - 1, floor_h, windows)
+        else:
+            paper_windows(bm, layer, w, base, floors, floor_h, windows)
+    if floors > 1:
+        skirt(bm, layer, rect, base + floor_h, 0.7, roof)
+    span = min(rect[2] - rect[0], rect[3] - rect[1])
+    curved_roof(bm, layer, rect, top, span * 0.32, roof, 0.7, 0.45)
+
+
+def one_hut(bm, layer, rect, base, colours, windows, seed: int) -> None:
+    """A poor wooden hut on short stilts under a steep thatched roof."""
+    x0, y0, x1, y1 = rect
+    lift = 0.7
+    for x, y in ((x0 + 0.3, y0 + 0.3), (x1 - 0.3, y0 + 0.3), (x1 - 0.3, y1 - 0.3),
+                 (x0 + 0.3, y1 - 0.3)):  # fmt: skip
+        add_box(bm, layer, (x - 0.12, y - 0.12, x + 0.12, y + 0.12), base, base + lift, TIMBER,
+                TIMBER)  # fmt: skip
+    top = base + lift + 2.6
+    add_box(bm, layer, rect, base + lift, top, WOOD, WOOD)
+    for w in walls(rect):
+        paper_windows(bm, layer, w, base + lift, 1, 2.6, windows)
+    span = min(x1 - x0, y1 - y0)
+    add_gable(bm, layer, rect, top, span * 0.7, THATCH, WOOD, 0.7)
+
+
+def layered_house(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A teahouse or an inn: two or three floors, each a little smaller, with balconies,
+    red posts, pent roofs and red lanterns under the eaves; an inn has a banner."""
+    floor_h = b["floor_height"] * MM
+    floors = b["floors"]
+    wall = colours["wall"]
+    lit = colours["lamps_on"]
+    front = front_of(b)
+    r = rect
+    for f in range(floors):
+        inset = 0.7 * f
+        r = (rect[0] + inset, rect[1] + inset, rect[2] - inset, rect[3] - inset)
+        z0 = base + f * floor_h
+        add_box(bm, layer, r, z0, z0 + floor_h, wall, wall)
+        for w in walls(r):
+            paper_windows(bm, layer, w, z0, 1, floor_h, windows)
+        if f == 0:
+            red_posts(bm, layer, r, base, base + floor_h)
+            for w in walls(r):
+                if w.name == front:
+                    w.quad(bm, layer, 0.42, 0.58, base, base + 2.2, 0.09, DOOR)
+                    for t in (0.2, 0.4, 0.6, 0.8):
+                        x, y, _ = w.point(t, 0.0, 0.5)
+                        hanging_lantern(bm, layer, x, y, base + floor_h - 0.1, lit)
+        else:
+            add_ring(bm, layer, r, z0 - 0.12, z0 + 0.04, 0.9, DARK_WOOD, DARK_WOOD)
+            railing(bm, layer, (r[0] - 0.85, r[1] - 0.85, r[2] + 0.85, r[3] + 0.85), z0)
+        if f < floors - 1:
+            skirt(bm, layer, r, z0 + floor_h, 1.1, roof)
+    span = min(r[2] - r[0], r[3] - r[1])
+    curved_roof(bm, layer, r, base + floors * floor_h, span * 0.36, roof, 1.0, 0.7)
+    if b["asian"] == "inn":
+        for w in walls(rect):
+            if w.name == front:
+                x, y, _ = w.point(0.05, 0.0, 1.2)
+                add_prism(bm, layer, (x, y), base, base + floor_h * 1.6, 0.08, 0.08, 6, DARK_WOOD)
+                add_box(bm, layer, w.slab(0.0, 0.0001, 1.15, 1.25), base + floor_h * 0.6,
+                        base + floor_h * 1.5, colours["accent"], colours["accent"])  # fmt: skip
+                hood = w.slab(0.02, 0.08, 1.0, 1.4)
+                add_box(bm, layer, hood, base + floor_h * 1.5, base + floor_h * 1.6, DARK_WOOD,
+                        DARK_WOOD)  # fmt: skip
+                break
+
+
+def courtyard_house(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A courtyard house: a white wall with a tiled cap round a gravel court, a main hall
+    at the back, two wings and a roofed gate at the front."""
+    front = front_of(b)
+    back = OPPOSITE[front]
+    x0, y0, x1, y1 = rect
+    for w in walls(rect):
+        add_box(bm, layer, w.slab(0, 1, -0.4, 0.0), base, base + 2.6, PLASTER, PLASTER)
+        add_box(bm, layer, w.slab(0, 1, -0.55, 0.15), base + 2.6, base + 2.85, roof, roof)
+    add_box(bm, layer, (x0 + 0.4, y0 + 0.4, x1 - 0.4, y1 - 0.4), base, base + 0.05, GRAVEL,
+            GRAVEL)  # fmt: skip
+    deep = min(x1 - x0, y1 - y0)
+    floor_h = 3.4
+    main = side_strip((x0 + 0.6, y0 + 0.6, x1 - 0.6, y1 - 0.6), back, deep * 0.38)
+    halls = [main]
+    wings = ("e", "w") if front in ("s", "n") else ("s", "n")
+    inner = (x0 + 0.6, y0 + 0.6, x1 - 0.6, y1 - 0.6)
+    for side in wings:
+        wing = side_strip(inner, side, deep * 0.24)
+        # A wing stops short of the main hall.
+        cut = side_strip(wing, back, deep * 0.4)
+        wx0, wy0, wx1, wy1 = wing
+        cx0, cy0, cx1, cy1 = cut
+        wing = {"s": (wx0, wy0, wx1, wy1), "n": (wx0, wy0, wx1, wy1)}.get(back, wing)
+        if back == "n":
+            wing = (wx0, wy0 + 1.5, wx1, cy0 - 0.6)
+        elif back == "s":
+            wing = (wx0, cy1 + 0.6, wx1, wy1 - 1.5)
+        elif back == "e":
+            wing = (wx0 + 1.5, wy0, cx0 - 0.6, wy1)
+        else:
+            wing = (cx1 + 0.6, wy0, wx1 - 1.5, wy1)
+        if wing[2] - wing[0] > 2.5 and wing[3] - wing[1] > 2.5:
+            halls.append(wing)
+    for k, hall in enumerate(halls):
+        add_box(bm, layer, hall, base, base + floor_h, colours["wall"], colours["wall"])
+        red_posts(bm, layer, hall, base, base + floor_h, 2.6)
+        for w in walls(hall):
+            paper_windows(bm, layer, w, base, 1, floor_h, windows)
+        span = min(hall[2] - hall[0], hall[3] - hall[1])
+        curved_roof(bm, layer, hall, base + floor_h, span * (0.42 if k == 0 else 0.36), roof,
+                    0.8, 0.5)  # fmt: skip
+    gate = side_strip(rect, front, 0.4)
+    gx0, gy0, gx1, gy1 = gate
+    gc = ((gx0 + gx1) / 2, (gy0 + gy1) / 2)
+    g = (gc[0] - 1.6, gc[1] - 1.0, gc[0] + 1.6, gc[1] + 1.0)
+    add_box(bm, layer, g, base, base + 3.0, LACQUER, LACQUER)
+    curved_roof(bm, layer, g, base + 3.0, 1.0, roof, 0.5, 0.35)
+    cx, cy = (inner[0] + inner[2]) / 2, (inner[1] + inner[3]) / 2
+    add_prism(bm, layer, (cx, cy), base, base + 1.2, 0.12, 0.1, 5, TRUNK)
+    add_blob(bm, layer, (cx, cy), base + 1.0, base + 2.4, 1.0, 6, MAPLE)
+
+
+def temple_hall(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A temple: a stone podium with steps, a hall of red columns, two curved roofs and a
+    golden finial, and an incense burner before it."""
+    h = b["floor_height"] * MM
+    x0, y0, x1, y1 = rect
+    add_box(bm, layer, (x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3), base, base + 1.0, STONE, STONE)
+    front = front_of(b)
+    steps = side_strip((x0 + 0.3, y0 + 0.3, x1 - 0.3, y1 - 0.3), front, 1.2)
+    sx0, sy0, sx1, sy1 = steps
+    if front in ("s", "n"):
+        steps = ((sx0 + sx1) / 2 - 2.0, sy0, (sx0 + sx1) / 2 + 2.0, sy1)
+    else:
+        steps = (sx0, (sy0 + sy1) / 2 - 2.0, sx1, (sy0 + sy1) / 2 + 2.0)
+    add_box(bm, layer, steps, base + 1.0, base + 1.05, STONE_DARK, STONE_DARK)
+    top = base + 1.0
+    hall = (x0 + 1.8, y0 + 1.8, x1 - 1.8, y1 - 1.8)
+    body = (hall[0] + 1.2, hall[1] + 1.2, hall[2] - 1.2, hall[3] - 1.2)
+    z1 = top + h * 0.42
+    add_box(bm, layer, body, top, z1, colours["wall"], colours["wall"])
+    for w in walls(body):
+        paper_windows(bm, layer, w, top, 1, z1 - top, windows)
+    red_posts(bm, layer, hall, top, z1, 2.8)
+    span = min(hall[2] - hall[0], hall[3] - hall[1])
+    curved_roof(bm, layer, hall, z1, span * 0.18, roof, 1.6, 0.9)
+    upper = (body[0] + span * 0.18, body[1] + span * 0.18, body[2] - span * 0.18,
+             body[3] - span * 0.18)  # fmt: skip
+    z2 = z1 + h * 0.18
+    add_box(bm, layer, upper, z1 + span * 0.1, z2 + span * 0.05, LACQUER, LACQUER)
+    ridge = curved_roof(bm, layer, upper, z2 + span * 0.05, h * 0.3, roof, 1.4, 0.9)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    add_prism(bm, layer, (cx, cy), ridge, ridge + 1.2, 0.3, 0.0, 6, GOLD)
+    sx, sy = ((steps[0] + steps[2]) / 2, (steps[1] + steps[3]) / 2)
+    out = {"s": (0, -2.4), "n": (0, 2.4), "e": (2.4, 0), "w": (-2.4, 0)}[front]
+    add_prism(bm, layer, (sx + out[0], sy + out[1]), base, base + 1.1, 0.45, 0.6, 8,
+              (0.40, 0.30, 0.18))  # fmt: skip
+
+
+def tiered_pagoda(bm, layer, centre, base: float, side: float, height: float, roof, wall,
+                  tiers: int, lit_windows=None) -> None:  # fmt: skip
+    """Square tiers getting smaller, each under its own wide roof, and a spire of rings."""
+    cx, cy = centre
+    tier_h = height * 0.82 / tiers
+    z = base
+    for k in range(tiers):
+        s = side / 2 * (1 - 0.1 * k)
+        r = (cx - s, cy - s, cx + s, cy + s)
+        add_box(bm, layer, r, z, z + tier_h * 0.75, wall, wall)
+        red_posts(bm, layer, r, z, z + tier_h * 0.75, max(2.0, s))
+        if lit_windows:
+            for w in walls(r):
+                paper_windows(bm, layer, w, z, 1, tier_h * 0.75, lit_windows)
+        curved_roof(bm, layer, r, z + tier_h * 0.75, tier_h * 0.35, roof, s * 0.45, s * 0.12)
+        z += tier_h
+    add_prism(bm, layer, (cx, cy), z, base + height, 0.18, 0.06, 6, GOLD)
+    for k in range(5):
+        rz = z + (base + height - z) * (0.2 + 0.12 * k)
+        add_prism(bm, layer, (cx, cy), rz, rz + 0.25, 0.6 - 0.07 * k, 0.6 - 0.07 * k, 8, GOLD)
+
+
+def pagoda_building(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    x0, y0, x1, y1 = rect
+    side = min(x1 - x0, y1 - y0) * 0.7
+    h = b["floor_height"] * MM
+    add_box(bm, layer, (x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5), base, base + 0.6, STONE, STONE)
+    tiered_pagoda(bm, layer, ((x0 + x1) / 2, (y0 + y1) / 2), base + 0.6, side, h, roof,
+                  colours["wall"], 3 if h < 20 else 5, windows)  # fmt: skip
+
+
+def bell_tower(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A bell or drum tower: a stone base with an arched passage under a red pavilion."""
+    h = b["floor_height"] * MM
+    x0, y0, x1, y1 = rect
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    s = min(x1 - x0, y1 - y0) / 2 - 0.4
+    r = (cx - s, cy - s, cx + s, cy + s)
+    z1 = base + h * 0.45
+    add_box(bm, layer, r, base, z1, STONE, STONE)
+    for w in walls(r):
+        w.quad(bm, layer, 0.38, 0.62, base, base + h * 0.28, 0.05, DOOR)
+        arch(bm, layer, w, 0.38, 0.62, base + h * 0.28, DOOR)
+    p = (cx - s * 0.7, cy - s * 0.7, cx + s * 0.7, cy + s * 0.7)
+    railing(bm, layer, (cx - s + 0.2, cy - s + 0.2, cx + s - 0.2, cy + s - 0.2), z1)
+    red_posts(bm, layer, p, z1, z1 + h * 0.3, s * 0.7)
+    add_prism(bm, layer, (cx, cy), z1 + h * 0.08, z1 + h * 0.24, 0.5, 0.8, 10, GOLD)
+    curved_roof(bm, layer, p, z1 + h * 0.3, h * 0.22, roof, 1.0, 0.6)
+
+
+def watchtower(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A tapering wooden watchtower with a roofed lookout on top."""
+    h = b["floor_height"] * MM
+    x0, y0, x1, y1 = rect
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    s = min(x1 - x0, y1 - y0) / 2 - 0.4
+    r0, r1 = s * 1.41, s * 0.8
+    add_prism(bm, layer, (cx, cy), base, base + h * 0.72, r0 * 0.9, r1 * 0.9, 4, WOOD,
+              rotation=math.pi / 4)  # fmt: skip
+    for k in range(1, 4):
+        z = base + h * 0.72 * k / 4
+        r = r0 + (r1 - r0) * k / 4
+        add_prism(bm, layer, (cx, cy), z - 0.15, z + 0.15, r * 0.93, r * 0.93, 4, DARK_WOOD,
+                  rotation=math.pi / 4)  # fmt: skip
+    z1 = base + h * 0.72
+    look = (cx - s, cy - s, cx + s, cy + s)
+    add_box(bm, layer, look, z1, z1 + 0.3, DARK_WOOD, DARK_WOOD)
+    railing(bm, layer, look, z1 + 0.3, DARK_WOOD)
+    red_posts(bm, layer, (cx - s * 0.8, cy - s * 0.8, cx + s * 0.8, cy + s * 0.8), z1 + 0.3,
+              z1 + h * 0.16, s)  # fmt: skip
+    curved_roof(bm, layer, (cx - s * 0.8, cy - s * 0.8, cx + s * 0.8, cy + s * 0.8),
+                z1 + h * 0.16, h * 0.12, roof, 0.9, 0.5)  # fmt: skip
+    hanging_lantern(bm, layer, cx + s, cy + s, z1 + h * 0.15, colours["lamps_on"])
+
+
+def shrine(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A small shrine at the back of its lot behind a red gate and two stone lanterns."""
+    front = front_of(b)
+    back = side_strip(rect, OPPOSITE[front], min(5.0, (rect[3] - rect[1]) * 0.5))
+    x0, y0, x1, y1 = back
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    r = (cx - 1.6, cy - 1.6, cx + 1.6, cy + 1.6)
+    add_box(bm, layer, (r[0] - 0.4, r[1] - 0.4, r[2] + 0.4, r[3] + 0.4), base, base + 0.5, STONE,
+            STONE)  # fmt: skip
+    h = b["floor_height"] * MM
+    add_box(bm, layer, r, base + 0.5, base + h * 0.5, WOOD, WOOD)
+    curved_roof(bm, layer, r, base + h * 0.5, h * 0.3, roof, 0.8, 0.5)
+    rx0, ry0, rx1, ry1 = rect
+    mx, my = (rx0 + rx1) / 2, (ry0 + ry1) / 2
+    gx, gy = {"s": (mx, ry0 + 1.5), "n": (mx, ry1 - 1.5), "w": (rx0 + 1.5, my),
+              "e": (rx1 - 1.5, my)}[front]  # fmt: skip
+    torii(bm, layer, gx, gy, base, front in ("s", "n"), 3.0, 3.8)
+    for s in (-1, 1):
+        lx, ly = (gx + s * 2.6, gy) if front in ("s", "n") else (gx, gy + s * 2.6)
+        stone_lantern(bm, layer, lx, ly, base, colours["lamps_on"])
+
+
+def stone_lantern(bm, layer, x: float, y: float, z: float, lit: bool) -> None:
+    """A stone lantern: a pedestal, a light box glowing when lit, and a pointed cap."""
+    add_prism(bm, layer, (x, y), z, z + 0.25, 0.32, 0.28, 6, STONE)
+    add_prism(bm, layer, (x, y), z + 0.25, z + 1.0, 0.12, 0.12, 6, STONE)
+    glow = (1.0, 0.70, 0.36) if lit else STONE_DARK
+    add_box(bm, layer, (x - 0.22, y - 0.22, x + 0.22, y + 0.22), z + 1.0, z + 1.4, glow, glow,
+            EMISSIVE if lit else BASE)  # fmt: skip
+    add_prism(bm, layer, (x, y), z + 1.4, z + 1.75, 0.42, 0.0, 6, STONE)
+
+
+def training_yard(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A walled training yard: flagstones, wooden dummies and a rack of spears."""
+    x0, y0, x1, y1 = rect
+    add_box(bm, layer, rect, base, base + 0.06, STONE, (0.74, 0.70, 0.62))
+    for w in walls(rect):
+        add_box(bm, layer, w.slab(0.1, 0.9, -0.3, 0.0), base, base + 1.4, PLASTER, PLASTER)
+        add_box(bm, layer, w.slab(0.1, 0.9, -0.4, 0.1), base + 1.4, base + 1.6, roof, roof)
+    seed = b["lit_seed"]
+    n = 3 + mix32(seed, 1) % 3
+    for k in range(n):
+        x = x0 + (x1 - x0) * (k + 1) / (n + 1)
+        y = y0 + (y1 - y0) * (0.35 + 0.3 * (k % 2))
+        add_prism(bm, layer, (x, y), base, base + 1.9, 0.18, 0.16, 6, DARK_WOOD)
+        for dz, a in ((1.4, 0.0), (1.0, 1.6)):
+            dx, dy = 0.55 * math.cos(a + k), 0.55 * math.sin(a + k)
+            add_beam(bm, layer, (x - dx, y - dy, base + dz), (x + dx, y + dy, base + dz), 0.08,
+                     WOOD)  # fmt: skip
+    rack = (x0 + 1.0, y1 - 1.6, x0 + 4.0, y1 - 1.3)
+    add_box(bm, layer, rack, base, base + 1.4, WOOD, WOOD)
+    for k in range(6):
+        x = rack[0] + 0.2 + k * 0.5
+        add_beam(bm, layer, (x, rack[1] - 0.2, base), (x, rack[1] - 0.1, base + 2.6), 0.05,
+                 DARK_WOOD)  # fmt: skip
+        add_prism(bm, layer, (x, rack[1] - 0.1), base + 2.6, base + 2.9, 0.06, 0.0, 4, STEEL)
+
+
+def duel_stage(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """A raised stone stage for duels, with steps, red corner posts and banners."""
+    x0, y0, x1, y1 = rect
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    s = min(x1 - x0, y1 - y0) / 2 - 1.5
+    r = (cx - s, cy - s, cx + s, cy + s)
+    h = b["floor_height"] * MM
+    add_box(bm, layer, r, base, base + h, STONE_DARK, (0.80, 0.76, 0.66))
+    add_ring(bm, layer, r, base + h - 0.1, base + h + 0.05, 0.15, STONE, STONE)
+    front = front_of(b)
+    steps = (
+        side_strip((cx - 2.0, cy - s - 1.5, cx + 2.0, cy + s + 1.5), front, 1.5)
+        if front in ("s", "n")
+        else side_strip((cx - s - 1.5, cy - 2.0, cx + s + 1.5, cy + 2.0), front, 1.5)
+    )
+    add_box(bm, layer, steps, base, base + h * 0.5, STONE, STONE)
+    for k, (x, y) in enumerate(((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3]))):
+        add_prism(bm, layer, (x, y), base + h, base + h + 4.5, 0.18, 0.16, 6, LACQUER)
+        banner = colours["accent"] if k % 2 else LANTERN_RED
+        add_box(bm, layer, (x - 0.02, y - 0.5, x + 0.02, y + 0.5) if k % 2 else
+                (x - 0.5, y - 0.02, x + 0.5, y + 0.02), base + h + 2.0, base + h + 4.2, banner,
+                banner)  # fmt: skip
+
+
+def zen_garden(bm, layer, b, rect, base, colours, windows, roof) -> None:
+    """Raked gravel round a few mossy rocks, a red maple and a low wall."""
+    x0, y0, x1, y1 = rect
+    add_box(bm, layer, rect, base, base + 0.08, STONE, GRAVEL)
+    along_x = x1 - x0 >= y1 - y0
+    v = (y0 if along_x else x0) + 0.5
+    end = (y1 if along_x else x1) - 0.5
+    while v < end:
+        line = (x0 + 0.4, v, x1 - 0.4, v + 0.08) if along_x else (v, y0 + 0.4, v + 0.08, y1 - 0.4)
+        add_box(bm, layer, line, base + 0.08, base + 0.1, RAKE, RAKE)
+        v += 0.6
+    seed = b["lit_seed"]
+    for k in range(3 + mix32(seed, 2) % 3):
+        x = x0 + 1.5 + (x1 - x0 - 3.0) * (mix32(seed, 10 + k) % 1000) / 1000
+        y = y0 + 1.5 + (y1 - y0 - 3.0) * (mix32(seed, 20 + k) % 1000) / 1000
+        size = 0.6 + (mix32(seed, 30 + k) % 100) / 100
+        add_prism(bm, layer, (x, y), base, base + size * 0.6, size, size * 0.5, 5, ROCK_DARK,
+                  rotation=k)  # fmt: skip
+        add_prism(bm, layer, (x, y), base + size * 0.6, base + size * 0.9, size * 0.5, 0.0, 5,
+                  ROCK_MOSS, rotation=k)  # fmt: skip
+    add_prism(bm, layer, (x1 - 1.6, y1 - 1.6), base, base + 1.6, 0.14, 0.1, 5, TRUNK)
+    add_blob(bm, layer, (x1 - 1.6, y1 - 1.6), base + 1.2, base + 3.0, 1.3, 6, MAPLE)
+    for w in walls(rect):
+        add_box(bm, layer, w.slab(0, 1, -0.25, 0.0), base, base + 0.9, PLASTER, roof)
+
+
+ASIAN_SHAPES = {
+    "teahouse": layered_house, "inn": layered_house, "courtyard": courtyard_house,
+    "temple": temple_hall, "pagoda": pagoda_building, "bell_tower": bell_tower,
+    "watchtower": watchtower, "shrine": shrine, "yard": training_yard, "arena": duel_stage,
+    "zen": zen_garden,
+}  # fmt: skip
+
+
+def lm_pagoda(bm, layer, c, h, p, lit):
+    """A five-tiered pagoda on a stone terrace, with a red gate and stone lanterns."""
+    cx, cy = c
+    add_box(bm, layer, (cx - 11.0, cy - 11.0, cx + 11.0, cy + 11.0), CURB, CURB + 1.2, STONE,
+            STONE)  # fmt: skip
+    railing(bm, layer, (cx - 10.6, cy - 10.6, cx + 10.6, cy + 10.6), CURB + 1.2)
+    tiered_pagoda(bm, layer, c, CURB + 1.2, 12.0, h, TILES["black"], LACQUER, 5)
+    torii(bm, layer, cx, cy - 15.0, CURB, True, 5.0, 6.0)
+    for dx in (-4.0, 4.0):
+        stone_lantern(bm, layer, cx + dx, cy - 12.5, CURB, lit)
+
+
+def lm_tenshu(bm, layer, c, h, p, lit):
+    """A castle keep: a sloping stone base under white tiers with dark tiled roofs and
+    golden fish on the top ridge."""
+    cx, cy = c
+    base_h = h * 0.28
+    add_prism(bm, layer, (cx, cy), CURB, CURB + base_h, 15.0 * 1.41, 11.5 * 1.41, 4, STONE,
+              rotation=math.pi / 4)  # fmt: skip
+    z = CURB + base_h
+    tiers = 4
+    tier_h = (h - base_h) * 0.8 / tiers
+    for k in range(tiers):
+        s = 10.0 * (1 - 0.17 * k)
+        r = (cx - s, cy - s * 0.8, cx + s, cy + s * 0.8)
+        add_box(bm, layer, r, z, z + tier_h * 0.8, PLASTER, PLASTER)
+        add_ring(bm, layer, r, z + tier_h * 0.4, z + tier_h * 0.48, 0.03, DARK_WOOD, DARK_WOOD)
+        for w in walls(r):
+            count = max(2, int(w.length / 3.0))
+            for i in range(count):
+                t = (i + 0.5) / count
+                w.quad(bm, layer, t - 0.3 / w.length, t + 0.3 / w.length, z + tier_h * 0.5,
+                       z + tier_h * 0.72, 0.05, LIT_WINDOW if lit else DARK_WOOD,
+                       EMISSIVE if lit else BASE)  # fmt: skip
+        ridge = curved_roof(bm, layer, r, z + tier_h * 0.8, tier_h * 0.45, TILES["slate"],
+                            1.5, 0.9)  # fmt: skip
+        z += tier_h
+    for dx in (-3.0, 3.0):
+        add_prism(bm, layer, (cx + dx, cy), ridge, ridge + 1.0, 0.3, 0.1, 5, GOLD)
+
+
+def lm_sect_hall(bm, layer, c, h, p, lit):
+    """A martial sect's great hall on stepped terraces, a long stair up its middle, banners
+    on poles, and a training ground with dummies before it."""
+    cx, cy = c
+    z = CURB
+    for k in range(3):
+        s = 16.0 - k * 2.5
+        back = cy + 16.0
+        front = cy - 6.0 + k * 5.0
+        add_box(bm, layer, (cx - s, front, cx + s, back), z, z + 1.4, STONE, (0.80, 0.76, 0.68))
+        railing(bm, layer, (cx - s + 0.3, front + 0.3, cx + s - 0.3, back - 0.3), z + 1.4,
+                STONE_DARK)  # fmt: skip
+        add_box(bm, layer, (cx - 2.5, front - 2.0, cx + 2.5, front), z, z + 1.4, STONE_DARK,
+                STONE)  # fmt: skip
+        z += 1.4
+    hall = (cx - 10.0, cy + 5.0, cx + 10.0, cy + 14.0)
+    body_h = h * 0.4
+    add_box(bm, layer, (hall[0] + 1.2, hall[1] + 1.2, hall[2] - 1.2, hall[3] - 1.2), z,
+            z + body_h, LACQUER, LACQUER)  # fmt: skip
+    red_posts(bm, layer, hall, z, z + body_h, 2.5)
+    door = Wall("hall", None, (hall[0] + 1.2, hall[1] + 1.2), (hall[2] - 1.2, hall[1] + 1.2))
+    for t in (0.3, 0.5, 0.7):
+        door.quad(bm, layer, t - 0.06, t + 0.06, z, z + body_h * 0.7, 0.05,
+                  LIT_WINDOW if lit else PAPER, EMISSIVE if lit else BASE)  # fmt: skip
+    curved_roof(bm, layer, hall, z + body_h, 2.0, TILES["black"], 1.8, 1.0)
+    upper = (hall[0] + 3.0, hall[1] + 2.0, hall[2] - 3.0, hall[3] - 2.0)
+    add_box(bm, layer, upper, z + body_h + 1.0, z + body_h + 3.4, LACQUER, LACQUER)
+    ridge = curved_roof(bm, layer, upper, z + body_h + 3.4, h * 0.3, TILES["black"], 1.6, 1.0)
+    add_prism(bm, layer, (cx, (hall[1] + hall[3]) / 2), ridge, ridge + 1.0, 0.4, 0.0, 6, GOLD)
+    for k, dx in enumerate((-14.0, -8.0, 8.0, 14.0)):
+        x, y = cx + dx, cy - 13.0
+        add_prism(bm, layer, (x, y), CURB, CURB + 8.0, 0.12, 0.1, 6, DARK_WOOD)
+        banner = p["accent"] if k % 2 else LANTERN_RED
+        add_box(bm, layer, (x + 0.1, y - 0.03, x + 1.3, y + 0.03), CURB + 4.0, CURB + 7.8,
+                banner, banner)  # fmt: skip
+    for k in range(5):
+        x, y = cx - 8.0 + k * 4.0, cy - 17.0
+        add_prism(bm, layer, (x, y), CURB, CURB + 1.9, 0.18, 0.16, 6, DARK_WOOD)
+        add_beam(bm, layer, (x - 0.55, y, CURB + 1.4), (x + 0.55, y, CURB + 1.4), 0.08, WOOD)
+
+
+def lm_lake_pavilion(bm, layer, c, h, p, lit):
+    """A round pond with lotus leaves, an island pavilion and a zig-zag bridge to it."""
+    cx, cy = c
+    add_prism(bm, layer, (cx, cy), GRASS - 0.4, GRASS + 0.04, 19.0, 19.0, 20, STONE)
+    add_prism(bm, layer, (cx, cy), GRASS - 0.4, GRASS + 0.1, 18.2, 18.2, 20, WATER, GLOSS)
+    add_prism(bm, layer, (cx, cy), GRASS - 0.4, GRASS + 0.6, 5.0, 5.0, 12, STONE)
+    for k in range(6):
+        a = 2 * math.pi * k / 6
+        x, y = cx + 3.4 * math.cos(a), cy + 3.4 * math.sin(a)
+        add_prism(bm, layer, (x, y), GRASS + 0.6, GRASS + 0.6 + h * 0.4, 0.2, 0.2, 6, LACQUER)
+    railing(bm, layer, (cx - 3.6, cy - 3.6, cx + 3.6, cy + 3.6), GRASS + 0.6)
+    top = GRASS + 0.6 + h * 0.4
+    add_prism(bm, layer, (cx, cy), top, top + 0.5, 4.2, 5.4, 6, TILES["teal"], cap=False)
+    add_prism(bm, layer, (cx, cy), top + 0.5, top + h * 0.45, 5.4, 0.0, 6, TILES["teal"])
+    add_prism(bm, layer, (cx, cy), top + h * 0.45, top + h * 0.45 + 1.2, 0.25, 0.0, 6, GOLD)
+    path = ((cx, cy - 4.8), (cx + 3.5, cy - 8.5), (cx - 2.0, cy - 12.5), (cx + 1.0, cy - 18.6))
+    for a, b in zip(path, path[1:], strict=False):
+        add_beam(bm, layer, (*a, GRASS + 0.35), (*b, GRASS + 0.35), 1.6, (0.62, 0.58, 0.52))
+        for side in (-0.75, 0.75):
+            d = (b[0] - a[0], b[1] - a[1])
+            n = math.hypot(*d)
+            ox, oy = -d[1] / n * side, d[0] / n * side
+            add_beam(bm, layer, (a[0] + ox, a[1] + oy, GRASS + 1.2),
+                     (b[0] + ox, b[1] + oy, GRASS + 1.2), 0.1, LACQUER)  # fmt: skip
+    for k in range(14):
+        a = k * 2.4
+        rr = 9.0 + (k % 4) * 2.0
+        add_prism(bm, layer, (cx + rr * math.cos(a), cy + rr * math.sin(a)), GRASS + 0.1,
+                  GRASS + 0.14, 0.7, 0.7, 7, (0.30, 0.56, 0.20))  # fmt: skip
+        if k % 3 == 0:
+            add_prism(bm, layer, (cx + rr * math.cos(a), cy + rr * math.sin(a)), GRASS + 0.14,
+                      GRASS + 0.4, 0.15, 0.25, 5, (0.98, 0.66, 0.78))  # fmt: skip
+
+
+def rock_mass(bm, layer, rect, z0: float, z1: float, seed: int) -> None:
+    """A craggy cliff of stacked, jittered blocks, mossy on its ledges."""
+    x0, y0, x1, y1 = rect
+    layers = max(3, int((z1 - z0) / 3.0))
+    for k in range(layers):
+        j = (mix32(seed, k) % 100) / 100 - 0.5
+        shrink = 0.6 * k / layers
+        r = (x0 + shrink + j, y0 + shrink - j * 0.5, x1 - shrink + j * 0.5, y1 - shrink - j)
+        za, zb = z0 + (z1 - z0) * k / layers, z0 + (z1 - z0) * (k + 1) / layers
+        add_box(bm, layer, r, za, zb, ROCK if k % 2 else ROCK_DARK, ROCK_MOSS)
+
+
+def cliff_pavilion(bm, layer, x: float, y: float, z: float, along_x: bool, roof) -> None:
+    """A small pavilion on beams jutting from a cliff."""
+    r = (x - 2.2, y - 1.6, x + 2.2, y + 1.6) if along_x else (x - 1.6, y - 2.2, x + 1.6, y + 2.2)
+    add_box(bm, layer, r, z - 0.3, z, DARK_WOOD, DARK_WOOD)
+    for dx in (-1.6, 1.6):
+        px, py = (x + dx, y - 1.4) if along_x else (x - 1.4, y + dx)
+        add_beam(bm, layer, (px, py, z - 0.3), (px, py + (1.8 if along_x else 0),
+                                                 z - 3.0), 0.18, DARK_WOOD)  # fmt: skip
+    add_box(bm, layer, (r[0] + 0.3, r[1] + 0.3, r[2] - 0.3, r[3] - 0.3), z, z + 2.6, WOOD, WOOD)
+    railing(bm, layer, r, z)
+    curved_roof(bm, layer, (r[0] + 0.3, r[1] + 0.3, r[2] - 0.3, r[3] - 0.3), z + 2.6, 1.4, roof,
+                0.6, 0.4)  # fmt: skip
+
+
+def lm_hanging_temple(bm, layer, c, h, p, lit):
+    """A temple hung on a cliff face: pavilions at three heights on jutting beams, joined
+    by plank walkways."""
+    cx, cy = c
+    rock_mass(bm, layer, (cx - 7.0, cy, cx + 7.0, cy + 6.0), GRASS, GRASS + h, int(h * 100))
+    spots = ((cx - 3.5, cy - 1.6, GRASS + h * 0.3), (cx + 3.0, cy - 1.6, GRASS + h * 0.5),
+             (cx - 1.0, cy - 1.6, GRASS + h * 0.72))  # fmt: skip
+    for x, y, z in spots:
+        cliff_pavilion(bm, layer, x, y, z, True, TILES["black"])
+    for (ax, ay, az), (bx, by, bz) in zip(spots, spots[1:], strict=False):
+        add_beam(bm, layer, (ax, ay - 1.0, az), (bx, by - 1.0, bz), 0.9, WOOD)
+    add_beam(bm, layer, (cx - 5.0, cy - 1.0, GRASS), (spots[0][0], cy - 1.0, spots[0][2]), 0.9,
+             WOOD)  # fmt: skip
+
+
+def lm_peak_pavilion(bm, layer, c, h, p, lit):
+    """A pavilion and a twisted pine on top of a stone pillar."""
+    cx, cy = c
+    layers = 6
+    for k in range(layers):
+        r0 = 5.0 - 2.0 * k / layers
+        r1 = 5.0 - 2.0 * (k + 1) / layers
+        za, zb = GRASS + h * 0.8 * k / layers, GRASS + h * 0.8 * (k + 1) / layers
+        add_prism(bm, layer, (cx, cy), za, zb, r0, r1, 7, ROCK if k % 2 else ROCK_DARK,
+                  rotation=k * 0.6)  # fmt: skip
+    top = GRASS + h * 0.8
+    add_prism(bm, layer, (cx, cy), top, top + 0.4, 3.0, 2.6, 7, ROCK_MOSS)
+    r = (cx - 1.6, cy - 1.6, cx + 1.6, cy + 1.6)
+    red_posts(bm, layer, r, top + 0.4, top + 2.8, 3.2)
+    curved_roof(bm, layer, r, top + 2.8, 1.6, TILES["teal"], 0.7, 0.5)
+    pine(bm, layer, (cx + 2.2, cy + 1.0), top + 0.3, 3.0, 2.0)
+
+
+def pine(bm, layer, at, z: float, height: float, radius: float) -> None:
+    """A wind-shaped pine: a leaning trunk and flat layers of needles."""
+    x, y = at
+    add_beam(bm, layer, (x, y, z), (x + height * 0.25, y, z + height), 0.22, TRUNK)
+    for k in range(3):
+        t = 0.45 + 0.25 * k
+        px, pz = x + height * 0.25 * t + radius * 0.3 * (k - 1), z + height * t
+        add_prism(bm, layer, (px, y), pz, pz + 0.45, radius * (1 - 0.2 * k),
+                  radius * (0.7 - 0.15 * k), 7, (0.14, 0.34, 0.16))  # fmt: skip
+
+
+def lm_waterfall_shrine(bm, layer, c, h, p, lit):
+    """A waterfall down a cliff into a pool, a shrine on the bank and a red gate."""
+    cx, cy = c
+    rock_mass(bm, layer, (cx - 8.0, cy + 2.0, cx + 8.0, cy + 8.0), GRASS, GRASS + h, int(h * 77))
+    add_box(bm, layer, (cx - 1.5, cy + 1.7, cx + 1.5, cy + 2.0), GRASS, GRASS + h, WATER, FOAM,
+            GLOSS)  # fmt: skip
+    add_prism(bm, layer, (cx, cy - 2.0), GRASS - 0.3, GRASS + 0.1, 5.0, 5.0, 12, WATER, GLOSS)
+    add_prism(bm, layer, (cx, cy - 2.0), GRASS + 0.1, GRASS + 0.2, 1.6, 1.0, 8, FOAM)
+    r = (cx + 5.0, cy - 6.0, cx + 8.0, cy - 3.0)
+    add_box(bm, layer, r, GRASS, GRASS + 3.0, WOOD, WOOD)
+    curved_roof(bm, layer, r, GRASS + 3.0, 1.6, TILES["red"], 0.6, 0.4)
+    torii(bm, layer, cx + 6.5, cy - 8.0, GRASS, True, 2.6, 3.4)
+
+
+def lm_paifang(bm, layer, c, h, p, lit):
+    """A three-bay memorial gate of red columns under tiled roofs, the middle one higher."""
+    cx, cy = c
+    xs = (-4.5, -1.6, 1.6, 4.5)
+    for dx in xs:
+        add_box(bm, layer, (cx + dx - 0.5, cy - 0.5, cx + dx + 0.5, cy + 0.5), GRASS, GRASS + 0.8,
+                STONE, STONE)  # fmt: skip
+        add_prism(bm, layer, (cx + dx, cy), GRASS + 0.8, GRASS + h * (0.8 if abs(dx) < 2 else 0.62),
+                  0.3, 0.3, 8, LACQUER)  # fmt: skip
+    for a, b2, z, big in ((-4.5, -1.6, h * 0.62, False), (1.6, 4.5, h * 0.62, False),
+                          (-1.6, 1.6, h * 0.8, True)):  # fmt: skip
+        r = (cx + a - 0.4, cy - 0.6, cx + b2 + 0.4, cy + 0.6)
+        add_box(bm, layer, r, GRASS + z - 1.2, GRASS + z, LACQUER, GOLD)
+        curved_roof(bm, layer, r, GRASS + z, h * (0.14 if big else 0.1), TILES["teal"],
+                    0.7, 0.45)  # fmt: skip
+
+
+def build_peaks(plan, materials, collection) -> None:
+    """Karst pillars on the mountains, crowned with pines, and wooden houses on stilts
+    clinging to the slopes with stairs down."""
+    peaks = plan.get("peaks")
+    if not peaks or not (peaks["pillars"] or peaks["cliff_houses"]):
+        return
+    relief = Relief(plan)
+    lit = plan["lighting"]["lamps_on"]
+    bm, layer = new_bmesh()
+    for x_mm, y_mm, r_mm, h_mm in peaks["pillars"]:
+        rock_pillar(bm, layer, x_mm * MM, y_mm * MM, relief.at(x_mm, y_mm) - 3.0, r_mm * MM,
+                    h_mm * MM + 3.0, x_mm * 7 + y_mm)  # fmt: skip
+    for x_mm, y_mm, heading, floors in peaks["cliff_houses"]:
+        x, y = x_mm * MM, y_mm * MM
+        z = relief.at(x_mm, y_mm)
+        dx, dy = round(math.cos(math.radians(heading))), round(math.sin(math.radians(heading)))
+        floor = z + 1.2
+        windows = Windows(seed_of(x_mm, y_mm), 600 if lit else 0)
+        stilt_house(bm, layer, x, y, floor, z - 4.0, floors, windows, (x_mm + y_mm) % 2 == 1, lit,
+                    (dx, dy))  # fmt: skip
+        # Stairs down the slope towards the valley.
+        step_z = floor - 0.2
+        for k in range(40):
+            sx, sy = x + dx * (3.0 + 0.8 * k), y + dy * (3.0 + 0.8 * k)
+            ground = relief.at(sx / MM, sy / MM)
+            if step_z < ground + 0.1:
+                break
+            add_box(bm, layer, (sx - 0.6, sy - 0.6, sx + 0.6, sy + 0.6) if not dx else
+                    (sx - 0.4, sy - 0.6, sx + 0.4, sy + 0.6), step_z - 0.15, step_z, WOOD,
+                    WOOD)  # fmt: skip
+            if k % 3 == 0:
+                add_box(bm, layer, (sx - 0.08, sy - 0.08, sx + 0.08, sy + 0.08), ground - 0.5,
+                        step_z, TIMBER, TIMBER)  # fmt: skip
+            step_z -= 0.5
+    new_object("peaks", bm, materials, collection)
+
+
+def rock_pillar(bm, layer, x: float, y: float, z0: float, r: float, h: float, seed: int,
+                layers: int = 6, taper: float = 0.35, pavilion=None) -> float:  # fmt: skip
+    """A karst pillar of jittered rock drums with mossy ledges, a pine on its top and, one
+    time in three (or when `pavilion` says so), a little pavilion. Returns its top."""
+    for k in range(layers):
+        ra = r * (1.0 - taper * k / layers) * (0.9 + 0.2 * (mix32(seed, k) % 100) / 100)
+        rb = r * (1.0 - taper * (k + 1) / layers)
+        za, zb = z0 + h * k / layers, z0 + h * (k + 1) / layers
+        add_prism(bm, layer, (x, y), za, zb, ra, rb, 7, ROCK if k % 2 else ROCK_DARK,
+                  rotation=mix32(seed, k + 9) % 7)  # fmt: skip
+        if k and mix32(seed, k + 30) % 3 == 0:
+            a = (mix32(seed, k + 40) % 628) / 100
+            add_blob(bm, layer, (x + ra * 0.85 * math.cos(a), y + ra * 0.85 * math.sin(a)), za,
+                     za + 1.4, 0.9 + r * 0.08, 6, ROCK_MOSS)  # fmt: skip
+    top = z0 + h
+    add_prism(bm, layer, (x, y), top, top + 0.6, r * (1 - taper) * 0.95, r * 0.4, 7, ROCK_MOSS)
+    pine(bm, layer, (x - r * 0.2, y), top + 0.4, 3.0 + r * 0.4, 1.4 + r * 0.25)
+    if pavilion if pavilion is not None else mix32(seed, 50) % 3 == 0:
+        p = (x + r * 0.15 - 1.2, y - 1.2, x + r * 0.15 + 1.2, y + 1.2)
+        red_posts(bm, layer, p, top + 0.6, top + 2.6, 2.4)
+        curved_roof(bm, layer, p, top + 2.6, 1.2, TILES["teal"], 0.5, 0.35)
+    return top
+
+
+def stilt_house(bm, layer, x: float, y: float, floor: float, ground: float, floors: int,
+                windows, thatch: bool, lit: bool, toward=(0, -1)) -> None:  # fmt: skip
+    """A wooden house on tall stilts, with a balcony, a lantern and a thatched or tiled
+    roof."""
+    r = (x - 2.4, y - 2.4, x + 2.4, y + 2.4)
+    for px, py in ((r[0] + 0.3, r[1] + 0.3), (r[2] - 0.3, r[1] + 0.3), (r[2] - 0.3, r[3] - 0.3),
+                   (r[0] + 0.3, r[3] - 0.3)):  # fmt: skip
+        add_box(bm, layer, (px - 0.15, py - 0.15, px + 0.15, py + 0.15), ground, floor, TIMBER,
+                TIMBER)  # fmt: skip
+    top = floor + floors * 2.8
+    body = (r[0] + 0.2, r[1] + 0.2, r[2] - 0.2, r[3] - 0.2)
+    add_box(bm, layer, body, floor, top, WOOD, WOOD)
+    add_box(bm, layer, r, floor - 0.25, floor, DARK_WOOD, DARK_WOOD)
+    railing(bm, layer, r, floor, DARK_WOOD)
+    for w in walls(body):
+        paper_windows(bm, layer, w, floor, floors, 2.8, windows)
+    if thatch:
+        add_gable(bm, layer, body, top, 2.6, THATCH, WOOD, 0.8)
+    else:
+        curved_roof(bm, layer, body, top, 1.8, TILES["black"], 0.8, 0.5)
+    hanging_lantern(bm, layer, x + toward[0] * 2.6, y + toward[1] * 2.6, floor + 2.4, lit)
+
+
+def mountain_block(ground, ground_layer, bm, layer, entry, season, lit) -> None:
+    """A rocky mountain filling a town block: a main peak with ledges and a pavilion on
+    top, pillars round it, and houses on stilts against its flanks, each with a wooden
+    stair zig-zagging down to the street."""
+    grass = GRASS_BY_SEASON[season]
+    for part in entry["polygons"]:
+        add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, GRASS, CURB_SIDE, grass)
+    m = entry["mountain"]
+    x0, y0, x1, y1 = (min(p[0] for part in entry["polygons"] for p in part) * MM,
+                      min(p[1] for part in entry["polygons"] for p in part) * MM,
+                      max(p[0] for part in entry["polygons"] for p in part) * MM,
+                      max(p[1] for part in entry["polygons"] for p in part) * MM)  # fmt: skip
+    cx, cy, r, h = (v * MM for v in m["peak"])
+    seed = m["peak"][0] * 3 + m["peak"][1]
+    rock_pillar(bm, layer, cx, cy, GRASS - 0.5, r * 1.15, h, seed, 9, 0.7, True)
+    for x, y, rr, hh in m["spires"]:
+        rock_pillar(bm, layer, x * MM, y * MM, GRASS - 0.5, rr * MM, hh * MM, x * 5 + y)
+    windows = Windows(seed, 600 if lit else 0)
+    for k, (x_mm, y_mm, heading, z_mm) in enumerate(m["houses"]):
+        x, y, floor = x_mm * MM, y_mm * MM, GRASS + z_mm * MM
+        dx, dy = round(math.cos(math.radians(heading))), round(math.sin(math.radians(heading)))
+        stilt_house(bm, layer, x + dx * 1.2, y + dy * 1.2, floor, GRASS, 1, windows, k % 2 == 1,
+                    lit, (dx, dy))  # fmt: skip
+        # A stair along the flank, turning back at the block's edge.
+        tx, ty = -dy, dx
+        sx, sy = x + dx * 3.2, y + dy * 3.2
+        z = floor - 0.2
+        while z > GRASS + 0.2:
+            nx, ny = sx + tx * 0.6, sy + ty * 0.6
+            if not (x0 + 1.0 <= nx <= x1 - 1.0 and y0 + 1.0 <= ny <= y1 - 1.0):
+                tx, ty = -tx, -ty
+                sx, sy = sx + dx * 1.2, sy + dy * 1.2
+                continue
+            sx, sy = nx, ny
+            add_box(bm, layer, (sx - 0.5, sy - 0.5, sx + 0.5, sy + 0.5), z - 0.15, z, WOOD, WOOD)
+            if int(z * 2) % 4 == 0:
+                add_box(bm, layer, (sx - 0.07, sy - 0.07, sx + 0.07, sy + 0.07), GRASS, z,
+                        TIMBER, TIMBER)  # fmt: skip
+            z -= 0.45
+
+
+def water_gates(plan, materials, collection) -> None:
+    """Red gates standing in the water, their feet below its surface."""
+    gates = plan.get("water_torii")
+    if not gates:
+        return
+    bm, layer = new_bmesh()
+    for x_mm, y_mm, heading in gates:
+        torii(bm, layer, x_mm * MM, y_mm * MM, WATER_LEVEL - 1.2, heading == 90, 6.0, 8.5)
+    new_object("water_torii", bm, materials, collection)
+
+
+def seed_of(x_mm: int, y_mm: int) -> int:
+    return (x_mm * 73856093 ^ y_mm * 19349663) & 0xFFFFFFFF
+
+
+def bamboo(bm, layer, height: float, radius: float) -> None:
+    """A clump of bamboo: slim green culms with tufts of leaves at their tops."""
+    for k in range(5):
+        a = 2 * math.pi * k / 5
+        x, y = radius * 0.35 * math.cos(a), radius * 0.35 * math.sin(a)
+        h = height * (0.75 + 0.06 * k)
+        add_prism(bm, layer, (x, y), 0.0, h, 0.07, 0.05, 4, BAMBOO)
+        add_blob(bm, layer, (x * 1.6, y * 1.6), h - 1.6, h + 0.3, radius * 0.45, 5,
+                 (0.36, 0.60, 0.18))  # fmt: skip
+
+
+def sampan(bm, layer, length: float, paint) -> None:
+    """A covered river boat: a long low hull under an arched mat awning, with a pole."""
+    hull(bm, layer, length, 2.4, 0.4, 0.5, HULL_WOOD, WOOD, 0.22)
+    segs = 6
+    for k in range(segs):
+        a0, a1 = math.pi * k / segs, math.pi * (k + 1) / segs
+        p0 = (0.95 * math.cos(a0), 0.5 + 0.95 * math.sin(a0))
+        p1 = (0.95 * math.cos(a1), 0.5 + 0.95 * math.sin(a1))
+        add_face(bm, layer, ((-length * 0.25, p0[0], p0[1]), (length * 0.15, p0[0], p0[1]),
+                             (length * 0.15, p1[0], p1[1]), (-length * 0.25, p1[0], p1[1])),
+                 AWNING_MAT)  # fmt: skip
+    add_beam(bm, layer, (-length * 0.45, 0.0, 0.5), (-length * 0.6, 0.6, 3.5), 0.06, WOOD)
+    add_box(bm, layer, (length * 0.2, -0.3, length * 0.3, 0.3), 0.5, 0.9, paint, paint)
+
+
+def toro_mesh(name: str, lit: bool, materials):
+    """A red paper lantern hanging from a dark wooden post's arm, over a stone foot,
+    glowing when the lamps are on."""
+    bm, layer = new_bmesh()
+    add_prism(bm, layer, (0.0, 0.0), 0.0, 0.4, 0.3, 0.24, 6, STONE)
+    add_box(bm, layer, (-0.09, -0.09, 0.09, 0.09), 0.4, 3.8, DARK_WOOD, DARK_WOOD)
+    add_box(bm, layer, (0.0, -0.05, 1.0, 0.05), 3.65, 3.75, DARK_WOOD, DARK_WOOD)
+    add_prism(bm, layer, (0.95, 0.0), 3.75, 3.95, 0.25, 0.0, 6, DARK_WOOD)
+    hanging_lantern(bm, layer, 0.95, 0.0, 3.6, lit)
+    return finish_mesh(name, bm, materials)
 
 
 # ----------------------------------------------------------------------------- ruins
@@ -5325,7 +6406,10 @@ def build_walls(plan, materials, collection) -> None:
         for ex, ey in ends:
             tower = (ex - 2.6, ey - 2.6, ex + 2.6, ey + 2.6)
             add_box(bm, layer, tower, GRASS - 1.0, GRASS + 9.0, WALL_STONE, WALL_STONE)
-            add_hip(bm, layer, tower, GRASS + 9.0, oklch(plan["traits"]["palette"]["roof"]))
+            if ASIAN_ROOFS:
+                curved_roof(bm, layer, tower, GRASS + 9.0, 2.2, TILES["black"], 0.9, 0.6)
+            else:
+                add_hip(bm, layer, tower, GRASS + 9.0, oklch(plan["traits"]["palette"]["roof"]))
     new_object("walls", bm, materials, collection)
 
 
@@ -5431,6 +6515,8 @@ def build_props(plan, materials, scene_collection) -> None:
         lamp = lantern_mesh("lamp", lit, materials)
     elif BRAZIERS:
         lamp = brazier_mesh("lamp", lit, materials)
+    elif STONE_LANTERNS:
+        lamp = toro_mesh("lamp", lit, materials)
     else:
         lamp = lamp_mesh("lamp", lit, materials)
     if not NO_LAMPS:
@@ -5657,6 +6743,9 @@ def galley(bm, layer, length: float, width: float, paint) -> None:
 def boat_mesh(name: str, kind: str, length, width, paint, lit: bool, materials):
     """Boats along +x centred on the origin, floating at z = 0."""
     bm, layer = new_bmesh()
+    if SAMPANS and kind != "rowboat":
+        sampan(bm, layer, min(12.0, max(8.0, length * 0.5)), paint)
+        return finish_mesh(name, bm, materials)
     if GALLEYS and kind != "rowboat":
         galley(bm, layer, max(14.0, length * 0.6), max(3.6, width * 0.6), paint)
         return finish_mesh(name, bm, materials)
@@ -6446,7 +7535,12 @@ def farmland(bm, layer, plan, season: str) -> None:
     crops = CROPS_BY_SEASON[season]
     for x0, y0, x1, y1, crop in plan["countryside"]["fields"]:
         rect = rect_m((x0, y0, x1, y1))
-        add_box(bm, layer, rect, 0.1, 0.16, SOIL, SOIL)
+        if PADDIES:
+            # A flooded paddy behind low earth dikes.
+            add_ring(bm, layer, rect, 0.1, 0.45, 0.35, BANK, (0.44, 0.58, 0.24))
+            add_box(bm, layer, rect, 0.1, 0.2, BANK, PADDY_WATER, GLOSS)
+        else:
+            add_box(bm, layer, rect, 0.1, 0.16, SOIL, SOIL)
         along_x = rect[2] - rect[0] >= rect[3] - rect[1]
         across = (rect[1], rect[3]) if along_x else (rect[0], rect[2])
         v = across[0] + 0.4
@@ -6456,6 +7550,8 @@ def farmland(bm, layer, plan, season: str) -> None:
             if MEDITERRANEAN:
                 # A vineyard: low rows of vines on posts.
                 add_box(bm, layer, row, 0.16, 1.1, VINE, VINE)
+            elif PADDIES:
+                add_box(bm, layer, row, 0.16, 0.5, RICE_BY_SEASON[season], RICE_BY_SEASON[season])
             else:
                 add_box(bm, layer, row, 0.16, 0.42, crops[crop], crops[crop])
             v += 1.8
@@ -6470,7 +7566,10 @@ def farmland(bm, layer, plan, season: str) -> None:
             while y <= rect[3] - 2.0:
                 trunk = (x - 0.12, y - 0.12, x + 0.12, y + 0.12)
                 add_box(bm, layer, trunk, 0.13, 1.3, TRUNK, TRUNK)
-                if MEDITERRANEAN:
+                if PADDIES:
+                    # Tea: round-topped bushes in rows.
+                    add_blob(bm, layer, (x, y), 0.13, 1.2, 1.5, 7, TEA)
+                elif MEDITERRANEAN:
                     add_blob(bm, layer, (x, y), 0.9, 2.6, 1.3, 7, OLIVE)
                 elif season == "winter":
                     add_blob(bm, layer, (x, y), 1.1, 2.5, 0.9, 6, (0.45, 0.36, 0.28))
@@ -7401,6 +8500,8 @@ def main(argv: list[str]) -> None:
     build_tombs(plan, materials, collection)
     build_moat(plan, materials, collection)
     build_pastures(plan, materials, collection)
+    build_peaks(plan, materials, collection)
+    water_gates(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
     if args.holograms_in_glb:
         add_holograms(plan, collection)

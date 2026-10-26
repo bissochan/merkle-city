@@ -381,6 +381,8 @@ def inset_edges(poly: Sequence[Point], distances: Sequence[int]) -> Polygon | No
     for k in range(n):
         a, b = poly[k], poly[(k + 1) % n]
         d = (b[0] - a[0], b[1] - a[1])
+        if d == (0, 0):
+            return None  # a repeated corner has no edge to move
         lines.append((offset(a, d, distances[k]), d))
     out = []
     for k in range(n):

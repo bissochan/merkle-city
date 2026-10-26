@@ -51,7 +51,10 @@ HEIGHT_MM = {
     "waterfall_temple": (14_000, 18_000), "ruined_arena": (10_000, 14_000),
     "great_gate": (16_000, 22_000), "broken_tower": (8_000, 14_000),
     "stone_circle": (3_000, 4_500), "broken_aqueduct": (8_000, 11_000),
-    "market_square": (6_000, 8_000),
+    "market_square": (6_000, 8_000), "pagoda": (24_000, 32_000), "tenshu": (20_000, 28_000),
+    "sect_hall": (14_000, 20_000), "lake_pavilion": (8_000, 12_000),
+    "hanging_temple": (16_000, 22_000), "peak_pavilion": (20_000, 30_000),
+    "waterfall_shrine": (12_000, 16_000), "paifang": (8_000, 11_000),
     "town_hall": (24_000, 32_000), "gallows": (4_000, 5_000), "farmstead": (6_000, 8_000),
 }  # fmt: skip
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
@@ -59,7 +62,9 @@ MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000
                  "gallows": 10_000, "farmstead": 22_000, "wind_pump": 8_000,
                  "wind_turbine": 12_000, "greenhouse_farm": 20_000, "spaceport": 22_000,
                  "solar_field": 22_000, "radar": 12_000, "broken_tower": 12_000,
-                 "stone_circle": 16_000, "broken_aqueduct": 22_000}  # fmt: skip
+                 "stone_circle": 16_000, "broken_aqueduct": 22_000, "hanging_temple": 16_000,
+                 "peak_pavilion": 12_000, "waterfall_shrine": 18_000,
+                 "paifang": 10_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
 BIG_CITY_SCALE = 2
 """From this scale on, a city always has a major landmark and more minor ones."""

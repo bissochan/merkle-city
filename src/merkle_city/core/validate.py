@@ -24,7 +24,7 @@ from merkle_city.core.poly import (
     strip_polygon,
 )
 from merkle_city.core.props import vehicle_circles, vehicle_corners
-from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, STEP_MM, flat_grid
+from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, MOUNTAIN_MAX_MM, STEP_MM, flat_grid
 from merkle_city.core.river import BANK_MM, River, point_near, polygon_near, rect_near
 from merkle_city.core.waterlife import (
     BRIDGE_MARGIN_MM,
@@ -269,6 +269,13 @@ def _style_extras(plan: dict[str, Any], river: River | None) -> list[str]:
         elif any(_overlap(r, w) for w in water) or any(
                 polygons_overlap(rect_polygon(r), c) for c in city):  # fmt: skip
             problems.append(f"town work at {r[0]}, {r[1]} stands in the water or the city")
+    peaks = plan.get("peaks") or {"pillars": [], "cliff_houses": []}
+    for x, y, *_ in peaks["pillars"] + peaks["cliff_houses"]:
+        if not contains(site, (x, y, x, y)) or any(contains(w, (x, y, x, y)) for w in water):
+            problems.append(f"pillar or cliff house at {x}, {y} is off the site or in the water")
+    for x, y, _ in plan.get("water_torii", []):
+        if not contains(site, (x, y, x, y)):
+            problems.append(f"gate in the water at {x}, {y} is off the site")
     built = {lot["id"] for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build"}
     for item in plan.get("holograms", []) + plan.get("corporate", []):
         if item["lot"] not in built:
@@ -349,7 +356,8 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     if step != STEP_MM or relief["origin"] != [x0, y0] or (len(heights[0]), len(heights)) != size:
         return ["the relief grid does not cover the site"]
     problems = []
-    if any(not 0 <= h <= MAX_HEIGHT_MM for row in heights for h in row):
+    top = MOUNTAIN_MAX_MM if plan["traits"]["style"] == "asian" else MAX_HEIGHT_MM
+    if any(not 0 <= h <= top for row in heights for h in row):
         problems.append("a relief height is out of range")
     flat = [bbox(item["polygon"]) for key in ("streets", "intersections") for item in plan[key]]
     flat += [bbox(p) for b in plan["blocks"] for p in b["polygons"]]

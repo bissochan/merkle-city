@@ -1,4 +1,4 @@
-# City plan format (plan_version 30, planner/30)
+# City plan format (plan_version 31, planner/31)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1, futuristic 1, ruins 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1, futuristic 1, ruins 1, asian 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -253,7 +253,12 @@ countryside landmarks: spaceport 35, solar field 35, radar 30. `ruins`: day 55, 
 `ruin`; terrain river 45, lake 35, seafront 20, a river or lake 70% wider; layout organic
 35, warped 30, radial 20, grid 15; major landmarks step pyramid 30, waterfall temple 30,
 ruined arena 20, great gate 20; 2–4 countryside landmarks: broken tower 35, stone circle
-35, broken aqueduct 30. A winding layout (warped
+35, broken aqueduct 30. `asian`: day 50, sunset 20, dawn 15, night 15; spring 40,
+autumn 30, summer 20, winter 10; fog 1 in 3; palette `asian`; terrain river 40, lake 35,
+seafront 15, inland 10; layout grid 35, organic 30, warped 20, radial 15; major landmarks
+(always one) pagoda 30, tenshu (a castle keep) 25, sect hall 25, lake pavilion 20; 2–3
+countryside landmarks: hanging temple 30, peak pavilion 25, waterfall shrine 25, paifang
+20. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -464,6 +469,58 @@ The builder's metropolis look has a clear blue sky and glossy curtain glass.
   (16–26 m), a roofless `house` 20 (5–8 m), a stepped `terrace` 10 (5–8 m) or a `pool`
   8. Its `decay` (0–65535) seeds how the builder breaks, tilts and overgrows it.
 
+`asian` (`core/asian.py`), drawn from the root (streams `asian`, `solar-density`,
+`mountain-blocks`, `hamlets`, `peaks`, `water-torii`):
+
+- There is no port and no railway, a third of the traffic drawn as carts; half the towns
+  with at least 6 blocks are walled; the countryside holds 2–3 woods, 3–5 fields (rice
+  paddies) and 1–2 orchards (tea), and a forest round the town; the relief has
+  mountains (see `site.relief`).
+- Half the towns are `dense` (as solarpunk's): a dry block is a park 1 in 30 times,
+  else 1 in 8.
+- Every building takes an `asian` role on one rectangle of its lot: a church lot a
+  `temple`, a cinema an `inn`, a theatre a `bell_tower`, a skyscraper a `pagoda`; an
+  office lot a `teahouse` 30, a `courtyard` house 25, an `inn` 15, a `temple` 10, a
+  `watchtower` 10 or a training `yard` 10; an apartment lot a row of `machiya` 35, a
+  teahouse 25, a courtyard 20, an inn 10, a watchtower 5 or a yard 5; any other lot
+  machiya 40, a `hut` 25, a courtyard 15, a teahouse 10, a `shrine` 5 or a raked `zen`
+  garden 5. A dense town's mix: office teahouse 35, inn 20, courtyard 20, machiya 15,
+  temple 5, watchtower 5; apartment machiya 50, teahouse 30, inn 10, courtyard 10; other
+  machiya 70, hut 15, teahouse 10, shrine 5. A kind too big for its lot (temple 12 m,
+  courtyard 12 m, yard 10 m, pagoda 8 m, zen 8 m, bell tower 6 m, shrine and watchtower
+  5 m on its shorter side), or a second tall one (temple, pagoda, bell or watchtower) on
+  a block, is machiya. The town's first yard is a raised duelling `arena` 1 in 2 times.
+  Machiya 1–2 floors, teahouses and inns 2–3, courtyards and huts 1, of 3.2 m, one more
+  in a dense town (not a hut); a temple 9–13 m, watchtower 12–18 m, bell tower 10–14 m,
+  pagoda 16–26 m, shrine 4–6 m, yard and zen 0.5 m, arena 1.5 m. `tiles` is the roof's
+  colour: black 35, teal 20, orange 15, slate 15, jade 10, red 5.
+- In a town of at least 4 blocks a dry block (not the first, not a landmark) is a
+  `mountain` 2 in 3 times, then a second 1 in 3 times: `mountain.peak` `[x, y, radius,
+  height]` over the block's largest rectangle (radius 0.6 of its half side, 26–40 m
+  high), 2–4 `spires` `[x, y, radius, height]` (3–6 m, 12–28 m) and up to four `houses`
+  `[x, y, heading, z]` against the peak's flanks at 25–55% of its height, facing its
+  edge. Its `lots` are empty, and plants and benches keep off it.
+- A park holds a hamlet: `park.houses` `[x0, y0, x1, y1, floors, tiles]`, 6 × 7.5 m on
+  an 8.5 × 10 m grid (7 × 8.5 m, dense), each kept 2 in 3 times (9 in 10, dense), 1–2
+  floors (1–3, dense), inside the block, 1 m clear of its paths, beds and pond, 3.5 m
+  from its walks and off the river's banks; plants and benches keep off them.
+- `peaks.pillars` `[x, y, radius, height]`: 4–8 karst pillars (2.5–5 m, 14–34 m) on
+  relief vertices at least 8 m high, 12 m apart, 6 m inside the slab;
+  `peaks.cliff_houses` `[x, y, heading, floors]`: 4–9 houses on stilts (1–2 floors) on
+  vertices 5–30 m high, 9 m apart and from the pillars, facing the slab's middle.
+  Plants keep 1.5 m off a pillar and 5 m off a cliff house.
+- `water_torii` `[x, y, heading]`: 1–2 red gates in a river or a lake, at quarter
+  points along its course, or one in the sea 14 m off the shore, 12 m from any street and
+  from the slab's edge, 36 m apart; boats within 9 m of one are taken away.
+
+The builder's Asian look: curved tiled roofs, red lacquer, white plaster and warm wood;
+ochre earth streets, light stone sidewalks and plazas with a red ring; humped stone
+bridges with red railings; sampans; red paper lanterns on wooden posts for lamps;
+bamboo for poplars and wind-shaped pines for conifers; cherry pink in spring (white
+blossom in summer) and red maples in autumn; rice paddies and tea; bare rock and moss on
+steep slopes and terraced bands on gentler ones; white walls with curved roofs on their
+towers; white cranes for birds.
+
 The builder's ruins look: sandy streets and plazas, dirt paths, turquoise water, broken
 bridges whose middle third is stepping stones, palms, moss and ivy on the stone, and
 green trees in every season.
@@ -489,7 +546,8 @@ sidewalks, hay-coloured ground, stone pines, cypresses and olives, vineyards and
 groves, horti in the parks, braziers for lamps, galleys for the larger boats and stone
 bridges on arches.
 
-`dense` is false in every other style, which also leaves `holograms`, `corporate`,
+`dense` is false in every other style, which also leaves `peaks` without pillars or
+cliff houses, `water_torii`, `holograms`, `corporate`,
 `skybridges`, `favelas`, `walls` and
 `tombs`, `moat` and `countryside.pastures` empty, `aqueduct` null,
 `sewers` with no manholes or outfalls and `elevated` null. The builder draws the
@@ -846,7 +904,9 @@ shares) and the box, as polygons, with meadow trees, and `site.fill` is the slab
 minus the box. Streets, intersections, blocks, `site.apron`, `site.water`,
 `site.promenade` and `site.fill` tile the slab exactly.
 
-`site.relief` gives the countryside soft hills while the city stays flat:
+`site.relief` gives the countryside soft hills (an Asian town's mountains: 10–14,
+30–60 m across, 22–42 m high, centred from 20 m outside to 6 m inside the edge, capped
+at 48 m) while the city stays flat:
 `heights[j][i]` (mm) at `origin + (i, j) · step`, with `step` 4 m, over the
 whole slab (one row and column past its far edges). `hills` lists the
 `[x, y, radius, height]` that shape it, 6–10 from the terrain seed, centred near

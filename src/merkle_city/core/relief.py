@@ -29,6 +29,12 @@ MAX_HEIGHT_MM = 14_000
 HILL_OFFSET_MM = (-14_000, 10_000)
 """Hill centres lie near the slab's edge, from outside (negative) to inside, so the
 countryside border gets them and the slab's cut runs through them."""
+MOUNTAINS = (10, 14)
+MOUNTAIN_RADIUS_MM = (30_000, 60_000)
+MOUNTAIN_HEIGHT_MM = (22_000, 42_000)
+MOUNTAIN_MAX_MM = 48_000
+MOUNTAIN_OFFSET_MM = (-20_000, 6_000)
+"""A mountain style's steep peaks round the valley, rising over the same ramp."""
 
 
 def _flat_rect(heights_flat, origin, n, rect: Rect, margin: int) -> None:
@@ -110,24 +116,30 @@ def _chamfer(flat: list[list[bool]]) -> list[list[int]]:
 
 
 def plan_relief(site: Rect, flat_rects: list[Rect], river: River | None,
-                terrain_seed: bytes) -> dict[str, Any]:  # fmt: skip
-    """Hills and the height grid over the slab (a vertex every STEP_MM from its corner)."""
+                terrain_seed: bytes, mountains: bool = False) -> dict[str, Any]:  # fmt: skip
+    """Hills, or mountains, and the height grid over the slab (a vertex every STEP_MM from
+    its corner)."""
     stream = Stream(terrain_seed, "relief")
+    count, radius_mm, height_mm, offset_mm, top = (
+        (MOUNTAINS, MOUNTAIN_RADIUS_MM, MOUNTAIN_HEIGHT_MM, MOUNTAIN_OFFSET_MM, MOUNTAIN_MAX_MM)
+        if mountains
+        else (HILLS, HILL_RADIUS_MM, HILL_HEIGHT_MM, HILL_OFFSET_MM, MAX_HEIGHT_MM)
+    )
     x0, y0, x1, y1 = site
     nx, ny = (x1 - x0) // STEP_MM + 2, (y1 - y0) // STEP_MM + 2
     side = x1 - x0
     hills = []
-    for k in range(stream.fork("count").between(*HILLS)):
+    for k in range(stream.fork("count").between(*count)):
         s = stream.fork(f"hill{k}")
         edge, along = divmod(s.below(4 * side), side)
-        inward = s.between(*HILL_OFFSET_MM)
+        inward = s.between(*offset_mm)
         x, y = (
             (x0 + along, y0 + inward),
             (x1 - inward, y0 + along),
             (x1 - along, y1 - inward),
             (x0 + inward, y1 - along),
         )[edge]
-        hills.append([x, y, s.between(*HILL_RADIUS_MM), s.between(*HILL_HEIGHT_MM)])
+        hills.append([x, y, s.between(*radius_mm), s.between(*height_mm)])
 
     flat = flat_grid(site, flat_rects, river, FLAT_MM)
     dist = _chamfer(flat)
@@ -149,7 +161,7 @@ def plan_relief(site: Rect, flat_rects: list[Rect], river: River | None,
                     total += height * (r2 - d2) ** 2 // (r2 * r2)
             t = min(1000, dist[j][i] * STEP_MM * 1000 // (3 * RAMP_MM))
             smooth = t * t * (3000 - 2 * t) // 1_000_000
-            row.append(min(MAX_HEIGHT_MM, total) * smooth // 1000)
+            row.append(min(top, total) * smooth // 1000)
         heights.append(row)
     return {"step": STEP_MM, "origin": [x0, y0], "hills": hills, "heights": heights}
 

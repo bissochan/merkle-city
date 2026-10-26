@@ -20,7 +20,10 @@ def buildings(plan):
 
 def test_countryside_features_appear():
     seen: Counter = Counter()
-    for i in range(40):
+    # Only the modern styles lay a railway: look until enough of them have.
+    for i in range(200):
+        if seen["railway"] >= 15 and seen["port"]:
+            break
         plan = build_plan(dataset(i.to_bytes(2, "big"), 9))
         country = plan["countryside"]
         seen["railway"] += bool(country["railway"])
@@ -37,7 +40,9 @@ def test_countryside_features_appear():
 
 def test_civic_buildings_and_skyscrapers_appear():
     kinds: Counter = Counter()
-    for i in range(400):
+    for i in range(1000):
+        if all(kinds[n] for n, _ in CIVIC) and all(kinds[n] for n, _ in SKYSCRAPER_SHAPES):
+            break
         plan = build_plan(dataset(i.to_bytes(2, "big"), 9 * 32))
         if plan["traits"]["style"] != "contemporary":
             continue  # other styles turn their buildings into their own
