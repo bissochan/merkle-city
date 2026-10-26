@@ -279,3 +279,12 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   tonde con jacaranda; supertree, biodomi, cupole geodetiche, torri del vento.
 - Metà delle città sono dense: quasi solo torri e condomini alti. Palme, cascate lungo le
   facciate e piscine sui tetti; tram bianco sopraelevato, passerelle, dirigibili nel render.
+
+## Futuristico (planner/29) — decisioni confermate
+
+- Città retrofuturista luminosa: torri di dieci forme (ago con dischi, cono, goccia,
+  piramide, pagoda di vetro, canne d'organo, torre torta, lama, elica, fungo), cubi di vetro
+  a costoloni, cupole, blocchi bianchi; Space Needle, sfera, fontana scultura, arco;
+  spazioporti, radar, campi solari.
+- Bianco, azzurro, turchese, viola e magenta; alberi verde mela in ogni stagione;
+  monorotaia bianca e navette volanti nel render.

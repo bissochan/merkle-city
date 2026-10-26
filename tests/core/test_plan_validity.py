@@ -7,7 +7,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from merkle_city.core.landmarks import MAJOR, MINOR, _pick
-from merkle_city.core.plan import build_plan, root_leaves
+from merkle_city.core.layouts import plan_layout
+from merkle_city.core.lots import is_simple
+from merkle_city.core.network import build_network
+from merkle_city.core.plan import LAYOUT_ATTEMPTS, build_plan, root_leaves
 from merkle_city.core.rng import Stream
 from merkle_city.core.styles import STYLES
 from merkle_city.core.validate import validate_plan
@@ -160,7 +163,13 @@ def test_roundabouts_appear_with_traffic_and_without_lights():
 
 
 def test_a_folded_winding_layout_is_drawn_afresh():
-    # Organic lanes that folded an intersection over itself on the first draw.
-    plan = build_plan(dataset(b"f\xabd\xa8", 2))
-    assert plan["traits"]["layout"] == "organic"
-    assert validate_plan(plan) == []
+    # Organic lanes from this terrain seed fold an intersection over itself on the first
+    # draw; a later attempt (as the planner makes) gives a clean network.
+    seed = dataset(b"f\xabd\xa8", 2)[0]
+
+    def clean(attempt):
+        network = build_network(plan_layout("organic", seed, attempt))
+        return all(is_simple([tuple(p) for p in n.polygon]) for n in network.nodes)
+
+    assert not clean(0)
+    assert any(clean(k) for k in range(1, LAYOUT_ATTEMPTS))

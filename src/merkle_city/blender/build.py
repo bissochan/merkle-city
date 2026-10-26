@@ -166,6 +166,8 @@ CARTS = False
 PALMS = False
 """Poplars and blossom trees drawn as palms."""
 AIRSHIPS = False
+SHUTTLES = False
+"""Flying shuttles in the sky (render only)."""
 """White airships in the sky (render only)."""
 TRACTORS = False
 """Vehicles drawn as tractors and pickups."""
@@ -200,6 +202,33 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "futuristic": {
+        "SHUTTLES": True,
+        "ASPHALT": (0.20, 0.21, 0.26),
+        "LINE_WHITE": (0.40, 0.85, 0.95),
+        "LINE_YELLOW": (0.85, 0.35, 0.90),
+        "SIDEWALK": (0.94, 0.95, 0.96),
+        "CURB_SIDE": (0.80, 0.84, 0.90),
+        "PAVING": (0.94, 0.95, 0.96),
+        "PAVING_JOINT": (0.70, 0.82, 0.92),
+        "PLAZA": (0.94, 0.95, 0.96),
+        "PLAZA_RING": (0.62, 0.82, 0.94),
+        "LOT_PAVING": (0.92, 0.93, 0.95),
+        "VIADUCT": (0.94, 0.95, 0.97),
+        "TRAIN_BODY": (0.96, 0.96, 0.98),
+        "TRAIN_GLOW": (0.90, 0.40, 0.85),
+        "WATER": (0.10, 0.66, 0.78),
+        "FOLIAGE_BY_SEASON": dict.fromkeys(
+            ("spring", "summer", "autumn", "winter"),
+            {"round": (0.56, 0.84, 0.26), "poplar": (0.50, 0.80, 0.24),
+             "conifer": (0.20, 0.50, 0.30), "blossom": (0.56, 0.84, 0.26),
+             "bush": (0.50, 0.78, 0.24)},
+        ),
+        "GRASS_BY_SEASON": dict.fromkeys(("spring", "summer", "autumn", "winter"),
+                                         (0.40, 0.78, 0.30)),
+        "SKY": {"day": ((0.30, 0.68, 0.96), (0.86, 0.95, 1.0))},
+        "AMBIENT": {"day": ((0.86, 0.92, 1.0), 1.05)},
+    },
     "solarpunk": {
         "AIRSHIPS": True,
         "PALMS": True,
@@ -333,6 +362,7 @@ def apply_look(style: str) -> None:
             "sidewalk": (CURB, CURB_SIDE, SIDEWALK),
             "road": (0.0, ASPHALT, ASPHALT),
             "paving": (CURB, CURB_SIDE, PAVING),
+            "water": (WATER_LEVEL, WATER, WATER),
         }
     )
 
@@ -1292,6 +1322,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("futur"):
+        future_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
+        return
     if b.get("solar"):
         solar_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
         return
@@ -2360,6 +2393,10 @@ LANDMARK_SHAPES = {
     "supertrees": lambda *a: lm_supertrees(*a), "biodome": lambda *a: lm_biodome(*a),
     "geodesic": lambda *a: lm_geodesic(*a), "wind_tower": lambda *a: lm_wind_tower(*a),
     "greenhouse_farm": lambda *a: lm_greenhouse_farm(*a),
+    "space_needle": lambda *a: lm_space_needle(*a), "sphere": lambda *a: lm_sphere(*a),
+    "sculpture_fountain": lambda *a: lm_sculpture_fountain(*a),
+    "sky_arch": lambda *a: lm_sky_arch(*a), "spaceport": lambda *a: lm_spaceport(*a),
+    "solar_field": lambda *a: lm_solar_field(*a), "radar": lambda *a: lm_radar(*a),
 }  # fmt: skip
 
 
@@ -3321,6 +3358,328 @@ def build_moat(plan, materials, collection) -> None:
         x0, y0, x1, y1 = rect_m(rect)
         add_box(bm, layer, (x0, y0, x1, y1), GRASS - 0.5, GRASS + 0.02, STONE, WATER, GLOSS)
     new_object("moat", bm, materials, collection)
+
+
+# ------------------------------------------------------------------------ futuristic
+
+FUT_WHITE = (0.96, 0.97, 0.98)
+FUT_GLASS = (0.30, 0.62, 0.88)
+FUT_DEEP = (0.16, 0.36, 0.70)
+LIME = (0.56, 0.84, 0.26)
+MAGENTA = (0.86, 0.22, 0.78)
+VIOLET = (0.56, 0.36, 0.86)
+DEEP_VIOLET = (0.40, 0.20, 0.70)
+
+
+def glass_band(bm, layer, centre, z0, z1, r0, r1, segments=16, glass=FUT_GLASS) -> None:
+    """A glass drum with a thin white rim on top."""
+    add_prism(bm, layer, centre, z0, z1, r0, r1, segments, glass, cap=False)
+    add_prism(bm, layer, centre, z1 - 0.15, z1, r1 + 0.1, r1 + 0.1, segments, FUT_WHITE)
+
+
+def ribs(bm, layer, centre, z0, z1, r0, r1, count: int = 8) -> None:
+    """White ribs up a drum or cone, like a glass shell's frame."""
+    for k in range(count):
+        a = 2 * math.pi * k / count
+        add_beam(bm, layer, (centre[0] + r0 * math.cos(a), centre[1] + r0 * math.sin(a), z0),
+                 (centre[0] + r1 * math.cos(a), centre[1] + r1 * math.sin(a), z1), 0.18,
+                 FUT_WHITE)  # fmt: skip
+
+
+def future_tower(bm, layer, b, rect, base, colours, windows) -> None:
+    """A tower of the shape its plan names (docs/plan-format.md, "Styles")."""
+    kind = b["futur"]
+    x0, y0, x1, y1 = rect
+    c, half = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0) / 2
+    h = b["floors"] * b["floor_height"] * MM
+    top = base + h
+    accent = MAGENTA
+    # One tower in three is clad in violet glass; every tower stands on a magenta plinth.
+    violet = b["colour"] % 3 == 0
+    glass, deep = (VIOLET, DEEP_VIOLET) if violet else (FUT_GLASS, FUT_DEEP)
+    add_prism(bm, layer, c, base, base + 0.3, half + 1.0, half + 1.0, 20, FUT_WHITE)
+    add_prism(bm, layer, c, base + 0.3, base + 1.2, half + 0.6, half + 0.5, 20, MAGENTA)
+    if kind == "needle":
+        add_prism(bm, layer, c, base, top, half * 0.3, half * 0.18, 12, FUT_WHITE)
+        for share, r, colour in ((0.45, 0.9, LIME), (0.7, 0.75, glass), (0.88, 0.55, LIME)):
+            z = base + h * share
+            add_prism(bm, layer, c, z, z + 1.6, half * r * 0.7, half * r, 12, colour)
+            add_prism(bm, layer, c, z + 1.6, z + 2.6, half * r, half * r * 0.6, 12, colour)
+        spire(bm, layer, c, top, h * 0.18, 0.4, FUT_WHITE)
+    elif kind == "cone":
+        foot = base + h * 0.35
+        add_prism(bm, layer, c, base, foot, half, half * 0.32, 20, FUT_WHITE)
+        for k in range(8):
+            z0 = foot + (top - foot) * k / 8
+            glass_band(bm, layer, c, z0, z0 + (top - foot) / 8, half * 0.3, half * 0.28)
+        add_prism(bm, layer, c, top, top + 3.0, half * 0.3, half * 0.1, 12, FUT_WHITE)
+        spire(bm, layer, c, top + 3.0, h * 0.12, 0.3, FUT_WHITE)
+    elif kind == "drop":
+        stem = base + h * 0.15
+        add_prism(bm, layer, c, base, stem, half * 0.45, half * 0.35, 12, FUT_WHITE)
+        steps = 10
+        for k in range(steps):
+            t0, t1 = k / steps, (k + 1) / steps
+            r0 = half * (0.4 + 0.6 * math.sin(math.pi * min(0.6, t0) / 1.2))
+            r1 = half * (0.4 + 0.6 * math.sin(math.pi * min(0.6, t1) / 1.2))
+            if t0 > 0.5:
+                r0 = half * math.cos(math.pi * (t0 - 0.5))
+                r1 = half * math.cos(math.pi * (t1 - 0.5)) if t1 < 1 else half * 0.05
+            z0, z1 = stem + (top - stem) * t0, stem + (top - stem) * t1
+            add_prism(bm, layer, c, z0, z1, r0, r1, 16, glass, cap=k == steps - 1)
+        ribs(bm, layer, c, stem, top - 1.0, half * 0.4, half * 0.2, 10)
+    elif kind == "pyramid":
+
+        def taper(t):
+            return square(half * (1 - 0.85 * t))
+
+        z = shaft(bm, layer, b, c, base, b["floors"], taper, colours, windows)
+        spire(bm, layer, c, z, h * 0.1, 0.3, FUT_WHITE)
+    elif kind == "pagoda":
+        tiers = 9
+        for k in range(tiers):
+            r = half * (1.0 - 0.75 * k / tiers)
+            z0 = base + h * k / tiers
+            z1 = base + h * (k + 1) / tiers
+            add_prism(bm, layer, c, z0, z1 - 0.8, r * 0.7, r * 0.7, 8, glass, cap=False)
+            add_prism(bm, layer, c, z1 - 0.8, z1, r, r * 0.8, 8, FUT_WHITE,
+                      rotation=math.pi / 8 * (k % 2))  # fmt: skip
+        spire(bm, layer, c, top, h * 0.1, 0.3, FUT_WHITE)
+    elif kind == "organ":
+        r = half * 0.32
+        pipes = ((0.0, 0.0, 1.0), (r * 1.6, 0.0, 0.8), (-r * 1.4, r * 0.9, 0.7),
+                 (-r * 0.6, -r * 1.5, 0.85), (r * 1.0, r * 1.5, 0.6))  # fmt: skip
+        for k_pipe, (dx, dy, share) in enumerate(pipes):
+            p = (c[0] + dx, c[1] + dy)
+            z1 = base + h * share
+            glass_band(bm, layer, p, base, z1, r, r, 12, deep if k_pipe % 2 else glass)
+            for k in range(1, 6):
+                z = base + (z1 - base) * k / 6
+                add_prism(bm, layer, p, z, z + 0.25, r + 0.05, r + 0.05, 12, FUT_WHITE, cap=False)
+            add_prism(bm, layer, p, z1, z1 + r * 2.4, r, 0.0, 12, FUT_WHITE)
+    elif kind == "twist":
+        steps = b["floors"] // 2
+        for k in range(steps):
+            z0 = base + h * k / steps
+            z1 = base + h * (k + 1) / steps
+            add_prism(bm, layer, c, z0, z1 - 0.3, half * 0.85, half * 0.85, 4, glass,
+                      rotation=k * 0.12, cap=False)  # fmt: skip
+            add_prism(bm, layer, c, z1 - 0.3, z1, half * 0.9, half * 0.9, 4,
+                      MAGENTA if k % 4 == 0 else FUT_WHITE, rotation=k * 0.12)  # fmt: skip
+    elif kind == "blade":
+        w = half * 0.35
+        add_box(bm, layer, (c[0] - half, c[1] - w, c[0] + half, c[1] + w), base, top, glass,
+                FUT_WHITE)  # fmt: skip
+        for x in (c[0] - half, c[0] + half):
+            add_box(bm, layer, (x - 0.5, c[1] - w - 0.3, x + 0.5, c[1] + w + 0.3), base,
+                    top + 4.0, FUT_WHITE, FUT_WHITE)  # fmt: skip
+        ring_band(bm, layer, c, half * 1.1, base + h * 0.72, base + h * 0.72 + 0.8, accent)
+        ring_band(bm, layer, c, half * 1.1, base + h * 0.72 + 0.8, base + h * 0.72 + 0.81,
+                  FUT_WHITE)  # fmt: skip
+    elif kind == "helix":
+        add_prism(bm, layer, c, base, top, half, half * 0.12, 16, glass)
+        turns, steps = 2.5, 40
+        for k in range(steps):
+            t0, t1 = k / steps, (k + 1) / steps
+            a0, a1 = 2 * math.pi * turns * t0, 2 * math.pi * turns * t1
+            r0, r1 = half * (1.05 - 0.9 * t0), half * (1.05 - 0.9 * t1)
+            add_beam(bm, layer, (c[0] + r0 * math.cos(a0), c[1] + r0 * math.sin(a0), base + h * t0),
+                     (c[0] + r1 * math.cos(a1), c[1] + r1 * math.sin(a1), base + h * t1), 0.5,
+                     FUT_WHITE)  # fmt: skip
+        for share in (0.4, 0.75):
+            r = half * (1.05 - 0.9 * share) + 1.0
+            ring_band(bm, layer, c, r, base + h * share, base + h * share + 0.6, accent)
+    else:  # mushroom
+        stem = base + h * 0.72
+        add_prism(bm, layer, c, base, stem, half * 0.35, half * 0.28, 8, FUT_WHITE)
+        for k in range(6):
+            z = base + (stem - base) * k / 6
+            add_prism(bm, layer, c, z, z + 1.0, half * 0.36, half * 0.36, 8, glass, cap=False)
+        add_prism(bm, layer, c, stem, stem + h * 0.08, half * 0.3, half, 8, FUT_WHITE)
+        add_prism(bm, layer, c, stem + h * 0.08, top - h * 0.04, half, half, 8, glass,
+                  cap=False)  # fmt: skip
+        add_prism(bm, layer, c, top - h * 0.04, top, half, half * 0.7, 8, FUT_WHITE)
+
+
+def future_low(bm, layer, b, rect, base, colours, windows) -> None:
+    """A glass cube with white triangle ribs, a dome, or a low white block with dark bands
+    and solar panels."""
+    kind = b["futur"]
+    x0, y0, x1, y1 = rect
+    h = b["floors"] * b["floor_height"] * MM
+    top = base + h
+    if kind == "cube":
+        add_box(bm, layer, rect, base, top, FUT_GLASS, FUT_GLASS)
+        for w in walls(rect):
+            n = max(1, round(w.length / 5.0))
+            for i in range(n):
+                t0, t1 = i / n, (i + 1) / n
+                for (ta, za), (tb, zb) in (((t0, base), (t1, top)), ((t1, base), (t0, top))):
+                    add_beam(bm, layer, w.point(ta, za, 0.05), w.point(tb, zb, 0.05), 0.2,
+                             FUT_WHITE)  # fmt: skip
+        add_ring(bm, layer, rect, top - 0.4, top, 0.25, MAGENTA, MAGENTA)
+        add_box(bm, layer, (x0 + 0.4, y0 + 0.4, x1 - 0.4, y1 - 0.4), top, top + 0.1, FUT_WHITE,
+                FUT_WHITE)  # fmt: skip
+        return
+    if kind == "dome":
+        c = ((x0 + x1) / 2, (y0 + y1) / 2)
+        r = (x1 - x0) / 2 - 0.5
+        add_prism(bm, layer, c, base, base + 1.2, r, r, 20, FUT_WHITE)
+        steps = 6
+        for k in range(steps):
+            a0, a1 = math.pi / 2 * k / steps, math.pi / 2 * (k + 1) / steps
+            add_prism(bm, layer, c, base + 1.2 + r * 0.8 * math.sin(a0),
+                      base + 1.2 + r * 0.8 * math.sin(a1), r * math.cos(a0), r * math.cos(a1),
+                      20, (VIOLET if b["colour"] % 2 else FUT_GLASS) if k % 2 else FUT_DEEP,
+                      cap=k == steps - 1)  # fmt: skip
+        ribs(bm, layer, c, base + 1.2, base + 1.2 + r * 0.8, r, 0.3, 8)
+        return
+    add_box(bm, layer, rect, base, top, FUT_WHITE, FUT_WHITE)
+    floor_h = b["floor_height"] * MM
+    for f in range(b["floors"]):
+        z = base + f * floor_h
+        add_ring(bm, layer, rect, z + 1.0, z + floor_h - 0.6, 0.03, (0.18, 0.20, 0.26),
+                 (0.18, 0.20, 0.26))  # fmt: skip
+    yy = y0 + 1.2
+    while yy < y1 - 2.0:
+        add_face(bm, layer, ((x0 + 1.0, yy, top + 0.4), (x1 - 1.0, yy, top + 0.4),
+                             (x1 - 1.0, yy + 1.6, top + 1.4), (x0 + 1.0, yy + 1.6, top + 1.4)),
+                 PANEL)  # fmt: skip
+        yy += 2.4
+
+
+def future_building(bm, layer, b, rect, base, colours, windows) -> None:
+    if b["futur"] in ("cube", "dome", "block"):
+        future_low(bm, layer, b, rect, base, colours, windows)
+    else:
+        future_tower(bm, layer, b, rect, base, colours, windows)
+
+
+def lm_space_needle(bm, layer, c, h, p, lit):
+    """A space needle: three curved legs up to a saucer, and a spire."""
+    cx, cy = c
+    disc = GRASS + h * 0.75
+    for k in range(3):
+        a = 2 * math.pi * k / 3
+        foot = (cx + 7.0 * math.cos(a), cy + 7.0 * math.sin(a), GRASS)
+        waist = (cx + 1.6 * math.cos(a), cy + 1.6 * math.sin(a), GRASS + h * 0.45)
+        head = (cx + 3.0 * math.cos(a), cy + 3.0 * math.sin(a), disc)
+        add_beam(bm, layer, foot, waist, 1.0, FUT_WHITE)
+        add_beam(bm, layer, waist, head, 0.9, FUT_WHITE)
+    add_prism(bm, layer, c, disc, disc + 2.0, 4.0, 9.0, 20, FUT_WHITE)
+    add_prism(bm, layer, c, disc + 2.0, disc + 4.0, 9.0, 8.0, 20, FUT_GLASS, cap=False)
+    add_prism(bm, layer, c, disc + 4.0, disc + 5.0, 8.0, 3.0, 20, FUT_WHITE)
+    spire(bm, layer, c, disc + 5.0, h * 0.2, 0.4, FUT_WHITE)
+    if lit:
+        add_prism(bm, layer, c, disc + 3.9, disc + 4.0, 8.1, 8.1, 20, (0.6, 0.9, 1.0), EMISSIVE)
+
+
+def lm_sphere(bm, layer, c, h, p, lit):
+    """A glass sphere on a white cradle."""
+    r = h * 0.45
+    z = GRASS + h * 0.5
+    add_prism(bm, layer, c, GRASS, GRASS + h * 0.12, r * 0.6, r * 0.4, 12, FUT_WHITE)
+    steps = 10
+    for k in range(steps):
+        a0 = -math.pi / 2 + math.pi * k / steps
+        a1 = -math.pi / 2 + math.pi * (k + 1) / steps
+        add_prism(bm, layer, c, z + r * math.sin(a0), z + r * math.sin(a1), r * math.cos(a0),
+                  r * math.cos(a1), 20, FUT_GLASS if k % 2 else FUT_DEEP,
+                  cap=k == steps - 1)  # fmt: skip
+    for share in (-0.3, 0.0, 0.3):
+        rr = r * math.cos(math.asin(share)) + 0.2
+        ring_band(bm, layer, c, rr, z + r * share - 0.2, z + r * share + 0.2, FUT_WHITE)
+
+
+def lm_sculpture_fountain(bm, layer, c, h, p, lit):
+    """A sculpture fountain: rings of water round a cluster of white spires."""
+    for r, z in ((14.0, 0.4), (10.0, 0.7), (6.0, 1.0)):
+        add_prism(bm, layer, c, GRASS, GRASS + z, r, r, 24, FUT_WHITE)
+        add_prism(bm, layer, c, GRASS + z - 0.05, GRASS + z, r - 0.8, r - 0.8, 24, WATER, GLOSS)
+    for k in range(7):
+        a = 2 * math.pi * k / 7
+        d = 0.0 if k == 0 else 3.0
+        spot = (c[0] + d * math.cos(a), c[1] + d * math.sin(a))
+        tall = h * (1.0 if k == 0 else 0.45 + 0.08 * (k % 3))
+        add_prism(bm, layer, spot, GRASS + 1.0, GRASS + 1.0 + tall, 0.9, 0.05, 6, FUT_WHITE)
+    for k in range(10):
+        a = 2 * math.pi * k / 10
+        add_beam(bm, layer, (c[0] + 7.0 * math.cos(a), c[1] + 7.0 * math.sin(a), GRASS + 0.7),
+                 (c[0] + 9.5 * math.cos(a), c[1] + 9.5 * math.sin(a), GRASS + 3.0), 0.3,
+                 FUT_WHITE)  # fmt: skip
+
+
+def lm_sky_arch(bm, layer, c, h, p, lit):
+    """A sky arch: a white parabola springing from two feet, with a glass gallery on top."""
+    cx, cy = c
+    span = 22.0
+    steps = 16
+    pts = []
+    for k in range(steps + 1):
+        t = k / steps
+        x = cx - span + 2 * span * t
+        pts.append((x, cy, GRASS + h * (1 - (2 * t - 1) ** 2)))
+    for a, b in zip(pts, pts[1:], strict=False):
+        add_beam(bm, layer, a, b, 2.2, FUT_WHITE)
+    add_box(bm, layer, (cx - 3.0, cy - 2.0, cx + 3.0, cy + 2.0), GRASS + h - 1.0, GRASS + h + 1.5,
+            FUT_GLASS, FUT_WHITE)  # fmt: skip
+
+
+def lm_spaceport(bm, layer, c, h, p, lit):
+    """A spaceport pad with a parked shuttle."""
+    add_prism(bm, layer, c, GRASS, GRASS + 0.6, 10.0, 10.0, 24, FUT_WHITE)
+    add_prism(bm, layer, c, GRASS + 0.6, GRASS + 0.65, 8.5, 8.5, 24, (0.30, 0.32, 0.36))
+    shuttle(bm, layer, (c[0], c[1], GRASS + 1.6), 9.0)
+
+
+def lm_solar_field(bm, layer, c, h, p, lit):
+    """Rows of tilted solar panels."""
+    cx, cy = c
+    for k in range(6):
+        y = cy - 9.0 + k * 3.4
+        add_face(bm, layer, ((cx - 9.0, y, GRASS + 0.6), (cx + 9.0, y, GRASS + 0.6),
+                             (cx + 9.0, y + 2.0, GRASS + 1.8), (cx - 9.0, y + 2.0, GRASS + 1.8)),
+                 PANEL)  # fmt: skip
+
+
+def lm_radar(bm, layer, c, h, p, lit):
+    """A radar: a white dish tilted on a lattice mast."""
+    add_prism(bm, layer, c, GRASS, GRASS + h * 0.7, 1.2, 0.6, 8, FUT_WHITE)
+    z = GRASS + h * 0.7
+    add_prism(bm, layer, (c[0] + 1.0, c[1]), z, z + h * 0.3, 0.5, 5.0, 16, FUT_WHITE, cap=False)
+    spire(bm, layer, (c[0] + 1.0, c[1]), z, h * 0.35, 0.15, STEEL)
+
+
+def shuttle(bm, layer, at, length: float) -> None:
+    """A delta-winged shuttle along +x."""
+    x, y, z = at
+    add_tube(bm, layer, (x - length / 2, y, z), (x + length / 2, y, z), length * 0.09,
+             FUT_WHITE, 8)  # fmt: skip
+    add_prism(bm, layer, (x + length / 2, y), z - length * 0.09, z + length * 0.09,
+              length * 0.09, 0.0, 8, FUT_WHITE)  # fmt: skip
+    for side in (-1, 1):
+        wing = ((x - length / 2, y, z), (x + length * 0.1, y, z),
+                (x - length / 2, y + side * length * 0.45, z - 0.1))  # fmt: skip
+        add_face(bm, layer, wing, FUT_WHITE)
+        add_face(bm, layer, wing[::-1], FUT_WHITE)
+    add_box(bm, layer, (x + length * 0.15, y - length * 0.06, x + length * 0.35, y + length * 0.06),
+            z + length * 0.05, z + length * 0.11, FUT_GLASS, FUT_GLASS)  # fmt: skip
+
+
+def shuttles(plan, framing) -> None:
+    """A few flying shuttles over the city. Render only, from the root through Dice."""
+    dice = Dice(int(plan["root"][40:48], 16))
+    camera = bpy.context.scene.camera.matrix_world
+    scale = framing.scale
+    bm, layer = new_bmesh()
+    for _ in range(3 + int(dice.unit() * 3)):
+        u, v = dice.between(0.15, 0.85), dice.between(0.55, 0.85)
+        p = camera @ Vector(((u - 0.5) * scale, (v - 0.5) * scale * ASPECT,
+                             -(framing.focus - 0.05 * scale)))  # fmt: skip
+        shuttle(bm, layer, (p.x, p.y, p.z), scale * 0.025)
+    sky = bpy.data.collections.new("shuttles")
+    bpy.context.scene.collection.children.link(sky)
+    new_object("shuttles", bm, (vertex_colour_material("city_shuttles"),), sky)
 
 
 # ------------------------------------------------------------------------- solarpunk
@@ -6678,6 +7037,8 @@ def main(argv: list[str]) -> None:
     add_steam(plan)
     if AIRSHIPS:
         airships(plan, framing)
+    if SHUTTLES:
+        shuttles(plan, framing)
     if rain:
         add_rain(plan, framing)
     if args.highlight is not None:

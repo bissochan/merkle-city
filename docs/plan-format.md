@@ -1,4 +1,4 @@
-# City plan format (plan_version 28, planner/28)
+# City plan format (plan_version 29, planner/29)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1, futuristic 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -244,7 +244,11 @@ countryside landmarks: wind pump 30, windmill 25, wind turbine 20, farmstead 25.
 10; fog 1 in 6; palette `solar`; terrain river 30, seafront 30, lake 25, inland 15;
 layout warped 30, organic 25, radial 25, grid 20; major landmarks supertrees 40, biodome
 30, geodesic dome 15, wind tower 15; 1–3 countryside landmarks: wind turbine 60,
-greenhouse farm 40. A winding layout (warped
+greenhouse farm 40. `futuristic`: day 70, sunset 15, night 10, dawn 5; summer 40,
+spring 30, autumn 20, winter 10; fog 1 in 12; palette `future`; terrain seafront 35,
+lake 25, river 25, canal 15; layout radial 30, warped 25, grid 25, organic 20; major
+landmarks space needle 30, sphere 25, sculpture fountain 25, sky arch 20; 1–3
+countryside landmarks: spaceport 35, solar field 35, radar 30. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -426,6 +430,29 @@ The builder's metropolis look has a clear blue sky and glossy curtain glass.
   waterfall down its street wall into a basin 25, a pool on its roof 20).
 - A plaza (`use` `plaza`) holds 2–4 round `pools` `[x, y, r]`, 3–7 m in radius, apart
   from one another and from its edges; its `feature` is a fountain.
+
+`futuristic` (`core/futuristic.py`), drawn per lot from the root (stream `futuristic`):
+
+- Buildings take the dataset's scale plus 2; a dry block is a park 1 in 8 times; there
+  is an elevated railway (a monorail); the countryside holds 1–2 woods, at most one field
+  and 1–2 orchards.
+- Every building takes a `futur` role from what the plan first put there: a large lot
+  holds a tower 85, a glass `cube` 10 or a `dome` 5; a medium one a tower 65, a cube 15,
+  a dome 10 or a low white `block` 10; a small one a tower 40, a cube 20, a dome 20 or a
+  block 20. A tower takes one of ten shapes, each as likely: `needle` (a slim shaft with
+  discs), `cone` (a white bell with a glass tower out of its tip), `drop` (a glass drop
+  with white ribs on a stem), `pyramid`, `pagoda` (stacked glass octagons), `organ`
+  (organ-pipe cylinders), `twist` (stacked boxes turning), `blade` (a glass slab
+  between white piers, with a floating ring), `helix` (a glass cone wound with a white
+  spiral) or `mushroom` (an octagonal glass head on a stem). A tower stands on a square
+  of its lot at most 24 m across and at least 7.5 m (else it is a dome), 20–36 floors of
+  3.6 m plus 2 a scale step; a cube or block fills its rectangle and a dome its square,
+  2–5 floors of 3.6 m. A lot with no room for a building is a garden.
+
+The builder's futuristic look: dark streets with cyan and magenta lines, white
+sidewalks and plazas, turquoise water, a white monorail, apple-green trees in every
+season, towers on magenta plinths, one tower in three in violet glass, and flying
+shuttles (render only).
 
 The builder's solarpunk look: pale teal streets, cream paving, white tram and
 skybridges, palms in place of poplars and blossom, bright grass, a teal sky and white

@@ -52,6 +52,8 @@ class Style:
     """Medieval buildings (core/medieval.py)."""
     rome: bool = False
     """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    futuristic: bool = False
+    """Towers of impossible shapes, glass cubes and domes (core/futuristic.py)."""
     solar: bool = False
     """Green towers, condominiums and water plazas (core/solar.py)."""
     vehicle_every: int = 1
@@ -246,8 +248,32 @@ SOLARPUNK = Style(
 """A dense city of green towers and condominiums wrapped in gardens, with water plazas,
 supertrees and glass domes, a light tram and skybridges."""
 
+FUTURISTIC = Style(
+    time_of_day=(("day", 70), ("sunset", 15), ("night", 10), ("dawn", 5)),
+    season=(("summer", 40), ("spring", 30), ("autumn", 20), ("winter", 10)),
+    fog=(1, 12),
+    architecture=(("modern", 1),),
+    palettes=(("future", 1),),
+    terrain=(("seafront", 35), ("lake", 25), ("river", 25), ("canal", 15)),
+    layouts=(("radial", 30), ("warped", 25), ("grid", 25), ("organic", 20)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    scale_bonus=2,
+    parks=(1, 8),
+    futuristic=True,
+    elevated=True,
+    farmland_counts={"woods": (1, 2), "fields": (0, 1), "orchards": (1, 2), "pastures": (0, 0)},
+    minor_count=(1, 3),
+    major_landmarks=(("space_needle", 30), ("sphere", 25), ("sculpture_fountain", 25),
+                     ("sky_arch", 20)),
+    minor_landmarks=(("spaceport", 35), ("solar_field", 35), ("radar", 30)),
+)  # fmt: skip
+"""A bright retro-futuristic city of white, glass and turquoise: towers of impossible
+shapes, glass cubes and domes, a monorail, flying shuttles and water everywhere."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
                             "metropolis": METROPOLIS, "rome": ROME, "medieval": MEDIEVAL,
-                            "countryside": COUNTRYSIDE, "solarpunk": SOLARPUNK}  # fmt: skip
+                            "countryside": COUNTRYSIDE, "solarpunk": SOLARPUNK,
+                            "futuristic": FUTURISTIC}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""

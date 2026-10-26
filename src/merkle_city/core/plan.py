@@ -19,6 +19,7 @@ from merkle_city.core.countryside import (
 from merkle_city.core.elevated import plan_elevated
 from merkle_city.core.farm import dress_farm
 from merkle_city.core.furniture import obstacles, plan_furniture
+from merkle_city.core.futuristic import dress_futuristic
 from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
 from merkle_city.core.landmarks import (
@@ -74,9 +75,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 28
+PLAN_VERSION = 29
 """Schema of the JSON document."""
-ALGORITHM = "planner/28"
+ALGORITHM = "planner/29"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 DENSE_CHANCE = (1, 2)
@@ -440,9 +441,11 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
         dress_metropolis(entries, root, len(catalogue()["paints"]))
+    if style.futuristic:
+        dress_futuristic(entries, root, len(traits["palette"]["walls"]), scale)
     if style.solar:
         dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense)
-    if style.rome or style.medieval or style.farm or style.solar:
+    if style.rome or style.medieval or style.farm or style.solar or style.futuristic:
         if style.rome:
             dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
         elif style.medieval:
@@ -452,7 +455,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         # Buildings now fill their lots: no tree stays where a house stands.
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
                   for lot in e["lots"] if lot["use"] == "build"
-                  and any(lot["building"].get(k) for k in ("roman", "medieval", "farm", "solar"))
+                  and any(lot["building"].get(k)
+                          for k in ("roman", "medieval", "farm", "solar", "futur"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
