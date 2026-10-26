@@ -256,18 +256,18 @@ def _style_extras(plan: dict[str, Any], river: River | None) -> list[str]:
                 corners = vehicle_corners([x, y, heading, 0, 0])
                 if not all(contains_point(_poly(lot["polygon"]), c) for c in corners):
                     problems.append(f"{lot['id']}: a parked car leaves its car park")
-    # A Roman town's walls, aqueduct and tombs stand on the site, off the city and the water.
-    pieces = [tuple(w) for w in plan.get("walls", [])]
+    # Walls, a moat, an aqueduct and tombs stand on the site, off the city and the water.
+    pieces = [tuple(w) for w in plan.get("walls", []) + plan.get("moat", [])]
     if plan.get("aqueduct"):
         pieces.append(tuple(plan["aqueduct"]["rect"]))
     pieces += [(x - 1_600, y - 1_600, x + 1_600, y + 1_600) for x, y, _ in plan.get("tombs", [])]
     city = [_poly(b) for block in plan["blocks"] for b in block["polygons"]]
     for r in pieces:
         if not contains(site, r):
-            problems.append(f"Roman work at {r[0]}, {r[1]} leaves the site")
+            problems.append(f"town work at {r[0]}, {r[1]} leaves the site")
         elif any(_overlap(r, w) for w in water) or any(
                 polygons_overlap(rect_polygon(r), c) for c in city):  # fmt: skip
-            problems.append(f"Roman work at {r[0]}, {r[1]} stands in the water or the city")
+            problems.append(f"town work at {r[0]}, {r[1]} stands in the water or the city")
     built = {lot["id"] for b in plan["blocks"] for lot in b["lots"] if lot["use"] == "build"}
     for item in plan.get("holograms", []) + plan.get("corporate", []):
         if item["lot"] not in built:

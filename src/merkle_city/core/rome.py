@@ -61,47 +61,18 @@ def dress_rome(entries: list[dict[str, Any]], root: bytes, walls: int,
     basilica) on one rectangle of its lot; `walls` colours in the palette."""
     stream = Stream(root, "rome")
     for entry in entries:
-        # Gardens left between buildings get a house of their own, like their neighbours.
-        built = [lot for lot in entry["lots"] if lot["use"] == "build"]
-        for lot in entry["lots"]:
-            rect = as_rect([tuple(p) for p in lot["polygon"]])
-            wet = rect and river is not None and polygon_near(river, rect_polygon(rect), BANK_MM)
-            if lot["use"] == "garden" and built and rect and not wet:
-                lot["use"] = "build"
-                lot["building"] = {
-                    **built[0]["building"],
-                    "type": "rowhouse",
-                    "plan": "bar",
-                    "frame": {"origin": [0, 0], "heading": 0},
-                    "fronts": ["s", "e", "n", "w"],
-                    "footprint": list(rect),
-                }
+        fill_gardens(entry, river)
         temples = 0
         for lot in entry["lots"]:
             if lot["use"] != "build":
                 continue
             s = stream.fork(lot["id"])
             b = lot["building"]
-            if b["plan"] == "polygon" or b["type"] in CIVIC:
-                found = inscribed_rect([tuple(p) for p in lot["polygon"]])
-                if found is None:
-                    continue
-                x0, y0, x1, y1 = found
-                i = POLYGON_INSET_MM
-                rect = [x0 + i, y0 + i, x1 - i, y1 - i]
-                if b["plan"] == "polygon":
-                    b["frame"] = {"origin": [0, 0], "heading": 0}
-                    b["fronts"] = ["s", "e", "n", "w"]
-                elif b["frame"]["heading"] != 0 or b["frame"]["origin"] != [0, 0]:
-                    continue
-            elif b["frame"]["heading"] == 0 and b["frame"]["origin"] == [0, 0] and as_rect(
-                    [tuple(p) for p in lot["polygon"]]):  # fmt: skip
-                x0, y0, x1, y1 = as_rect([tuple(p) for p in lot["polygon"]])
-                i = LOT_INSET_MM
-                rect = [x0 + i, y0 + i, x1 - i, y1 - i]
-            else:
-                rect = list(b["footprint"])
-            if rect[2] - rect[0] < 4_000 or rect[3] - rect[1] < 4_000:
+            rect = lot_rect(lot, b, CIVIC)
+            if rect is None:
+                # No room for a Roman building: the lot stays a garden.
+                lot["use"] = "garden"
+                del lot["building"]
                 continue
             side = min(rect[2] - rect[0], rect[3] - rect[1])
             kind = b["type"]
@@ -140,6 +111,53 @@ def dress_rome(entries: list[dict[str, Any]], root: bytes, walls: int,
                 "colour": s.fork("paint").below(walls), "shape": None, "bay": INSULA_BAY_MM,
                 "rickety": s.fork("rickety").between(*RICKETY) if roman == "insula" else 0,
             })  # fmt: skip
+
+
+def fill_gardens(entry: dict[str, Any], river=None) -> None:
+    """Gardens left between buildings, off the river's bank, get a house of their own,
+    like their neighbours."""
+    built = [lot for lot in entry["lots"] if lot["use"] == "build"]
+    for lot in entry["lots"]:
+        rect = as_rect([tuple(p) for p in lot["polygon"]])
+        wet = rect and river is not None and polygon_near(river, rect_polygon(rect), BANK_MM)
+        if lot["use"] == "garden" and built and rect and not wet:
+            lot["use"] = "build"
+            lot["building"] = {
+                **built[0]["building"],
+                "type": "rowhouse",
+                "plan": "bar",
+                "frame": {"origin": [0, 0], "heading": 0},
+                "fronts": ["s", "e", "n", "w"],
+                "footprint": list(rect),
+            }
+
+
+def lot_rect(lot: dict[str, Any], b: dict[str, Any], civic) -> list[int] | None:
+    """The rectangle a styled building fills: its rectangular lot 0.3 m in, an odd lot's
+    largest rectangle (the building then square to the plan), else its footprint; None
+    when it is too small or cannot be placed."""
+    if b["plan"] == "polygon" or b["type"] in civic:
+        found = inscribed_rect([tuple(p) for p in lot["polygon"]])
+        if found is None:
+            return None
+        x0, y0, x1, y1 = found
+        i = POLYGON_INSET_MM
+        rect = [x0 + i, y0 + i, x1 - i, y1 - i]
+        if b["plan"] == "polygon":
+            b["frame"] = {"origin": [0, 0], "heading": 0}
+            b["fronts"] = ["s", "e", "n", "w"]
+        elif b["frame"]["heading"] != 0 or b["frame"]["origin"] != [0, 0]:
+            return None
+    elif b["frame"]["heading"] == 0 and b["frame"]["origin"] == [0, 0] and as_rect(
+            [tuple(p) for p in lot["polygon"]]):  # fmt: skip
+        x0, y0, x1, y1 = as_rect([tuple(p) for p in lot["polygon"]])
+        i = LOT_INSET_MM
+        rect = [x0 + i, y0 + i, x1 - i, y1 - i]
+    else:
+        rect = list(b["footprint"])
+    if rect[2] - rect[0] < 4_000 or rect[3] - rect[1] < 4_000:
+        return None
+    return rect
 
 
 def plan_walls(city: Rect, site: Rect, roads: list[Rect], water: Water,

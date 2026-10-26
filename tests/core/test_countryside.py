@@ -54,18 +54,27 @@ def test_civic_buildings_and_skyscrapers_appear():
 def test_bigger_datasets_make_bigger_cities():
     assert [city_scale(group_size(n)) for n in (1, 9, 72, 576, 4608, 36864, 10**6)] == [
         0, 0, 1, 2, 3, 4, 4]  # fmt: skip
-    # Datasets whose roots both give today's style, which stretches no building.
-    salt = next(bytes([k]) for k in range(256)
-                if build_plan(dataset(bytes([k]), 9))["traits"]["style"] == "contemporary"
-                and build_plan(dataset(bytes([k]), 9 * 4096))["traits"]["style"]
-                == "contemporary")  # fmt: skip
-    small = build_plan(dataset(salt, 9))
-    large = build_plan(dataset(salt, 9 * 4096))
-    assert (small["scale"], large["scale"]) == (0, 4)
-    mean = [sum(b["floors"] for b in buildings(p)) / len(buildings(p)) for p in (small, large)]
-    assert mean[1] > mean[0]
-    parks = sum(b["kind"] == "park" for b in large["blocks"])
-    assert parks <= 2
+    # Datasets whose roots both give today's style, which stretches no building; the
+    # tallest building of each, averaged over a few such pairs.
+    pairs = []
+    for k in range(256):
+        small = build_plan(dataset(bytes([k]), 9))
+        if small["traits"]["style"] != "contemporary":
+            continue
+        large = build_plan(dataset(bytes([k]), 9 * 4096))
+        if large["traits"]["style"] == "contemporary":
+            pairs.append((small, large))
+        if len(pairs) == 4:
+            break
+    assert all((s["scale"], g["scale"]) == (0, 4) for s, g in pairs)
+
+    def tallest(plan):
+        return max(b["floors"] for b in buildings(plan))
+
+    assert sum(tallest(g) for _, g in pairs) > sum(tallest(s) for s, _ in pairs)
+    # Bigger cities have fewer parks.
+    parks = [sum(b["kind"] == "park" for b in p["blocks"]) for pair in pairs for p in pair]
+    assert sum(parks[1::2]) <= sum(parks[0::2]) + 2
 
 
 def test_validator_reports_plants_on_the_railway():

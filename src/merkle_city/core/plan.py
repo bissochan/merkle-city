@@ -22,6 +22,7 @@ from merkle_city.core.geometry import Rect, intersection, overlaps, subtract_all
 from merkle_city.core.greenery import plan_variants, scatter
 from merkle_city.core.landmarks import (
     MAJOR,
+    MINOR_COUNT,
     choose_major,
     choose_minor,
     fallback_major,
@@ -39,6 +40,7 @@ from merkle_city.core.layout import (
 )
 from merkle_city.core.layouts import choose_roundabouts, plan_layout
 from merkle_city.core.lots import inscribed_rect, is_simple
+from merkle_city.core.medieval import dress_medieval, plan_moat
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.metropolis import dress_metropolis
 from merkle_city.core.neon import dress_neon, plan_corporate, plan_skybridges, stretch
@@ -70,9 +72,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 25
+PLAN_VERSION = 26
 """Schema of the JSON document."""
-ALGORITHM = "planner/25"
+ALGORITHM = "planner/26"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 SITE_BORDER_MM = 30_000
@@ -82,6 +84,9 @@ SEA_VIEW_MM = 30_000
 MEADOW_SPACING_MM = 7_000
 MEADOW_KEEP = (1, 3)
 MEADOW_BUSHES = (1, 2)
+FOREST_SPACING_MM = 5_000
+FOREST_KEEP = (4, 5)
+"""A style's forest: trees on a closer grid, four points in five."""
 ROUNDABOUT_DRY_MM = 30_000
 """Roundabouts keep this far from the river's water."""
 RIVER_VIEW_MM = 15_000
@@ -184,7 +189,7 @@ def _site(ground: list[Rect], water: Water) -> dict[str, Any]:
 
 
 def _meadow(fill, landmarks, water: Water, terrain_seed: bytes, keep_clear: list[Rect],
-            apron=()) -> list[list[int]]:  # fmt: skip
+            apron=(), forest: bool = False) -> list[list[int]]:  # fmt: skip
     """Countryside trees and bushes, clear of landmarks, the railway, farmland and woods,
     and the river's banks; and on the grass between a city and its bounding box."""
     meadow = Stream(terrain_seed, "meadow")
@@ -194,8 +199,9 @@ def _meadow(fill, landmarks, water: Water, terrain_seed: bytes, keep_clear: list
     plants = []
     for piece in fill:
         stream = meadow.fork(f"{piece[0]},{piece[1]}")
-        for plant in scatter(piece, MEADOW_SPACING_MM, MEADOW_KEEP, 1_500, stream, avoid,
-                             MEADOW_BUSHES):  # fmt: skip
+        spacing, keep = (FOREST_SPACING_MM, FOREST_KEEP) if forest else (MEADOW_SPACING_MM,
+                                                                          MEADOW_KEEP)  # fmt: skip
+        for plant in scatter(piece, spacing, keep, 1_500, stream, avoid, MEADOW_BUSHES):
             if not (water.river and point_near(water.river, (plant[0], plant[1]), BANK_MM)):
                 plants.append(plant)
     for k, piece in enumerate(apron):
@@ -356,14 +362,19 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     rails = [tuple(railway[k]) for k in ("rect", "station", "platform")
              if railway and railway[k]] + roads  # fmt: skip
     city_box = bbox([p for r in ground for p in rect_polygon(r)])
-    walls, aqueduct, tombs = [], None, []
-    if style.rome:
+    walls, moat, aqueduct, tombs = [], [], None, []
+    built_up = len(city) >= style.walls_min_blocks
+    if style.walls and built_up and Stream(root, "walls").chance(*style.walls_chance):
         blocked = [tuple(r) for r in site["water"]]
         if water.river:
             # No wall across the river: leave it a gap where it flows.
             blocked += [tuple(r) for r in _river_gaps(water.river, city_box)]
         walls = plan_walls(city_box, tuple(site["rect"]), roads, water, blocked)
         rails += [tuple(w) for w in walls]
+    if style.moat:
+        moat = plan_moat(walls, city_box)
+        rails += [tuple(m) for m in moat]
+    if style.rome:
         aqueduct = plan_aqueduct(city_box, tuple(site["rect"]), rails, water, root)
         if aqueduct:
             rails.append(tuple(aqueduct["rect"]))
@@ -379,10 +390,11 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     if not all(square.values()):
         sites = {b.index: (inscribed_rect(largest(network.faces[b.cell]), square=True),
                            network.faces[b.cell]) for b in city}  # fmt: skip
-    major = choose_major(root, city, water, scale, sites, style.major_landmarks or MAJOR)
+    major = choose_major(root, city, water, scale, sites, style.major_landmarks or MAJOR,
+                         style.always_major)  # fmt: skip
     landmarks = choose_minor(root, site["fill"], water, major is not None, scale, rails + farms,
-                             style.minor_landmarks)  # fmt: skip
-    if major is None and not landmarks:
+                             style.minor_landmarks, style.minor_count or MINOR_COUNT)  # fmt: skip
+    if major is None and (not landmarks or style.always_major):
         major = fallback_major(root, city, sites, style.major_landmarks or MAJOR)
     if major:
         landmarks.insert(0, major)
@@ -421,11 +433,15 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
         dress_metropolis(entries, root, len(catalogue()["paints"]))
-    if style.rome:
-        dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
+    if style.rome or style.medieval:
+        if style.rome:
+            dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
+        else:
+            dress_medieval(entries, root, len(traits["palette"]["walls"]), water.river)
         # Buildings now fill their lots: no tree stays where a house stands.
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
-                  for lot in e["lots"] if lot["use"] == "build" and lot["building"].get("roman")
+                  for lot in e["lots"] if lot["use"] == "build"
+                  and (lot["building"].get("roman") or lot["building"].get("medieval"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
@@ -439,7 +455,13 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         mark_megablocks(entries, root)
     holograms = dress_neon(entries, root, len(traits["palette"]["accents"])) if style.neon else []
     plants += farmland["plants"]
-    plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms, apron)
+    if style.town_trees < 100:
+        # Few trees in the town itself: keep a share of them, the same ones every time.
+        x0, y0, x1, y1 = city_box
+        plants = [p for p in plants if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1)
+                  or (p[0] // 1_000 * 7 + p[1] // 1_000) % 100 < style.town_trees]  # fmt: skip
+    plants += _meadow(site["fill"], landmarks, water, terrain_seed, rails + farms, apron,
+                      style.forest)  # fmt: skip
 
     # Water life first (its jetties block the promenade), then street furniture, all
     # clear of lamps, plants, benches and each other.
@@ -529,6 +551,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         "holograms": holograms,
         "favelas": shanties,
         "walls": walls,
+        "moat": moat,
         "aqueduct": aqueduct,
         "tombs": tombs,
         "corporate": plan_corporate(entries, holograms, root) if style.corporate else [],

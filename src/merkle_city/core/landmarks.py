@@ -39,10 +39,13 @@ HEIGHT_MM = {
     "amphitheatre": (14_000, 18_000), "grand_temple": (16_000, 22_000),
     "colonnade": (8_000, 10_000), "column": (22_000, 28_000), "villa": (7_000, 9_000),
     "tholos": (9_000, 12_000), "forum": (12_000, 16_000), "roman_theatre": (12_000, 16_000),
-    "circus": (8_000, 11_000),
+    "circus": (8_000, 11_000), "castle": (22_000, 30_000),
+    "gothic_cathedral": (26_000, 34_000), "market_square": (6_000, 8_000),
+    "town_hall": (24_000, 32_000), "gallows": (4_000, 5_000), "farmstead": (6_000, 8_000),
 }  # fmt: skip
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
-                 "observatory": 14_000, "villa": 18_000, "tholos": 12_000}  # fmt: skip
+                 "observatory": 14_000, "villa": 18_000, "tholos": 12_000,
+                 "gallows": 10_000, "farmstead": 22_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
 BIG_CITY_SCALE = 2
 """From this scale on, a city always has a major landmark and more minor ones."""
@@ -63,6 +66,7 @@ def _pick(stream: Stream, table) -> str:
 def choose_major(
     root: bytes, blocks: list[Block], water: Water, scale: int = 0,
     sites: dict[int, tuple[Rect, list]] | None = None, kinds_table=MAJOR,
+    always: bool = False,
 ) -> dict[str, Any] | None:  # fmt: skip
     """The major landmark and its block, decided before blocks are planned. `sites` gives
     each block's landmark rectangle and its polygons when it is not its cell's square."""
@@ -76,8 +80,9 @@ def choose_major(
         return any(polygon_near(water.river, part, BANK_MM) for part in sites[b.index][1])
 
     dry = [b for b in blocks if not wet(b)]
-    chance = (1, 1) if scale >= BIG_CITY_SCALE else MAJOR_CHANCE
-    if not dry or len(blocks) < MIN_BLOCKS or not stream.fork("major").chance(*chance):
+    chance = (1, 1) if scale >= BIG_CITY_SCALE or always else MAJOR_CHANCE
+    few = len(blocks) < MIN_BLOCKS and not always
+    if not dry or few or not stream.fork("major").chance(*chance):
         return None
     return _major(stream, dry[0], sites, kinds_table)
 
@@ -125,7 +130,7 @@ def _spot(fill: list[list[int]], size: int, taken: list[Rect], water: Water, str
 
 def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bool,
                  scale: int = 0, taken: list[Rect] | None = None,
-                 kinds_table=MINOR) -> list[dict]:  # fmt: skip
+                 kinds_table=MINOR, count_range=MINOR_COUNT) -> list[dict]:  # fmt: skip
     """Countryside landmarks and the lighthouse; at least one when there is no major one."""
     stream = Stream(root, "landmarks")
     landmarks: list[dict[str, Any]] = []
@@ -136,7 +141,7 @@ def choose_minor(root: bytes, fill: list[list[int]], water: Water, has_major: bo
                           "rect": list(p), "side": water.side,
                           "height": stream.fork("lighthouse-height").between(
                               *HEIGHT_MM["lighthouse"])})  # fmt: skip
-    low, high = MINOR_COUNT
+    low, high = count_range
     count = stream.fork("minor-count").between(low, high + scale // 2)
     if not has_major and not landmarks:
         count = max(count, 1)

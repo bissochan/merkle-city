@@ -48,4 +48,4 @@ def test_validator_reports_a_wall_in_the_city():
     block = plan["blocks"][0]["polygons"][0]
     x, y = block[0]
     plan["walls"][0] = [x, y, x + 3_000, y + 3_000]
-    assert any("Roman work" in p for p in validate_plan(plan))
+    assert any("town work" in p for p in validate_plan(plan))

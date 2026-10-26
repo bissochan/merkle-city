@@ -253,3 +253,13 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   cipressi lungo le vie fuori dalle mura.
 - Niente di moderno: carretti, bracieri, banchi del mercato, galee, ponti ad archi; strade
   di terra con lastre di basalto; campagna color fieno, vigneti e oliveti, pini e cipressi.
+
+## Medievale (planner/26) — decisioni confermate
+
+- Castello sempre; cattedrale gotica in metà dei borghi, sul lotto più grande; pievi col
+  campanile e cimitero, torri civiche; forche frequenti, mulini e fattorie in campagna.
+- Case piccole e povere (1–2 piani) a graticcio, in pietra o di paglia, sparse in file
+  irregolari un po' distanziate; campi coltivati anche dentro il paese.
+- Strade di terra senza marciapiedi, alcune ridotte a solchi nell'erba; ponti di assi;
+  sentieri color terra. Mura col fossato solo nel 30% dei borghi di almeno 6 isolati.
+  Pochi alberi in paese, foreste fitte attorno.

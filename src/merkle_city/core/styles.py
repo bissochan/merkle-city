@@ -39,8 +39,25 @@ class Style:
     modern: bool = True
     """Cars, buses, traffic lights, bus stops, hydrants, kiosks, bicycles and the railway;
     without them a third of the vehicles are kept, drawn as carts."""
+    walls: bool = False
+    """City walls with gates on the dry sides (core/rome.py)."""
+    walls_chance: tuple[int, int] = (1, 1)
+    walls_min_blocks: int = 0
+    """Walls only for towns of at least this many blocks."""
+    minor_count: tuple[int, int] | None = None
+    """How many countryside landmarks, when the style sets its own range."""
+    moat: bool = False
+    """A moat outside the walls (core/medieval.py)."""
+    medieval: bool = False
+    """Medieval buildings (core/medieval.py)."""
     rome: bool = False
     """Roman buildings, walls and an aqueduct (core/rome.py)."""
+    always_major: bool = False
+    """The city always has its major landmark, even with few blocks."""
+    forest: bool = False
+    """Dense forest instead of a scattered meadow in the countryside."""
+    town_trees: int = 100
+    """Share of the trees in the town that are kept, in percent."""
     major_landmarks: Table = ()
     """The style's own major landmarks, or the usual ones when empty."""
     elevated: bool = False
@@ -137,6 +154,7 @@ ROME = Style(
     port="never",
     modern=False,
     parks=(1, 20),
+    walls=True,
     rome=True,
     major_landmarks=(("forum", 25), ("amphitheatre", 20), ("grand_temple", 15),
                      ("roman_theatre", 15), ("circus", 10), ("triumphal_arch", 5),
@@ -146,7 +164,35 @@ ROME = Style(
 """A Roman town of tiled insulae, domus, temples and baths inside its walls, an
 amphitheatre or a grand temple at its heart and an aqueduct striding in."""
 
+MEDIEVAL = Style(
+    time_of_day=(("day", 50), ("sunset", 25), ("dawn", 15), ("night", 10)),
+    season=(("spring", 25), ("summer", 25), ("autumn", 30), ("winter", 20)),
+    fog=(1, 4),
+    architecture=(("classic", 1),),
+    palettes=(("medieval", 1),),
+    terrain=(("river", 40), ("inland", 30), ("lake", 15), ("seafront", 15)),
+    layouts=(("organic", 50), ("warped", 30), ("radial", 20)),
+    free_layout_terrains=("inland", "river", "seafront", "lake"),
+    port="never",
+    modern=False,
+    parks=(1, 12),
+    walls=True,
+    walls_chance=(3, 10),
+    walls_min_blocks=6,
+    minor_count=(1, 3),
+    moat=True,
+    medieval=True,
+    major_landmarks=(("castle", 1),),
+    always_major=True,
+    forest=True,
+    town_trees=15,
+    minor_landmarks=(("gallows", 45), ("windmill", 30), ("farmstead", 25)),
+)  # fmt: skip
+"""A walled medieval town of half-timbered houses round a castle or a cathedral, with
+its market square, its gallows outside the gates and mills in the fields."""
+
 STYLES: dict[str, Style] = {"contemporary": CONTEMPORARY, "cyberpunk": CYBERPUNK,
-                            "metropolis": METROPOLIS, "rome": ROME}  # fmt: skip
+                            "metropolis": METROPOLIS, "rome": ROME,
+                            "medieval": MEDIEVAL}  # fmt: skip
 STYLE_WEIGHTS: Table = tuple((name, 1) for name in STYLES)
 """Every style weighs the same."""
