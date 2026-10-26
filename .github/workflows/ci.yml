@@ -32,13 +32,31 @@ jobs:
         with:
           enable-cache: true
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra web
       - name: Lint
         run: |
           uv run ruff check .
           uv run ruff format --check .
       - name: Core tests
         run: uv run pytest -m "not blender"
+
+  site:
+    name: Site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
 
   blender:
     name: Blender (${{ matrix.os }})

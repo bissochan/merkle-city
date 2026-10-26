@@ -1,0 +1,97 @@
+name: Site
+
+# The static site on GitHub Pages: the gallery rendered with Blender, and the form, which
+# computes the merkle root in the browser and shows the Docker command that builds the
+# city with the image named in the repository variable DOCKER_IMAGE (`user/merkle-city`).
+# Setting SPACE_URL to a running builder makes the form build cities through it instead.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["site/**", "src/**", "scripts/build_gallery.py", ".github/workflows/pages.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  BLENDER_VERSION: "5.2"
+  BLENDER_RELEASE: "5.2.3"
+  BLENDER_SHA256: 78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      # The gallery depends only on the planner and the builder: render it again only when
+      # they change.
+      - name: Cache the gallery
+        id: gallery
+        uses: actions/cache@v4
+        with:
+          path: site/public/cities
+          key: gallery-${{ hashFiles('src/merkle_city/**', 'scripts/build_gallery.py', 'uv.lock') }}
+
+      - name: Install Blender
+        if: steps.gallery.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 \
+            libsm6 libice6 libgl1 libegl1
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blender.tar.xz" \
+            "https://download.blender.org/release/Blender${BLENDER_VERSION}/blender-${BLENDER_RELEASE}-linux-x64.tar.xz"
+          echo "$BLENDER_SHA256  $RUNNER_TEMP/blender.tar.xz" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/blender"
+          tar -xJf "$RUNNER_TEMP/blender.tar.xz" -C "$RUNNER_TEMP/blender" --strip-components=1
+          echo "BLENDER_PATH=$RUNNER_TEMP/blender/blender" >> "$GITHUB_ENV"
+
+      - name: Render the gallery
+        if: steps.gallery.outputs.cache-hit != 'true'
+        run: |
+          uv sync --locked
+          uv run python scripts/build_gallery.py --engine CYCLES --resolution 1280
+
+      - name: Build the site
+        working-directory: site
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_API_URL: ${{ vars.SPACE_URL }}
+          VITE_DOCKER_IMAGE: ${{ vars.DOCKER_IMAGE }}
+          VITE_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

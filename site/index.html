@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>merkle-city · Luca Bissoli</title>
+    <meta
+      name="description"
+      content="Deterministic low-poly cities generated in Blender from the merkle root of a dataset: the same data always gives the same city."
+    />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+    <!-- Apply the saved/system theme before first paint (same key as the personal site). -->
+    <script>
+      (() => {
+        let theme = null;
+        try { theme = localStorage.getItem('theme'); } catch {}
+        const dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.classList.toggle('dark', dark);
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand-link" href="#top"><span class="brand">~/</span>merkle-city</a>
+        <nav class="header-nav" aria-label="Sections">
+          <a class="nav-link" href="#gallery">Gallery</a>
+          <a class="nav-link" href="#build">Build</a>
+          <a class="nav-link" href="#how">How it works</a>
+          <a class="nav-link nav-btn" id="repo-link" href="#" hidden aria-label="Source code"></a>
+          <button class="nav-link nav-btn" id="theme-toggle" type="button" aria-label="Toggle theme"></button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="container">
+      <section class="hero" id="top">
+        <p class="prompt"><span class="brand">~/merkle-city</span> $ merkle-city build data/ --out out/</p>
+        <h1>Every dataset is a city.</h1>
+        <p class="lead">
+          Give it lines of text, a folder of files or a merkle root: their hashes become a
+          low-poly city, built in Blender. The same data always gives the same city, and
+          similar data gives similar cities, from today's colourful towns to cyberpunk
+          megablocks, Roman insulae, medieval villages, overgrown ruins and Asian valleys.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#build">Build your city</a>
+          <a class="button" href="#gallery">Browse the gallery</a>
+        </div>
+      </section>
+
+      <section class="section" id="gallery" aria-labelledby="gallery-title">
+        <p class="eyebrow">// gallery</p>
+        <h2 id="gallery-title">One city per style</h2>
+        <p class="muted">Each built from a bare merkle root. Pick one to turn it around in 3D.</p>
+        <div class="grid" id="gallery-grid"></div>
+      </section>
+
+      <section class="section" id="viewer" aria-labelledby="viewer-title" hidden>
+        <p class="eyebrow">// city</p>
+        <h2 id="viewer-title">Your city</h2>
+        <div class="card viewer-card">
+          <model-viewer
+            id="model"
+            camera-controls
+            touch-action="pan-y"
+            shadow-intensity="0.6"
+            exposure="1.05"
+            camera-orbit="45deg 60deg auto"
+            interaction-prompt="none"
+            alt="The city in 3D"
+          ></model-viewer>
+          <div class="viewer-side">
+            <div class="badges" id="viewer-badges"></div>
+            <p class="mono small root" id="viewer-root"></p>
+            <div class="actions">
+              <a class="button" id="download-png" download>PNG</a>
+              <a class="button" id="download-glb" download>glb</a>
+              <a class="button" id="download-plan" download>plan.json</a>
+            </div>
+            <img id="viewer-png" class="render" alt="The rendered city" loading="lazy" />
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="build" aria-labelledby="build-title">
+        <p class="eyebrow">// build</p>
+        <h2 id="build-title">Build your city</h2>
+        <p class="muted">
+          The merkle root is computed here, in your browser. Building the city needs Blender on
+          a server, which hashes your text or files the same way and keeps only the city:
+          the input itself is never stored.
+        </p>
+        <div class="card">
+          <div class="tabs" role="tablist" aria-label="Input">
+            <button class="tab" role="tab" aria-selected="true" data-tab="text" type="button">Text lines</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="files" type="button">Files</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="root" type="button">Merkle root</button>
+          </div>
+          <div class="panel" data-panel="text">
+            <label class="label" for="text-input">One leaf per line</label>
+            <textarea class="input area" id="text-input" rows="6" spellcheck="false"
+              placeholder="alpha&#10;beta&#10;gamma"></textarea>
+          </div>
+          <div class="panel" data-panel="files" hidden>
+            <p class="label">One leaf per file, named by its path in the folder</p>
+            <div class="actions">
+              <label class="button">Pick files<input type="file" id="file-input" multiple hidden /></label>
+              <label class="button">Pick a folder<input type="file" id="folder-input" webkitdirectory multiple hidden /></label>
+            </div>
+            <p class="muted small" id="file-summary">No files picked.</p>
+          </div>
+          <div class="panel" data-panel="root" hidden>
+            <label class="label" for="root-input">A merkle root (64 hex digits)</label>
+            <input class="input mono" id="root-input" maxlength="64" spellcheck="false" autocomplete="off"
+              placeholder="07d3cb061c955881b32915295272de60da323b95a216c48adb36558267513679" />
+            <label class="label" for="blocks-input">Blocks</label>
+            <select class="input narrow" id="blocks-input">
+              <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+              <option>6</option><option>7</option><option>8</option><option selected>9</option>
+            </select>
+          </div>
+          <div class="computed">
+            <span class="label">merkle root</span>
+            <code class="mono root" id="computed-root">—</code>
+            <span class="muted small" id="computed-leaves"></span>
+          </div>
+          <div class="actions">
+            <button class="button primary" id="build-button" type="button" disabled>Build the city</button>
+            <span class="muted small" id="build-status" role="status" aria-live="polite"></span>
+          </div>
+          <div class="offline" id="offline" hidden>
+            <p class="small">
+              This copy of the site has no builder: build the city on your computer with
+              Docker, which runs Blender for you, and get the same city.
+            </p>
+            <pre class="code"><code id="offline-command"></code></pre>
+            <p class="small muted" id="image-hint" hidden>
+              The image is on <a id="image-link" href="#">Docker Hub</a>; run it without
+              arguments to get this site with its builder on http://localhost:7860.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="how" aria-labelledby="how-title">
+        <p class="eyebrow">// how it works</p>
+        <h2 id="how-title">From hashes to streets</h2>
+        <div class="grid three">
+          <article class="card">
+            <p class="tag">01 · merkle</p>
+            <h3>A root for the data</h3>
+            <p class="muted small">
+              Every line or file is hashed into a leaf, and the leaves into a merkle tree
+              (RFC 6962). Up to 9 leaves become a block each; larger datasets are grouped into
+              9 blocks, so a file can be proven to stand in its block.
+            </p>
+          </article>
+          <article class="card">
+            <p class="tag">02 · plan</p>
+            <h3>A plan from the root</h3>
+            <p class="muted small">
+              The root seeds integer-only random streams: style, season, time of day, water,
+              layout, streets, lots, buildings and landmarks. The plan is a JSON document with
+              its own hash, identical on every machine.
+            </p>
+          </article>
+          <article class="card">
+            <p class="tag">03 · blender</p>
+            <h3>A diorama from the plan</h3>
+            <p class="muted small">
+              Blender builds the plan as low-poly geometry, exports a glb and renders a
+              tilt-shift miniature. The plan decides everything; the builder only draws it.
+            </p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p class="muted small">No cookies, no tracking.</p>
+        <p class="muted small">© <a href="https://bissochan.github.io">Luca Bissoli</a></p>
+      </div>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

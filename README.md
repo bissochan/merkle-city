@@ -78,13 +78,71 @@ machine. The PNG is not bit-identical between runs (EEVEE sampling).
 - Merkle and randomness specification: [docs/merkle-spec.md](docs/merkle-spec.md)
 - City plan format: [docs/plan-format.md](docs/plan-format.md)
 
+## Docker
+
+The image holds Blender 5.2.3 (checked against its SHA-256), the CLI and the web
+builder. A container has no GPU, so cities render with Cycles on the CPU.
+
+```bash
+docker pull bissochan/merkle-city   # or build it: docker build -t merkle-city .
+```
+
+```bash
+docker run --rm -p 7860:7860 -v merkle-city-data:/data bissochan/merkle-city
+```
+
+serves the site and its API on http://localhost:7860 (built cities are kept in the
+`/data` volume), and
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work bissochan/merkle-city merkle-city build data/records.txt --out out/
+```
+
+runs the CLI on the current folder.
+
+## Website
+
+`site/` is a static site (Vite, TypeScript): a gallery of one city per style with a 3D
+viewer (model-viewer, Draco decoder self-hosted), and a form that computes the merkle
+root of text lines, files or a folder in the browser, exactly as the CLI does, then asks
+a builder to make the city.
+
+- **Builder**: `merkle-city-web` (the `web` extra: `uv sync --extra web`) serves the
+  built site (`site/dist`) and an API: `POST /api/cities` with `text`, `files` or
+  `root` (+ `blocks`), `GET /api/cities/{id}` for progress, and
+  `GET /api/cities/{id}/city.png|city.glb|plan.json`. A city's id is its plan hash, so
+  the same input is built once; one city is built at a time. Limits and paths are set
+  in `.env` (see `.env.example`); `ALLOWED_ORIGINS` lets the GitHub Pages site call it.
+- **Gallery**: `uv run python scripts/build_gallery.py` renders one city per style into
+  `site/public/cities/` (not tracked); an image built after it includes the gallery, and
+  a site without one leaves the section out.
+- **Development**: `cd site && npm ci && npm run dev` proxies `/api` to a local
+  `merkle-city-web`; `npm test` checks the browser's merkle root against the
+  specification's vectors.
+
+### Deploying
+
+- **Docker Hub**: the image is published as
+  [`bissochan/merkle-city`](https://hub.docker.com/r/bissochan/merkle-city)
+  (`docker pull bissochan/merkle-city`).
+- **GitHub Pages** (the gallery and the form): with *Pages → Source* set to GitHub Actions
+  and the repository variable `DOCKER_IMAGE` set to `bissochan/merkle-city`, the *Site*
+  workflow renders the gallery with Blender (cached until the planner or the builder
+  change), builds the site and deploys it. The form computes the merkle root in the
+  browser and shows the Docker command that builds the city.
+- **A hosted builder** (optional): the *Hugging Face Space* workflow pushes the repository
+  to a Docker Space (secret `HF_TOKEN`, variable `HF_SPACE`, with
+  `deploy/huggingface/README.md` as its README). Setting the repository variable
+  `SPACE_URL` to it, and the Space variable `ALLOWED_ORIGINS` to the Pages origin, makes
+  the Pages form build cities through it.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Blender 5.2 LTS (configured in `.env`,
 see `.env.example`).
 
 ```bash
-uv sync
+uv sync --extra web
 uv run pytest                  # includes real Blender builds when Blender is configured
 uv run pytest -m "not blender" # core only
 uv run ruff check .

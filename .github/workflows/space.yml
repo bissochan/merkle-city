@@ -1,0 +1,32 @@
+name: Hugging Face Space
+
+# Push the repository to a Docker Space, which builds the Dockerfile and serves the site
+# with its builder. Needs the secret HF_TOKEN (a write token) and the variable HF_SPACE
+# (`user/space`). The Space gets one squashed commit, with deploy/huggingface/README.md
+# as its README (the Space's settings live in its front matter).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Push to the Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
+        run: |
+          test -n "$HF_TOKEN" && test -n "$HF_SPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan space
+          cp deploy/huggingface/README.md README.md
+          git add -A
+          git commit -q -m "Deploy ${GITHUB_SHA::12}"
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" space:main
