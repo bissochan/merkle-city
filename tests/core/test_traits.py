@@ -39,8 +39,8 @@ def test_time_of_day_matches_its_style_rarity_table(style):
 
 
 def test_styles_weigh_the_same_and_only_cyberpunk_rains():
-    counts = Counter(city_traits(seed(i), seed(0))["style"] for i in range(4000))
-    assert all(abs(n - 4000 / len(STYLES)) < 4000 / len(STYLES) * 0.1 for n in counts.values())
+    counts = Counter(city_traits(seed(i), seed(0))["style"] for i in range(9000))
+    assert all(abs(n - 9000 / len(STYLES)) < 9000 / len(STYLES) * 0.1 for n in counts.values())
     rainy = {city_traits(seed(i), seed(0))["style"] for i in range(400)
              if city_traits(seed(i), seed(0))["rain"]}  # fmt: skip
     assert rainy == {"cyberpunk"}

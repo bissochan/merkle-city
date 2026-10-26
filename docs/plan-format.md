@@ -1,4 +1,4 @@
-# City plan format (plan_version 29, planner/29)
+# City plan format (plan_version 30, planner/30)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -208,7 +208,7 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 
 | trait | values (weight) | seeded by |
 |---|---|---|
-| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1, futuristic 1 | root |
+| `style` | contemporary 1, cyberpunk 1, metropolis 1, rome 1, medieval 1, countryside 1, solarpunk 1, futuristic 1, ruins 1 | root |
 | `time_of_day` | day 55, sunset 18, dawn 12, night 15 | root |
 | `season` | spring 30, summer 30, autumn 25, winter 15 | root |
 | `fog` | true 1 in 6 | root |
@@ -248,7 +248,12 @@ greenhouse farm 40. `futuristic`: day 70, sunset 15, night 10, dawn 5; summer 40
 spring 30, autumn 20, winter 10; fog 1 in 12; palette `future`; terrain seafront 35,
 lake 25, river 25, canal 15; layout radial 30, warped 25, grid 25, organic 20; major
 landmarks space needle 30, sphere 25, sculpture fountain 25, sky arch 20; 1–3
-countryside landmarks: spaceport 35, solar field 35, radar 30. A winding layout (warped
+countryside landmarks: spaceport 35, solar field 35, radar 30. `ruins`: day 55, sunset
+25, dawn 15, night 5; summer 40, spring 30, autumn 25, winter 5; fog 1 in 8; palette
+`ruin`; terrain river 45, lake 35, seafront 20, a river or lake 70% wider; layout organic
+35, warped 30, radial 20, grid 15; major landmarks step pyramid 30, waterfall temple 30,
+ruined arena 20, great gate 20; 2–4 countryside landmarks: broken tower 35, stone circle
+35, broken aqueduct 30. A winding layout (warped
 or organic) whose intersections would fold over themselves is drawn afresh, from the
 stream `layout/<name>/<attempt>`, up to 5 times.
 
@@ -448,6 +453,20 @@ The builder's metropolis look has a clear blue sky and glossy curtain glass.
   of its lot at most 24 m across and at least 7.5 m (else it is a dome), 20–36 floors of
   3.6 m plus 2 a scale step; a cube or block fills its rectangle and a dome its square,
   2–5 floors of 3.6 m. A lot with no room for a building is a garden.
+
+`ruins` (`core/ruins.py`), drawn per lot from the root (stream `ruins`):
+
+- There is no port, no traffic and no street lights; a dry block is a park 1 in 4 times;
+  the countryside holds 3–5 woods and a forest round the city.
+- A built lot is left to grass, sand and trees 1 in 5 times (`use` `garden`); otherwise
+  its building becomes a `ruin` on one rectangle of the lot: a `colonnade` 20 (9–13 m),
+  crumbling `walls` 20 (5–9 m), a lone `arch` 10 (11–16 m), a broken `tower` 12
+  (16–26 m), a roofless `house` 20 (5–8 m), a stepped `terrace` 10 (5–8 m) or a `pool`
+  8. Its `decay` (0–65535) seeds how the builder breaks, tilts and overgrows it.
+
+The builder's ruins look: sandy streets and plazas, dirt paths, turquoise water, broken
+bridges whose middle third is stepping stones, palms, moss and ivy on the stone, and
+green trees in every season.
 
 The builder's futuristic look: dark streets with cyan and magenta lines, white
 sidewalks and plazas, turquoise water, a white monorail, apple-green trees in every

@@ -9,7 +9,8 @@ favelas, an elevated railway), a metropolis of iconic glass towers among histori
 walkups, a walled Roman town of domus, temples and insulae with an aqueduct, or a
 medieval village of half-timbered cottages round its castle, among dense forests,
 a farming town of barns, fields and pastures, a solarpunk city of green towers and
-water plazas, or a bright futuristic city of towers of impossible shapes. Each city is a low-poly diorama of 1 to 9
+water plazas, a bright futuristic city of towers of impossible shapes, or the ruins of an
+ancient city overgrown by forest, sand and wide water. Each city is a low-poly diorama of 1 to 9
 blocks, laid out as a grid, a warped grid, winding organic lanes, a grid cut by
 diagonal avenues into triangular blocks, or a radial plan with a round central
 square and wedge-shaped blocks, with buildings turned to face their streets,

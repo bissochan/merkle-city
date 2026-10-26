@@ -60,6 +60,7 @@ from merkle_city.core.relief import plan_relief
 from merkle_city.core.river import BANK_MM, point_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.rome import dress_rome, plan_aqueduct, plan_tombs, plan_walls
+from merkle_city.core.ruins import dress_ruins
 from merkle_city.core.sewers import plan_sewers
 from merkle_city.core.slums import favela_blocks, mark_megablocks, ring_favelas
 from merkle_city.core.solar import dress_solar
@@ -75,9 +76,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 29
+PLAN_VERSION = 30
 """Schema of the JSON document."""
-ALGORITHM = "planner/29"
+ALGORITHM = "planner/30"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 DENSE_CHANCE = (1, 2)
@@ -312,7 +313,8 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     outline += [p for n in potential.nodes for p in n.polygon]
     x0, y0, x1, y1 = bbox(outline)
     reach = {"north": y1, "south": -y0, "east": x1, "west": -x0}
-    water = plan_water(traits["terrain"], terrain_seed, reach)
+    water = plan_water(traits["terrain"], terrain_seed, reach,
+                       STYLES[traits["style"]].widen_water)  # fmt: skip
 
     def wet(node: str, point) -> bool:
         """No roundabout on the canal or by the river."""
@@ -441,11 +443,14 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
         dress_metropolis(entries, root, len(catalogue()["paints"]))
+    if style.ruins:
+        dress_ruins(entries, root, len(traits["palette"]["walls"]))
     if style.futuristic:
         dress_futuristic(entries, root, len(traits["palette"]["walls"]), scale)
     if style.solar:
         dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense)
-    if style.rome or style.medieval or style.farm or style.solar or style.futuristic:
+    if style.rome or style.medieval or style.farm or style.solar or style.futuristic or (
+            style.ruins):  # fmt: skip
         if style.rome:
             dress_rome(entries, root, len(traits["palette"]["walls"]), water.river)
         elif style.medieval:
@@ -456,7 +461,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         houses = [tuple(lot["building"]["tiers"][0]["rect"]) for e in entries
                   for lot in e["lots"] if lot["use"] == "build"
                   and any(lot["building"].get(k)
-                          for k in ("roman", "medieval", "farm", "solar", "futur"))
+                          for k in ("roman", "medieval", "farm", "solar", "futur", "ruin"))
                   and lot["building"]["frame"] == {"origin": [0, 0], "heading": 0}]  # fmt: skip
 
         def free(item, m=1_500):
@@ -512,7 +517,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         for key in ("traffic_lights", "bus_stops", "hydrants", "kiosks", "bicycles"):
             furniture[key] = []
         vehicles = vehicles[::3]
-    vehicles = vehicles[:: style.vehicle_every]
+    vehicles = [] if style.ruins else vehicles[:: style.vehicle_every]
     # Hills in the countryside, flat wherever something stands or water flows.
     flat = taken + [tuple(r) for r in site["water"] + site["promenade"]] + piers
     flat = [r for r in flat if r not in [tuple(w) for w in farmland["woods"]]]

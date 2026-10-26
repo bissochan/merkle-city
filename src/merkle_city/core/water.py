@@ -8,7 +8,7 @@ quays, and the intersections on that line become bridges. A seafront puts the
 sea beyond a promenade just outside the 3 × 3 city, on one side.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from merkle_city.core.geometry import Rect
 from merkle_city.core.layout import HALF, PITCH_MM, STREET_MM
@@ -42,15 +42,19 @@ class Water:
     """Sea only: how far from the centre the sea begins, beyond the promenade."""
 
 
-def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None = None) -> Water:
+def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None = None,
+               widen: int = 100) -> Water:  # fmt: skip
     """The water. `reach` gives how far the potential street network reaches on each side
-    (mm from the centre): a seafront's promenade starts there."""
+    (mm from the centre): a seafront's promenade starts there. `widen` scales a river's
+    or a lake's width, in percent."""
     stream = Stream(terrain_seed, "water")
     w = WORLD_HALF_MM
     if terrain == "river":
-        return Water("river", river=plan_river(terrain_seed))
+        river = plan_river(terrain_seed)
+        return Water("river", river=replace(river, width=river.width * widen // 100))
     if terrain == "lake":
-        return Water("lake", river=plan_lake(terrain_seed))
+        lake = plan_lake(terrain_seed)
+        return Water("lake", river=replace(lake, width=lake.width * widen // 100))
     if terrain == "canal":
         line = (stream.fork("axis").choice(("h", "v")), stream.fork("line").choice((-1, 0)))
         low = line[1] * PITCH_MM + HALF + QUAY_MM

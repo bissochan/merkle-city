@@ -36,7 +36,7 @@ def test_every_city_has_a_landmark_and_every_kind_appears():
     kinds: Counter = Counter()
     water = set()
     land = set()
-    for i in range(300):
+    for i in range(450):
         plan = build_plan(dataset(i.to_bytes(2, "big"), (1, 2, 3, 5, 9)[i % 5]))
         assert plan["landmarks"], i
         kinds.update(lm["kind"] for lm in plan["landmarks"])

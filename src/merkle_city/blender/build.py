@@ -163,6 +163,10 @@ ROMAN_ROADS = False
 """Earthen carriageways paved with stones down the middle, without markings."""
 BASALT = ((0.46, 0.45, 0.43), (0.54, 0.52, 0.49), (0.40, 0.39, 0.38))
 CARTS = False
+NO_LAMPS = False
+"""No street lights at all."""
+BROKEN_BRIDGES = False
+"""Bridges fallen in the middle, with stepping stones across."""
 PALMS = False
 """Poplars and blossom trees drawn as palms."""
 AIRSHIPS = False
@@ -202,6 +206,32 @@ SKYBRIDGE = (0.20, 0.21, 0.25)
 """Rain leaves every surface glossy enough to catch the neon."""
 
 LOOKS = {
+    "ruins": {
+        "NO_LAMPS": True,
+        "BROKEN_BRIDGES": True,
+        "DIRT_ROADS": True,
+        "PALMS": True,
+        "ASPHALT": (0.82, 0.72, 0.52),
+        "LINE_WHITE": (0.82, 0.72, 0.52),
+        "LINE_YELLOW": (0.82, 0.72, 0.52),
+        "SIDEWALK": (0.80, 0.70, 0.50),
+        "CURB_SIDE": (0.70, 0.60, 0.42),
+        "PAVING": (0.74, 0.70, 0.60),
+        "PAVING_JOINT": (0.62, 0.58, 0.48),
+        "PLAZA": (0.80, 0.72, 0.54),
+        "PLAZA_RING": (0.70, 0.62, 0.46),
+        "LOT_PAVING": (0.84, 0.74, 0.52),
+        "WATER": (0.10, 0.56, 0.62),
+        "GRASS_BY_SEASON": dict.fromkeys(("spring", "summer", "autumn", "winter"),
+                                         (0.40, 0.62, 0.22)),
+        "FOLIAGE_BY_SEASON": dict.fromkeys(
+            ("spring", "summer", "autumn", "winter"),
+            {"round": (0.24, 0.52, 0.16), "poplar": (0.30, 0.56, 0.18),
+             "conifer": (0.12, 0.36, 0.16), "blossom": (0.30, 0.58, 0.20),
+             "bush": (0.28, 0.50, 0.16)},
+        ),
+        "SKY": {"day": ((0.40, 0.66, 0.86), (0.92, 0.90, 0.82))},
+    },
     "futuristic": {
         "SHUTTLES": True,
         "ASPHALT": (0.20, 0.21, 0.26),
@@ -1322,6 +1352,9 @@ def add_building(bm, layer, lot, b, palette, base: float, lighting, grass) -> No
     }
     wall_colour = colours["wall"]
     windows = Windows(b["lit_seed"], lighting["lit_permille"][b["type"]])
+    if b.get("ruin"):
+        ruin_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
+        return
     if b.get("futur"):
         future_building(bm, layer, b, rect_m(b["tiers"][0]["rect"]), base, colours, windows)
         return
@@ -1610,6 +1643,19 @@ def bridge_span(bm, layer, c: Corridor, u0, u1, roads) -> None:
     """A deck across the corridor between u0 and u1: a sidewalk-coloured slab with the
     carriageway strips (`roads`, v ranges) laid on it, parapets, and a stone vault."""
     u0, u1 = max(0.0, u0), min(c.length, u1)
+    if BROKEN_BRIDGES:
+        # A fallen bridge: its two ends still stand, stepping stones cross the gap.
+        third = (u1 - u0) / 3
+        for a, b in ((u0, u0 + third), (u1 - third, u1)):
+            c.box(a, b, 1.0, c.width - 1.0, -0.7, CURB, RUIN_STONE, RUIN_DARK)
+            c.box(a, b, 1.0, 1.6, CURB, CURB + 0.8, RUIN_STONE, MOSS)
+        u = u0 + third + 1.0
+        while u < u1 - third - 0.8:
+            v = c.width / 2 + (0.6 if int(u) % 2 else -0.6)
+            c.box(u, u + 0.9, v - 0.5, v + 0.5, WATER_LEVEL - 1.0, WATER_LEVEL + 0.25,
+                  RUIN_DARK, RUIN_STONE)  # fmt: skip
+            u += 1.6
+        return
     if WOODEN_BRIDGES:
         # Planks across the corridor on timber trestles, with rails.
         u = u0
@@ -2393,6 +2439,11 @@ LANDMARK_SHAPES = {
     "supertrees": lambda *a: lm_supertrees(*a), "biodome": lambda *a: lm_biodome(*a),
     "geodesic": lambda *a: lm_geodesic(*a), "wind_tower": lambda *a: lm_wind_tower(*a),
     "greenhouse_farm": lambda *a: lm_greenhouse_farm(*a),
+    "step_pyramid": lambda *a: lm_step_pyramid(*a),
+    "waterfall_temple": lambda *a: lm_waterfall_temple(*a),
+    "ruined_arena": lambda *a: lm_ruined_arena(*a), "great_gate": lambda *a: lm_great_gate(*a),
+    "broken_tower": lambda *a: lm_broken_tower(*a), "stone_circle": lambda *a: lm_stone_circle(*a),
+    "broken_aqueduct": lambda *a: lm_broken_aqueduct(*a),
     "space_needle": lambda *a: lm_space_needle(*a), "sphere": lambda *a: lm_sphere(*a),
     "sculpture_fountain": lambda *a: lm_sculpture_fountain(*a),
     "sky_arch": lambda *a: lm_sky_arch(*a), "spaceport": lambda *a: lm_spaceport(*a),
@@ -3358,6 +3409,348 @@ def build_moat(plan, materials, collection) -> None:
         x0, y0, x1, y1 = rect_m(rect)
         add_box(bm, layer, (x0, y0, x1, y1), GRASS - 0.5, GRASS + 0.02, STONE, WATER, GLOSS)
     new_object("moat", bm, materials, collection)
+
+
+# ----------------------------------------------------------------------------- ruins
+
+RUIN_STONE = (0.84, 0.78, 0.64)
+RUIN_DARK = (0.64, 0.58, 0.48)
+MOSS = (0.34, 0.52, 0.18)
+IVY = (0.22, 0.44, 0.14)
+
+
+class Decay:
+    """Deterministic draws for a ruin, from its plan's `decay` seed."""
+
+    def __init__(self, seed: int) -> None:
+        self.seed, self.n = seed, 0
+
+    def unit(self) -> float:
+        self.n += 1
+        return (mix32(self.seed, self.n) % 10_000) / 10_000
+
+    def between(self, low: float, high: float) -> float:
+        return low + (high - low) * self.unit()
+
+    def chance(self, p: float) -> bool:
+        return self.unit() < p
+
+
+def stone_block(bm, layer, x: float, y: float, z: float, size: float, d: Decay) -> None:
+    """A fallen block, a little turned, sometimes mossy on top."""
+    s = size * d.between(0.6, 1.0)
+    top = MOSS if d.chance(0.3) else RUIN_STONE
+    add_prism(bm, layer, (x, y), z, z + s * 0.7, s * 0.7, s * 0.65, 4, RUIN_DARK if d.chance(0.4)
+              else RUIN_STONE, rotation=d.between(0, math.pi))  # fmt: skip
+    add_prism(bm, layer, (x, y), z + s * 0.7, z + s * 0.75, s * 0.65, s * 0.6, 4, top,
+              rotation=d.between(0, math.pi))  # fmt: skip
+
+
+def ruin_column(
+    bm, layer, x: float, y: float, z: float, height: float, r: float, d: Decay
+) -> float:
+    """A column broken at some height, with ivy on it now and then; returns its top."""
+    add_box(bm, layer, (x - r * 1.3, y - r * 1.3, x + r * 1.3, y + r * 1.3), z, z + 0.4,
+            RUIN_DARK, RUIN_STONE)  # fmt: skip
+    top = z + 0.4 + height
+    add_prism(bm, layer, (x, y), z + 0.4, top, r, r * 0.92, 8, RUIN_STONE)
+    if d.chance(0.4):
+        add_prism(bm, layer, (x + r * 0.5, y), z + 0.4, z + 0.4 + height * d.between(0.3, 0.9),
+                  r * 0.55, r * 0.4, 5, IVY, cap=False)  # fmt: skip
+    return top
+
+
+def jagged_wall(bm, layer, a, b, z: float, height: float, thick: float, d: Decay) -> None:
+    """A wall from a to b broken into pieces of uneven height, with gaps and rubble."""
+    length = math.dist(a, b)
+    if length < 0.5:
+        return
+    wall = Wall("ruin", None, a, b)
+    pieces = max(1, int(length / 1.6))
+    for i in range(pieces):
+        if d.chance(0.15):
+            x, y, _ = wall.point((i + 0.5) / pieces, 0, -thick / 2)
+            stone_block(bm, layer, x, y, z, 1.1, d)
+            continue
+        h = height * d.between(0.25, 1.0)
+        t0, t1 = i / pieces, (i + 1) / pieces
+        add_box(bm, layer, wall.slab(t0, t1, -thick, 0.0), z, z + h, RUIN_STONE,
+                MOSS if d.chance(0.35) else RUIN_DARK)  # fmt: skip
+        if d.chance(0.25):
+            wall.quad(bm, layer, t0 + 0.1 / pieces, t1 - 0.1 / pieces, z + h * 0.2, z + h,
+                      0.03, IVY)  # fmt: skip
+
+
+def ruin_arch(bm, layer, a, b, z: float, height: float, width: float, d: Decay) -> None:
+    """An arch between two piers at a and b, of stepped voussoirs, sometimes broken."""
+    for p in (a, b):
+        w = width / 2
+        pier = (p[0] - w, p[1] - w, p[0] + w, p[1] + w)
+        add_box(bm, layer, pier, z, z + height * 0.6, RUIN_STONE, RUIN_STONE)
+    span = math.dist(a, b) / 2
+    cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+    ux, uy = (b[0] - a[0]) / (2 * span), (b[1] - a[1]) / (2 * span)
+    missing = int(d.between(0, 9)) if d.chance(0.5) else -1
+    for k in range(9):
+        if k in (missing, missing + 1):
+            continue
+        t0, t1 = math.pi * k / 9, math.pi * (k + 1) / 9
+        p0 = (cx - ux * span * math.cos(t0), cy - uy * span * math.cos(t0),
+              z + height * 0.6 + span * 0.9 * math.sin(t0))  # fmt: skip
+        p1 = (cx - ux * span * math.cos(t1), cy - uy * span * math.cos(t1),
+              z + height * 0.6 + span * 0.9 * math.sin(t1))  # fmt: skip
+        add_beam(bm, layer, p0, p1, width * 0.9, RUIN_STONE)
+
+
+def ruin_building(bm, layer, b, rect, base, colours, windows) -> None:
+    """A ruin of the kind its plan names (docs/plan-format.md, "Styles"), overgrown."""
+    kind = b["ruin"]
+    d = Decay(b["decay"])
+    x0, y0, x1, y1 = rect
+    h = b["floor_height"] * MM
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    along_x = x1 - x0 >= y1 - y0
+    if kind == "colonnade":
+        add_box(bm, layer, rect, base, base + 0.5, RUIN_DARK, RUIN_STONE)
+        n = max(3, int(((x1 - x0) if along_x else (y1 - y0)) / 3.2))
+        tops = []
+        for row in (0.2, 0.8):
+            for i in range(n):
+                t = (i + 0.5) / n
+                x = x0 + (x1 - x0) * (t if along_x else row)
+                y = y0 + (y1 - y0) * (row if along_x else t)
+                if d.chance(0.2):
+                    stone_block(bm, layer, x + d.between(-1.5, 1.5), y + d.between(-1.5, 1.5),
+                                base + 0.5, 0.9, d)  # fmt: skip
+                    tops.append(None)
+                    continue
+                full = d.chance(0.5)
+                tall = h if full else h * d.between(0.2, 0.7)
+                tops.append((x, y, ruin_column(bm, layer, x, y, base + 0.5, tall, 0.45, d)))
+        for i in range(len(tops) - 1):
+            p, q = tops[i], tops[i + 1]
+            if p and q and abs(p[2] - q[2]) < 0.01 and d.chance(0.7):
+                add_box(bm, layer, (min(p[0], q[0]) - 0.6, min(p[1], q[1]) - 0.6,
+                                    max(p[0], q[0]) + 0.6, max(p[1], q[1]) + 0.6), p[2],
+                        p[2] + 0.9, RUIN_STONE, MOSS if d.chance(0.4) else RUIN_STONE)  # fmt: skip
+        return
+    if kind in ("walls", "house"):
+        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        if kind == "house":
+            add_box(bm, layer, (x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5), base, base + 0.05,
+                    MOSS, MOSS)  # fmt: skip
+        for k in range(4):
+            jagged_wall(bm, layer, corners[k], corners[(k + 1) % 4], base, h, 0.6, d)
+        if kind == "house":
+            add_prism(bm, layer, (cx, cy), base, base + h * 1.3, 0.25, 0.18, 6, TRUNK)
+            add_blob(bm, layer, (cx, cy), base + h * 1.1, base + h * 1.1 + 4.0, 2.6, 7, LEAF[0])
+        for _ in range(3):
+            stone_block(bm, layer, d.between(x0, x1), d.between(y0, y1), base, 1.0, d)
+        return
+    if kind == "arch":
+        a = (x0 + (x1 - x0) * 0.2, cy) if along_x else (cx, y0 + (y1 - y0) * 0.2)
+        b2 = (x0 + (x1 - x0) * 0.8, cy) if along_x else (cx, y0 + (y1 - y0) * 0.8)
+        ruin_arch(bm, layer, a, b2, base, h, 1.6, d)
+        for _ in range(4):
+            stone_block(bm, layer, d.between(x0, x1), d.between(y0, y1), base, 1.1, d)
+        return
+    if kind == "tower":
+        r = min(x1 - x0, y1 - y0) / 2 - 0.6
+        segments = 10
+        for k in range(segments):
+            a0, a1 = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
+            top = base + h * d.between(0.4, 1.0)
+            p0 = (cx + r * math.cos(a0), cy + r * math.sin(a0))
+            p1 = (cx + r * math.cos(a1), cy + r * math.sin(a1))
+            q0 = (cx + (r - 0.8) * math.cos(a0), cy + (r - 0.8) * math.sin(a0))
+            q1 = (cx + (r - 0.8) * math.cos(a1), cy + (r - 0.8) * math.sin(a1))
+            if k == 0:
+                continue  # the doorway
+            add_slab(bm, layer, [q0, q1, p1, p0], base, top, RUIN_STONE,
+                     MOSS if d.chance(0.3) else RUIN_DARK)  # fmt: skip
+        for _ in range(3):
+            a = d.between(0, 2 * math.pi)
+            stone_block(bm, layer, cx + (r + 1.5) * math.cos(a), cy + (r + 1.5) * math.sin(a),
+                        base, 1.0, d)  # fmt: skip
+        return
+    if kind == "terrace":
+        steps = 3
+        for k in range(steps):
+            inset = k * min(x1 - x0, y1 - y0) * 0.12
+            add_box(bm, layer, (x0 + inset, y0 + inset, x1 - inset, y1 - inset),
+                    base + h * k / steps, base + h * (k + 1) / steps, RUIN_STONE,
+                    MOSS if k == steps - 1 else RUIN_STONE)  # fmt: skip
+        top = base + h
+        inset = (steps - 1) * min(x1 - x0, y1 - y0) * 0.12
+        for t in (0.3, 0.7):
+            x = x0 + inset + (x1 - x0 - 2 * inset) * t
+            ruin_column(bm, layer, x, cy, top, d.between(1.0, 4.0), 0.4, d)
+        stair = (
+            (cx - 1.4, y0 - 2.5, cx + 1.4, y0) if along_x else (x0 - 2.5, cy - 1.4, x0, cy + 1.4)
+        )
+        for k in range(4):
+            z = base + h * (k + 1) / 4
+            grow = 2.5 * (1 - k / 4)
+            box = ((stair[0], stair[1] + 2.5 - grow, stair[2], stair[3]) if along_x
+                   else (stair[0] + 2.5 - grow, stair[1], stair[2], stair[3]))  # fmt: skip
+            add_box(bm, layer, box, base, z, RUIN_DARK, RUIN_STONE)
+        return
+    # pool: a broken basin with water.
+    inner = (x0 + 1.0, y0 + 1.0, x1 - 1.0, y1 - 1.0)
+    add_box(bm, layer, inner, base - 0.3, base + 0.1, WATER, WATER, GLOSS)
+    corners = [
+        (x0 + 0.4, y0 + 0.4),
+        (x1 - 0.4, y0 + 0.4),
+        (x1 - 0.4, y1 - 0.4),
+        (x0 + 0.4, y1 - 0.4),
+    ]
+    for k in range(4):
+        jagged_wall(bm, layer, corners[k], corners[(k + 1) % 4], base, 0.8, 0.6, d)
+
+
+def lm_step_pyramid(bm, layer, c, h, p, lit):
+    """A stepped pyramid with a central stair and a shrine on top, overgrown."""
+    cx, cy = c
+    d = Decay(int(h * 1000))
+    tiers = 5
+    base = 24.0
+    for k in range(tiers):
+        s = base / 2 * (1 - 0.16 * k)
+        z0, z1 = GRASS + h * 0.8 * k / tiers, GRASS + h * 0.8 * (k + 1) / tiers
+        add_box(bm, layer, (cx - s, cy - s, cx + s, cy + s), z0, z1, RUIN_STONE,
+                MOSS if k % 2 else RUIN_STONE)  # fmt: skip
+        for _ in range(2):
+            a = d.between(0, 2 * math.pi)
+            add_blob(bm, layer, (cx + s * math.cos(a) * 0.95, cy + s * math.sin(a) * 0.95), z1,
+                     z1 + 1.6, 1.0, 6, LEAF[k % 4])  # fmt: skip
+    for k in range(10):
+        z = GRASS + h * 0.8 * (k + 1) / 10
+        y = cy - base / 2 - 1.0 + (base / 2) * (1 - 0.16 * tiers) * 0 + k * 1.0
+        add_box(bm, layer, (cx - 2.2, cy - base / 2 - 1.5, cx + 2.2, y), GRASS, z, RUIN_DARK,
+                RUIN_STONE)  # fmt: skip
+    top = GRASS + h * 0.8
+    s = base / 2 * (1 - 0.16 * tiers) * 0.8
+    add_box(bm, layer, (cx - s, cy - s, cx + s, cy + s), top, top + h * 0.2, RUIN_STONE,
+            RUIN_DARK)  # fmt: skip
+    Wall("shrine", None, (cx - s, cy - s), (cx + s, cy - s)).quad(
+        bm, layer, 0.35, 0.65, top, top + h * 0.15, 0.05, DOOR
+    )
+
+
+def lm_waterfall_temple(bm, layer, c, h, p, lit):
+    """A temple on a high platform with water pouring from its front into stepped pools."""
+    cx, cy = c
+    d = Decay(int(h * 997))
+    plat = (cx - 14.0, cy - 2.0, cx + 14.0, cy + 14.0)
+    add_box(bm, layer, plat, GRASS, GRASS + h * 0.45, RUIN_STONE, MOSS)
+    top = GRASS + h * 0.45
+    for i in range(6):
+        x = cx - 11.0 + i * 4.4
+        ruin_column(bm, layer, x, cy + 0.5, top, h * 0.5 * (1 if d.chance(0.7) else 0.5), 0.6, d)
+    add_box(bm, layer, (cx - 13.0, cy + 2.0, cx + 13.0, cy + 12.0), top, top + h * 0.45,
+            RUIN_STONE, RUIN_DARK)  # fmt: skip
+    # The waterfall down the platform's front into three stepped pools.
+    add_box(bm, layer, (cx - 2.0, cy - 2.4, cx + 2.0, cy - 2.0), GRASS + 0.6, top, WATER, WATER,
+            GLOSS)  # fmt: skip
+    for k, (w, depth, z) in enumerate(((5.0, 4.0, 1.2), (7.0, 4.0, 0.7), (9.0, 5.0, 0.3))):
+        y0 = cy - 2.4 - sum((4.0, 4.0, 5.0)[: k + 1])
+        y1 = y0 + depth
+        add_box(bm, layer, (cx - w, y0, cx + w, y1), GRASS, GRASS + z, RUIN_STONE, RUIN_STONE)
+        add_box(bm, layer, (cx - w + 0.5, y0 + 0.5, cx + w - 0.5, y1 - 0.5), GRASS + z - 0.2,
+                GRASS + z - 0.05, WATER, WATER, GLOSS)  # fmt: skip
+    for dx in (-17.0, 17.0):
+        palm_at(bm, layer, (cx + dx, cy - 6.0), GRASS, 10.0)
+
+
+def palm_at(bm, layer, at, z: float, height: float) -> None:
+    """A palm standing at a point, for landmarks."""
+    tmp = bmesh.new()
+    tmp_layer = tmp.loops.layers.color.new(COLOUR_LAYER)
+    palm(tmp, tmp_layer, height, 2.4)
+    bmesh.ops.translate(tmp, verts=tmp.verts, vec=(at[0], at[1], z))
+    mesh = bpy.data.meshes.new("palm_tmp")
+    tmp.to_mesh(mesh)
+    tmp.free()
+    bm.from_mesh(mesh)
+    bpy.data.meshes.remove(mesh)
+
+
+def lm_ruined_arena(bm, layer, c, h, p, lit):
+    """An amphitheatre more than half fallen: arcades of uneven height round an arena
+    grown over with trees."""
+    cx, cy = c
+    d = Decay(int(h * 991))
+    rx, ry, segments = 24.0, 18.0, 28
+    add_prism(bm, layer, c, GRASS, GRASS + 0.1, 15.0, 15.0, 24, SAND)
+    for k in range(segments):
+        if d.chance(0.35):
+            continue
+        a0, a1 = 2 * math.pi * k / segments, 2 * math.pi * (k + 1) / segments
+        top = GRASS + h * d.between(0.3, 1.0)
+        p0 = (cx + rx * math.cos(a0), cy + ry * math.sin(a0))
+        p1 = (cx + rx * math.cos(a1), cy + ry * math.sin(a1))
+        q0 = (cx + rx * 0.82 * math.cos(a0), cy + ry * 0.82 * math.sin(a0))
+        q1 = (cx + rx * 0.82 * math.cos(a1), cy + ry * 0.82 * math.sin(a1))
+        add_slab(bm, layer, [q0, q1, p1, p0], GRASS, top, RUIN_STONE,
+                 MOSS if d.chance(0.4) else RUIN_DARK)  # fmt: skip
+    for k in range(5):
+        a = 2 * math.pi * k / 5
+        add_prism(bm, layer, (cx + 7 * math.cos(a), cy + 5 * math.sin(a)), GRASS, GRASS + 3.0,
+                  0.25, 0.2, 6, TRUNK)  # fmt: skip
+        add_blob(bm, layer, (cx + 7 * math.cos(a), cy + 5 * math.sin(a)), GRASS + 2.5,
+                 GRASS + 6.5, 2.4, 7, LEAF[k % 4])  # fmt: skip
+
+
+def lm_great_gate(bm, layer, c, h, p, lit):
+    """A monumental gate standing alone: two massive pylons and a broad arch."""
+    cx, cy = c
+    d = Decay(int(h * 983))
+    for dx in (-8.0, 8.0):
+        add_box(bm, layer, (cx + dx - 3.0, cy - 3.0, cx + dx + 3.0, cy + 3.0), GRASS,
+                GRASS + h * 0.7, RUIN_STONE, MOSS)  # fmt: skip
+        Wall("pylon", None, (cx + dx - 3.0, cy - 3.0), (cx + dx + 3.0, cy - 3.0)).quad(
+            bm, layer, 0.2, 0.5, GRASS + 2.0, GRASS + h * 0.6, 0.03, IVY
+        )
+    ruin_arch(bm, layer, (cx - 5.0, cy), (cx + 5.0, cy), GRASS, h, 3.0, d)
+    for _ in range(5):
+        stone_block(bm, layer, cx + d.between(-12, 12), cy + d.between(-8, -3), GRASS, 1.6, d)
+
+
+def lm_broken_tower(bm, layer, c, h, p, lit):
+    fake = {"ruin": "tower", "floor_height": h * 1000, "decay": int(h * 977)}
+    ruin_building(bm, layer, fake, (c[0] - 4.0, c[1] - 4.0, c[0] + 4.0, c[1] + 4.0), GRASS,
+                  None, None)  # fmt: skip
+
+
+def lm_stone_circle(bm, layer, c, h, p, lit):
+    """A ring of standing stones, some fallen, some joined by lintels."""
+    d = Decay(int(h * 971))
+    n = 10
+    r = 6.0
+    for k in range(n):
+        a = 2 * math.pi * k / n
+        x, y = c[0] + r * math.cos(a), c[1] + r * math.sin(a)
+        if d.chance(0.2):
+            stone_block(bm, layer, x, y, GRASS, 1.4, d)
+            continue
+        add_prism(bm, layer, (x, y), GRASS, GRASS + h * d.between(0.7, 1.0), 0.8, 0.6, 4,
+                  RUIN_DARK, rotation=a)  # fmt: skip
+
+
+def lm_broken_aqueduct(bm, layer, c, h, p, lit):
+    """A few arches of an aqueduct still standing, the rest fallen."""
+    cx, cy = c
+    d = Decay(int(h * 967))
+    for k in range(4):
+        x = cx - 9.0 + k * 6.0
+        if d.chance(0.25):
+            stone_block(bm, layer, x, cy + d.between(-2, 2), GRASS, 1.5, d)
+            continue
+        add_box(bm, layer, (x - 0.8, cy - 1.0, x + 0.8, cy + 1.0), GRASS, GRASS + h, RUIN_STONE,
+                RUIN_STONE)  # fmt: skip
+        if k < 3 and d.chance(0.6):
+            add_box(bm, layer, (x, cy - 1.0, x + 6.0, cy + 1.0), GRASS + h - 1.6, GRASS + h,
+                    RUIN_STONE, MOSS)  # fmt: skip
 
 
 # ------------------------------------------------------------------------ futuristic
@@ -5040,9 +5433,10 @@ def build_props(plan, materials, scene_collection) -> None:
         lamp = brazier_mesh("lamp", lit, materials)
     else:
         lamp = lamp_mesh("lamp", lit, materials)
-    for k, (x, y, heading) in enumerate(plan["lamps"]):
-        place(f"lamp_{k:04d}", lamp, lamps, x, y, CURB, heading)
-    street_lights(plan, lamps)
+    if not NO_LAMPS:
+        for k, (x, y, heading) in enumerate(plan["lamps"]):
+            place(f"lamp_{k:04d}", lamp, lamps, x, y, CURB, heading)
+        street_lights(plan, lamps)
 
     vehicles = collection("vehicles")
     catalogue = plan["vehicles"]

@@ -288,3 +288,13 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
   spazioporti, radar, campi solari.
 - Bianco, azzurro, turchese, viola e magenta; alberi verde mela in ogni stagione;
   monorotaia bianca e navette volanti nel render.
+
+## Rovine (planner/30) — decisioni confermate
+
+- Città antica invasa dalla natura: colonnati spezzati, muri crollati, archi isolati,
+  torri spezzate, case senza tetto, terrazze a gradoni e vasche; piramide a gradoni,
+  tempio con cascata, arena in rovina, grande porta; torri spezzate, cerchi di pietre e
+  acquedotti crollati fuori città.
+- Acqua dominante (fiumi e laghi larghi il 70% in più, niente porto), strade e piazze di
+  sabbia, foreste e palme, verde in ogni stagione; niente traffico né lampioni; ponti
+  spezzati con pietre di guado.

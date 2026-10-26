@@ -47,14 +47,19 @@ HEIGHT_MM = {
     "greenhouse_farm": (5_000, 6_000), "space_needle": (50_000, 70_000),
     "sphere": (22_000, 30_000), "sculpture_fountain": (14_000, 20_000),
     "sky_arch": (40_000, 55_000), "spaceport": (8_000, 10_000), "solar_field": (2_000, 3_000),
-    "radar": (12_000, 16_000), "market_square": (6_000, 8_000),
+    "radar": (12_000, 16_000), "step_pyramid": (18_000, 26_000),
+    "waterfall_temple": (14_000, 18_000), "ruined_arena": (10_000, 14_000),
+    "great_gate": (16_000, 22_000), "broken_tower": (8_000, 14_000),
+    "stone_circle": (3_000, 4_500), "broken_aqueduct": (8_000, 11_000),
+    "market_square": (6_000, 8_000),
     "town_hall": (24_000, 32_000), "gallows": (4_000, 5_000), "farmstead": (6_000, 8_000),
 }  # fmt: skip
 MINOR_SIZE_MM = {"radio_mast": 10_000, "windmill": 10_000, "water_tower": 12_000,
                  "observatory": 14_000, "villa": 18_000, "tholos": 12_000,
                  "gallows": 10_000, "farmstead": 22_000, "wind_pump": 8_000,
                  "wind_turbine": 12_000, "greenhouse_farm": 20_000, "spaceport": 22_000,
-                 "solar_field": 22_000, "radar": 12_000}  # fmt: skip
+                 "solar_field": 22_000, "radar": 12_000, "broken_tower": 12_000,
+                 "stone_circle": 16_000, "broken_aqueduct": 22_000}  # fmt: skip
 MAJOR_CHANCE = (3, 4)
 BIG_CITY_SCALE = 2
 """From this scale on, a city always has a major landmark and more minor ones."""
