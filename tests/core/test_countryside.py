@@ -3,6 +3,8 @@
 from collections import Counter
 from hashlib import sha256
 
+from style_cities import style_of
+
 from merkle_city.core.buildings import CIVIC, SKYSCRAPER_SHAPES
 from merkle_city.core.layout import city_scale, group_size
 from merkle_city.core.plan import build_plan
@@ -43,9 +45,10 @@ def test_civic_buildings_and_skyscrapers_appear():
     for i in range(1000):
         if all(kinds[n] for n, _ in CIVIC) and all(kinds[n] for n, _ in SKYSCRAPER_SHAPES):
             break
-        plan = build_plan(dataset(i.to_bytes(2, "big"), 9 * 32))
-        if plan["traits"]["style"] != "contemporary":
+        leaves = dataset(i.to_bytes(2, "big"), 9 * 32)
+        if style_of(leaves) != "contemporary":
             continue  # other styles turn their buildings into their own
+        plan = build_plan(leaves)
         for block in plan["blocks"]:
             civic = [lot for lot in block["lots"] if lot.get("building", {}).get("type")
                      in dict(CIVIC)]  # fmt: skip
@@ -65,12 +68,12 @@ def test_bigger_datasets_make_bigger_cities():
     # tallest building of each, averaged over a few such pairs.
     pairs = []
     for k in range(256):
-        small = build_plan(dataset(bytes([k]), 9))
-        if small["traits"]["style"] != "contemporary":
+        small = dataset(bytes([k]), 9)
+        if style_of(small) != "contemporary":
             continue
-        large = build_plan(dataset(bytes([k]), 9 * 4096))
-        if large["traits"]["style"] == "contemporary":
-            pairs.append((small, large))
+        large = dataset(bytes([k]), 9 * 4096)
+        if style_of(large) == "contemporary":
+            pairs.append((build_plan(small), build_plan(large)))
         if len(pairs) == 4:
             break
     assert all((s["scale"], g["scale"]) == (0, 4) for s, g in pairs)

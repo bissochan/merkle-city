@@ -1,23 +1,15 @@
 """The cyberpunk style: its traits, dressing and slums (docs/plan-format.md, "Styles")."""
 
 from collections import Counter
-from hashlib import sha256
+
+from style_cities import styled_plans
 
 from merkle_city.core.neon import CORPORATIONS
-from merkle_city.core.plan import build_plan, root_leaves
 from merkle_city.core.validate import validate_plan
 
 
 def plans(style: str, count: int):
-    found = []
-    for i in range(400):
-        root = sha256(b"style" + i.to_bytes(2, "big")).digest()
-        plan = build_plan(root_leaves(root), root)
-        if plan["traits"]["style"] == style:
-            found.append(plan)
-        if len(found) == count:
-            return found
-    return found
+    return styled_plans(style, b"style", count)
 
 
 def test_cyberpunk_cities_are_valid_and_dressed():

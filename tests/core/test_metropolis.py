@@ -1,23 +1,15 @@
 """The metropolis style: towers, historic walkups, heliports and car parks."""
 
 from collections import Counter
-from hashlib import sha256
+
+from style_cities import styled_plans
 
 from merkle_city.core.metropolis import TOWER_SHAPES
-from merkle_city.core.plan import build_plan, root_leaves
 from merkle_city.core.validate import validate_plan
 
 
 def metropolises(count: int):
-    found = []
-    for i in range(400):
-        root = sha256(b"metro" + i.to_bytes(2, "big")).digest()
-        plan = build_plan(root_leaves(root), root)
-        if plan["traits"]["style"] == "metropolis":
-            found.append(plan)
-        if len(found) == count:
-            break
-    return found
+    return styled_plans("metropolis", b"metro", count)
 
 
 def test_metropolises_are_valid_and_dressed():

@@ -1,23 +1,15 @@
 """The ancient Rome style: Roman buildings, landmarks, walls, aqueduct and tombs."""
 
 from collections import Counter
-from hashlib import sha256
 
-from merkle_city.core.plan import build_plan, root_leaves
+from style_cities import styled_plans
+
 from merkle_city.core.styles import ROME
 from merkle_city.core.validate import validate_plan
 
 
 def towns(count: int):
-    found = []
-    for i in range(600):
-        root = sha256(b"rome" + i.to_bytes(2, "big")).digest()
-        plan = build_plan(root_leaves(root), root)
-        if plan["traits"]["style"] == "rome":
-            found.append(plan)
-        if len(found) == count:
-            break
-    return found
+    return styled_plans("rome", b"rome", count)
 
 
 def test_roman_towns_are_valid_and_roman():

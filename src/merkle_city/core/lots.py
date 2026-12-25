@@ -14,7 +14,6 @@ lot, with its south side on the street.
 
 from collections.abc import Sequence
 from fractions import Fraction
-from math import floor
 
 from merkle_city.core.clearance import heading_of, unit_micro
 from merkle_city.core.geometry import Rect
@@ -175,15 +174,19 @@ def subdivide(block: Sequence[Point], stream: Stream, max_area: int, min_area: i
 
 def _slice(poly: Sequence[Point], y: int) -> tuple[int, int] | None:
     """The outermost crossings (rounded inwards) of the polygon with the line at y."""
-    xs = []
+    ups, downs = [], []
     for (x0, y0), (x1, y1) in _edges(poly):
-        if (y0 <= y <= y1 or y1 <= y <= y0) and y0 != y1:
-            xs.append(Fraction(x0) + Fraction((x1 - x0) * (y - y0), y1 - y0))
-        elif y0 == y1 == y:
-            xs += [Fraction(x0), Fraction(x1)]
-    if len(xs) < 2:
+        if y0 == y1:
+            if y == y0:
+                ups += [x0, x1]
+                downs += [x0, x1]
+        elif y0 <= y <= y1 or y1 <= y <= y0:
+            run, rise = (x1 - x0) * (y - y0), y1 - y0
+            ups.append(x0 - (-run // rise))
+            downs.append(x0 + run // rise)
+    if len(ups) < 2:
         return None
-    return -floor(-min(xs)), floor(max(xs))
+    return min(ups), max(downs)
 
 
 def inscribed_rect(poly: Sequence[Point], square: bool = False, bottoms=None,
@@ -193,12 +196,20 @@ def inscribed_rect(poly: Sequence[Point], square: bool = False, bottoms=None,
     _, y_low, _, y_high = bbox(poly)
     lows = list(bottoms) if bottoms is not None else list(range(y_low, y_high, step))
     candidates = []
+    # Every pair of lines on the grid is tried: cut the polygon once per line.
+    slices: dict[int, tuple[int, int] | None] = {}
+
+    def slice_at(y: int) -> tuple[int, int] | None:
+        if y not in slices:
+            slices[y] = _slice(poly, y)
+        return slices[y]
+
     for y0 in lows:
-        s0 = _slice(poly, y0)
+        s0 = slice_at(y0)
         if s0 is None:
             continue
         for y1 in range(y0 + step, y_high + 1, step):
-            s1 = _slice(poly, y1)
+            s1 = slice_at(y1)
             if s1 is None:
                 continue
             x0, x1 = max(s0[0], s1[0]), min(s0[1], s1[1])
