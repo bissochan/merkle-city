@@ -64,7 +64,8 @@ FLOOR_BONUS = {
     "cinema": (0, 0, 0, 0, 0),
     "theatre": (0, 0, 0, 0, 0),
 }
-"""Extra floors by city scale: bigger datasets make taller cities."""
+"""Extra floors by city scale: bigger datasets make taller cities. A scale of -1 is a
+low-rise quarter, without offices or skyscrapers."""
 OFFICE_PER_SCALE = 12
 """Added to the office weight of large lots per scale step."""
 PARTY_GAP_MM = 600
@@ -339,11 +340,14 @@ def plan_building(
     # A lot's own area sizes its building, as long as the rectangle that fits is not much
     # smaller (a long thin rectangle on a big wedge is no place for a tower).
     measure = area(lot) if lot_area is None else min(lot_area, area(lot) * 3 // 2)
+    low, scale = scale < 0, max(scale, 0)
     size = "small" if measure < SMALL_LOT_MM2 else "medium" if measure < LARGE_LOT_MM2 else (
         "large_centre" if ring == 0 else "large")  # fmt: skip
     weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
                     for name, w in TYPE_WEIGHTS[size])  # fmt: skip
-    if size in SKYSCRAPER_WEIGHT:
+    if low:
+        weights = tuple(w for w in weights if w[0] != "office")
+    elif size in SKYSCRAPER_WEIGHT:
         base, per_scale = SKYSCRAPER_WEIGHT[size]
         if base + per_scale * scale:
             weights += (("skyscraper", base + per_scale * scale),)
@@ -510,10 +514,12 @@ def plan_polygon_building(
     stream = seed_stream.fork("building").fork(lot_id)
     style = seed_stream.fork("style").fork(lot_id)
     lot_area = area2(lot) // 2
+    low, scale = scale < 0, max(scale, 0)
     size = "small" if lot_area < SMALL_LOT_MM2 else "medium" if lot_area < LARGE_LOT_MM2 else (
         "large")  # fmt: skip
     weights = tuple((name, w + OFFICE_PER_SCALE * scale if name == "office" else w)
-                    for name, w in POLYGON_TYPES[size])  # fmt: skip
+                    for name, w in POLYGON_TYPES[size]
+                    if not (low and name == "office"))  # fmt: skip
     kind = _pick(stream.fork("type"), weights)
     floor_range, centre_range, floor_height, _, bay = TYPES[kind]
     floors = stream.fork("floors").between(*(centre_range if ring == 0 else floor_range))

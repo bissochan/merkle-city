@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any
 
+from merkle_city.core.alpine import plan_alpine
 from merkle_city.core.asian import (
     dress_asian,
     park_hamlets,
@@ -24,6 +25,19 @@ from merkle_city.core.countryside import (
     road_boxes,
 )
 from merkle_city.core.elevated import plan_elevated
+from merkle_city.core.elevation import (
+    camera_side,
+    cliff_height,
+    massif_spot,
+    open_hillsides,
+    peak_corner,
+    plan_elevation,
+    plan_outcrops,
+    raise_attached,
+    raise_towers,
+    set_bases,
+    skyline,
+)
 from merkle_city.core.farm import dress_farm
 from merkle_city.core.furniture import obstacles, plan_furniture
 from merkle_city.core.futuristic import dress_futuristic
@@ -49,6 +63,14 @@ from merkle_city.core.layout import (
 )
 from merkle_city.core.layouts import choose_roundabouts, plan_layout
 from merkle_city.core.lots import inscribed_rect, is_simple
+from merkle_city.core.massif import (
+    choose_massif,
+    in_front,
+    plan_gallery,
+    plan_massif,
+    plan_massif_block,
+    tunnel_polygon,
+)
 from merkle_city.core.medieval import dress_medieval, plan_moat
 from merkle_city.core.merkle import merkle_root
 from merkle_city.core.metropolis import dress_metropolis
@@ -64,7 +86,7 @@ from merkle_city.core.poly import (
 )
 from merkle_city.core.props import catalogue, vehicle_footprint
 from merkle_city.core.relief import plan_relief
-from merkle_city.core.river import BANK_MM, point_near
+from merkle_city.core.river import BANK_MM, point_near, polygon_near
 from merkle_city.core.rng import Stream
 from merkle_city.core.rome import dress_rome, plan_aqueduct, plan_tombs, plan_walls
 from merkle_city.core.ruins import dress_ruins
@@ -83,9 +105,9 @@ from merkle_city.core.water import (
 )
 from merkle_city.core.waterlife import plan_water_life
 
-PLAN_VERSION = 31
+PLAN_VERSION = 32
 """Schema of the JSON document."""
-ALGORITHM = "planner/31"
+ALGORITHM = "planner/32"
 """Bump whenever the same leaves would produce a different plan."""
 LAYOUT_ATTEMPTS = 6
 DENSE_CHANCE = (1, 2)
@@ -359,7 +381,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     roads = [b for r in country_roads for b in road_boxes(r)]
     style = STYLES[traits["style"]]
     railway = (plan_railway(tuple(site["rect"]), ground, water, terrain_seed, roads)
-               if style.modern else None)  # fmt: skip
+               if style.modern and traits["slopes"] != "smooth" else None)  # fmt: skip
     if railway:
         # A level crossing is square to the tracks: a slanting road that would cross them
         # is not built. No car waits on a level crossing or its ramps.
@@ -385,11 +407,13 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             blocked += [tuple(r) for r in _river_gaps(water.river, city_box)]
         walls = plan_walls(city_box, tuple(site["rect"]), roads, water, blocked)
         rails += [tuple(w) for w in walls]
-    if style.moat:
-        moat = plan_moat(walls, city_box)
+    # No water stands level round a hillside town, and no aqueduct crosses it.
+    if style.moat and traits["slopes"] != "smooth":
+        moat = plan_moat(walls, city_box, [tuple(r) for r in site["water"] + site["promenade"]])
         rails += [tuple(m) for m in moat]
     if style.rome:
-        aqueduct = plan_aqueduct(city_box, tuple(site["rect"]), rails, water, root)
+        if traits["slopes"] != "smooth":
+            aqueduct = plan_aqueduct(city_box, tuple(site["rect"]), rails, water, root)
         if aqueduct:
             rails.append(tuple(aqueduct["rect"]))
         tombs = plan_tombs(country_roads, tuple(site["rect"]), city_box,
@@ -422,11 +446,56 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         plants += [p for p in dressing_plants if dry(p)]
         benches += [b for b in dressing_benches if dry(b)]
 
+    cliff = cliff_height(terrain_seed) if traits["cliffs"] else None
     building_scale = min(MAX_SCALE, scale + style.scale_bonus)
     # Half the solarpunk cities are dense: towers and taller condominiums nearly everywhere.
     dense = (style.solar or style.asian) and Stream(root, "solar-density").chance(*DENSE_CHANCE)
+    # On a hillside the houses at its foot stay low, and the towers rise at its top.
+    boxes = {b.index: b.rect if square[b.cell] else bbox(
+             [p for part in network.faces[b.cell] for p in part]) for b in city}  # fmt: skip
+    centres = {k: ((r[0] + r[2]) // 2, (r[1] + r[3]) // 2) for k, r in boxes.items()}
+    low, high = skyline(traits["slopes"], centres, water, cliff, terrain_seed)
+    massif = None
+    tower = None  # what a massif's top is built up with
+    if style.modern and not style.farm:
+        drawn = style.asian or style.solar or style.futuristic
+        tower = "office" if drawn else "skyscraper"
+    if traits["slopes"] == "rocky":
+        side = camera_side(water, cliff, terrain_seed)
+        canal = [tuple(r) for r in water.rects]
+        free = [(b, [rect_polygon(b.rect)] if square[b.cell] else network.faces[b.cell],
+                 not (major and b.index == major["block"])
+                 and not any(overlaps(boxes[b.index], r) for r in canal)
+                 and not (water.river and any(polygon_near(water.river, p, BANK_MM)
+                                              for p in network.faces[b.cell])))
+                for b in city]  # fmt: skip
+        massif = choose_massif(free, streets["streets"], streets["intersections"], side,
+                               massif_spot(water, cliff, terrain_seed), terrain_seed)  # fmt: skip
+        low = in_front(centres, massif, side)
+    mountain, summit_plants = None, []
+    if massif:
+        mountain, summit_plants = plan_massif(massif, terrain_seed,
+                                              len(traits["palette"]["walls"]))  # fmt: skip
+        # An elevated railway keeps the streets it may run over open.
+        if (len(massif["blocks"]) == 1 and massif["shape"] == "mesa"
+                and not style.elevated):  # fmt: skip
+            rock = massif["parts"][massif["blocks"][0]]["rock"]
+            mountain["gallery"] = plan_gallery(mountain, rock, streets["streets"], side)
     entries = []
     for block in city:
+        if massif and block.index in massif["blocks"]:
+            before = massif["parts"][block.index]["before"]
+            if before:
+                # Low houses on the front of the block, never a park.
+                before, more_plants, more_benches = plan_block(
+                    block, traits["architecture"], traits["palette"], False, None, -1,
+                    [before], traits["layout"], (0, 1))  # fmt: skip
+                plants += more_plants
+                benches += more_benches
+            entries.append(plan_massif_block(massif, block, traits["architecture"],
+                                             traits["palette"], MAX_SCALE, tower,
+                                             before, mountain))  # fmt: skip
+            continue
         is_landmark = major is not None and block.index == major["block"]
         entry, block_plants, block_benches = plan_block(
             block,
@@ -434,11 +503,15 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
             traits["palette"],
             is_landmark,
             water.river,
-            building_scale,
+            -1 if block.index in low else building_scale,
             None if square[block.cell] else network.faces[block.cell],
             traits["layout"],
             DENSE_PARKS if dense else style.parks,
         )
+        if traits["slopes"] != "flat":
+            block_plants, block_benches = open_hillsides(
+                entry, block_plants, block_benches, traits["slopes"], water, cliff, terrain_seed
+            )
         entries.append(entry)
         plants += block_plants
         benches += block_benches
@@ -449,7 +522,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         benches = [b for b in benches
                    if not any(contains_point(f, (b[0], b[1])) for f in favelas)]  # fmt: skip
     if style.metropolis:
-        dress_metropolis(entries, root, len(catalogue()["paints"]))
+        dress_metropolis(entries, root, len(catalogue()["paints"]), low)
     if style.ruins:
         dress_ruins(entries, root, len(traits["palette"]["walls"]))
     rocks = []
@@ -464,9 +537,9 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         plants = [p for p in plants if off_rock(p)]
         benches = [b for b in benches if off_rock(b)]
     if style.futuristic:
-        dress_futuristic(entries, root, len(traits["palette"]["walls"]), scale)
+        dress_futuristic(entries, root, len(traits["palette"]["walls"]), scale, low)
     if style.solar:
-        dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense)
+        dress_solar(entries, root, len(traits["palette"]["walls"]), scale, dense, low)
     if style.rome or style.medieval or style.farm or style.solar or style.futuristic or (
             style.ruins or style.asian):  # fmt: skip
         if style.rome:
@@ -489,7 +562,21 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
 
         plants = [p for p in plants if free(p)]
         benches = [b for b in benches if free(b)]
-    stretch(entries, root, style.stretch)
+    tunnels = []
+    if mountain:
+        tunnels = [tuple(map(tuple, p)) for _, _, p in mountain["over"]]
+        if mountain["gallery"]:
+            tunnels.append(tunnel_polygon(mountain["gallery"], 600))
+
+    def open_air(item) -> bool:
+        return not any(contains_point(t, (item[0], item[1])) for t in tunnels)
+
+    plants = [p for p in plants if open_air(p)]
+    plants += summit_plants
+    benches = [b for b in benches if open_air(b)]
+    streets["lamps"] = [p for p in streets["lamps"] if open_air(p)]
+    stretch(entries, root, style.stretch, low)
+    raise_towers(entries, high)
     if style.slums:
         mark_megablocks(entries, root)
     holograms = dress_neon(entries, root, len(traits["palette"]["accents"])) if style.neon else []
@@ -515,7 +602,7 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
                                  ([tuple(railway["rect"])] if railway and railway["bridges"]
                                   else []) + [b for r in country_roads if r["bridges"]
                                               for b in road_boxes(r)],
-                                 style.port)  # fmt: skip
+                                 style.port, cliff, len(traits["palette"]["walls"]))  # fmt: skip
     piers = [tuple(r) for r in water_life["jetties"]]
     water_torii = []
     if style.asian:
@@ -530,10 +617,13 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         if water_life["port"]:
             avoid.append(rect_polygon(tuple(water_life["port"]["quay"])))
         sewers = plan_sewers(streets["streets"], water, site, avoid, root)
+        if cliff:
+            sewers["outfalls"] = []
     piers += [tuple(lm["rect"]) for lm in landmarks if lm["kind"] == "lighthouse"]
     furniture = plan_furniture(streets["streets"], streets["intersections"], entries,
                                site["promenade"], water, clearance, piers, terrain_seed,
                                len(traits["palette"]["accents"]))  # fmt: skip
+    furniture = {k: [i for i in items if open_air(i)] for k, items in furniture.items()}
     vehicles = streets["vehicles"] + [v for r in country_roads for v in r["vehicles"]]
     if not style.modern:
         # Market stalls and planters stay; a third of the traffic, drawn as carts.
@@ -546,8 +636,49 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
     flat = [r for r in flat if r not in [tuple(w) for w in farmland["woods"]]]
     if water_life["port"]:
         flat.append(tuple(water_life["port"]["quay"]))
+    peak = peak_corner(traits["slopes"], water, cliff, terrain_seed)
     site["relief"] = plan_relief(tuple(site["rect"]), flat, water.river, terrain_seed,
-                                 style.mountains)  # fmt: skip
+                                 style.mountains, peak)  # fmt: skip
+    site["elevation"] = None
+    outcrops = []
+    if traits["slopes"] != "flat":
+        # The railway, an aqueduct, a moat and countryside landmarks need level ground.
+        works = [tuple(railway[k]) for k in ("rect", "station", "platform")
+                 if railway and railway[k]]  # fmt: skip
+        works += [tuple(m) for m in moat]
+        if traits["slopes"] == "rocky":
+            works += [tuple(r[:4]) for r in farmland["fields"]]
+        works += [tuple(lm["rect"]) for lm in landmarks
+                  if lm["block"] is None and lm["kind"] != "lighthouse"]  # fmt: skip
+        if aqueduct:
+            works.append(tuple(aqueduct["rect"]))
+        if massif and len(massif["blocks"]) > 1:
+            works.append(bbox([p for polygon in massif["full"].values() for p in polygon]))
+        site["elevation"] = plan_elevation(
+            traits["slopes"], water, site, streets["streets"], streets["intersections"],
+            entries, works, terrain_seed, cliff,
+        )  # fmt: skip
+        if traits["slopes"] == "rocky":
+            outcrops = plan_outcrops(site, flat, entries, benches, water, terrain_seed)
+            plants = [p for p in plants if all(
+                (p[0] - x) ** 2 + (p[1] - y) ** 2 > (r + 1_000) ** 2
+                for x, y, r, _ in outcrops)]  # fmt: skip
+    set_bases(site["elevation"], entries, landmarks, water, mountain)
+    if mountain:
+        mountain["features"], pines, avoid = plan_alpine(
+            mountain, massif, entries, traits["style"], traits["season"], streets["streets"],
+            streets["intersections"], landmarks, site["elevation"], side,
+            {h["lot"] for h in holograms}, plan_variants(terrain_seed), terrain_seed,
+        )  # fmt: skip
+        # A sight may have taken the place of a building that wore a hologram.
+        built = {lot["id"] for e in entries for lot in e["lots"] if lot["use"] == "build"}
+        holograms = [h for h in holograms if h["lot"] in built]
+        plants = [p for p in plants if all(
+            (p[0] - x) ** 2 + (p[1] - y) ** 2 >= r * r for x, y, r in avoid)]  # fmt: skip
+        # A ledge may end at a pavement: its pines keep off what stands there.
+        placed = [i for items in (streets["lamps"], benches, *furniture.values()) for i in items]
+        plants += [p for p in pines if all(
+            abs(p[0] - i[0]) + abs(p[1] - i[1]) >= 6_000 for i in placed)]  # fmt: skip
     peaks = {"pillars": [], "cliff_houses": []}
     if style.asian:
         peaks = plan_peaks(site["relief"], tuple(site["rect"]), root)
@@ -562,6 +693,11 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
 
     if not style.trees:
         plants = []
+    corporate = plan_corporate(entries, holograms, root) if style.corporate else []
+    level = [e for e in entries if e["kind"] != "massif"]
+    skybridges = plan_skybridges(level, root) if style.skybridges else []
+    raise_attached(entries, holograms, corporate, skybridges)
+    bored = {t["street"] for t in mountain["tunnels"]} if mountain else set()
     return {
         "plan_version": PLAN_VERSION,
         "algorithm": ALGORITHM,
@@ -612,12 +748,17 @@ def build_plan(leaves: Sequence[bytes], root: bytes | None = None) -> dict[str, 
         "aqueduct": aqueduct,
         "tombs": tombs,
         "peaks": peaks,
+        "massif": mountain,
+        "outcrops": outcrops,
         "water_torii": water_torii,
-        "corporate": plan_corporate(entries, holograms, root) if style.corporate else [],
+        "corporate": corporate,
         "sewers": sewers,
-        "skybridges": plan_skybridges(entries, root) if style.skybridges else [],
+        "skybridges": skybridges,
         "elevated": plan_elevated(
-            streets["streets"], streets["intersections"], streets["lamps"], root
+            [s for s in streets["streets"] if s["id"] not in bored],
+            streets["intersections"],
+            streets["lamps"],
+            root,
         )
         if style.elevated
         else None,

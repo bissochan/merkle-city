@@ -30,9 +30,9 @@ LOW_FLOOR_MM = 3_600
 
 
 def dress_futuristic(entries: list[dict[str, Any]], root: bytes, walls: int,
-                     scale: int) -> None:  # fmt: skip
-    """Make every building futuristic: a tower of one of the ten shapes (`futur`), a glass
-    cube, a dome or a low white block."""
+                     scale: int, low: frozenset = frozenset()) -> None:  # fmt: skip
+    """Make every building futuristic: a tower of one of the ten shapes (`futur`; none in the
+    `low` blocks), a glass cube, a dome or a low white block."""
     stream = Stream(root, "futuristic")
     for entry in entries:
         for lot in entry["lots"]:
@@ -53,7 +53,7 @@ def dress_futuristic(entries: list[dict[str, Any]], root: bytes, walls: int,
                 continue
             x0, y0, x1, y1 = rect
             side = min(x1 - x0, y1 - y0)
-            if role == "tower" and side < TOWER_MIN_SIDE_MM:
+            if role == "tower" and (side < TOWER_MIN_SIDE_MM or entry["index"] in low):
                 role = "dome"
             if role == "tower":
                 futur = s.fork("shape").choice(TOWERS)

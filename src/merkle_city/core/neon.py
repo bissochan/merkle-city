@@ -40,13 +40,16 @@ def _top(building: dict[str, Any]) -> int:
 STRETCH_MAX_FLOORS = 60
 
 
-def stretch(entries: list[dict[str, Any]], root: bytes, factors: tuple[int, int]) -> None:
+def stretch(entries: list[dict[str, Any]], root: bytes, factors: tuple[int, int],
+            low: frozenset = frozenset()) -> None:  # fmt: skip
     """Make every building a whole number of times taller, scaling the heights of all its
-    tiers, so its wings, setbacks and towers keep their places."""
+    tiers, so its wings, setbacks and towers keep their places. The `low` blocks stay."""
     if factors == (1, 1):
         return
     stream = Stream(root, "stretch")
     for entry in entries:
+        if entry["index"] in low:
+            continue
         for lot in entry["lots"]:
             if lot["use"] != "build":
                 continue

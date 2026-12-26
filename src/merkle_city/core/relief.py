@@ -35,6 +35,15 @@ MOUNTAIN_HEIGHT_MM = (22_000, 42_000)
 MOUNTAIN_MAX_MM = 48_000
 MOUNTAIN_OFFSET_MM = (-20_000, 6_000)
 """A mountain style's steep peaks round the valley, rising over the same ramp."""
+CRAGS = (9, 13)
+CRAG_RADIUS_MM = (18_000, 34_000)
+CRAG_HEIGHT_MM = (9_000, 19_000)
+CRAG_MAX_MM = 38_000
+CRAG_OFFSET_MM = (-8_000, 12_000)
+"""Round a city on rocky ground (core/elevation.py): narrower, steeper hills."""
+PEAK_RADIUS_MM = (52_000, 66_000)
+PEAK_HEIGHT_MM = (28_000, 36_000)
+"""A rocky city's mountain, on the slab's corner behind the main crest."""
 
 
 def _flat_rect(heights_flat, origin, n, rect: Rect, margin: int) -> None:
@@ -83,7 +92,7 @@ def flat_grid(site: Rect, rects: list[Rect], river: River | None,
     return flat
 
 
-def _chamfer(flat: list[list[bool]]) -> list[list[int]]:
+def chamfer(flat: list[list[bool]]) -> list[list[int]]:
     """Distance from the nearest flat vertex in thirds of a step (3 across, 4 diagonally)."""
     ny, nx = len(flat), len(flat[0])
     far = 3 * (nx + ny) * 4
@@ -116,13 +125,16 @@ def _chamfer(flat: list[list[bool]]) -> list[list[int]]:
 
 
 def plan_relief(site: Rect, flat_rects: list[Rect], river: River | None,
-                terrain_seed: bytes, mountains: bool = False) -> dict[str, Any]:  # fmt: skip
-    """Hills, or mountains, and the height grid over the slab (a vertex every STEP_MM from
-    its corner)."""
+                terrain_seed: bytes, mountains: bool = False,
+                rocky: tuple[int, int] | None = None) -> dict[str, Any]:  # fmt: skip
+    """Hills, crags or mountains, and the height grid over the slab (a vertex every STEP_MM from
+    its corner). `rocky` gives the signs of the corner a rocky city's mountain stands on."""
     stream = Stream(terrain_seed, "relief")
     count, radius_mm, height_mm, offset_mm, top = (
         (MOUNTAINS, MOUNTAIN_RADIUS_MM, MOUNTAIN_HEIGHT_MM, MOUNTAIN_OFFSET_MM, MOUNTAIN_MAX_MM)
         if mountains
+        else (CRAGS, CRAG_RADIUS_MM, CRAG_HEIGHT_MM, CRAG_OFFSET_MM, CRAG_MAX_MM)
+        if rocky
         else (HILLS, HILL_RADIUS_MM, HILL_HEIGHT_MM, HILL_OFFSET_MM, MAX_HEIGHT_MM)
     )
     x0, y0, x1, y1 = site
@@ -141,8 +153,15 @@ def plan_relief(site: Rect, flat_rects: list[Rect], river: River | None,
         )[edge]
         hills.append([x, y, s.between(*radius_mm), s.between(*height_mm)])
 
+    if rocky:
+        s = stream.fork("peak")
+        inward = s.between(4_000, 14_000)
+        hills.append([x1 - inward if rocky[0] > 0 else x0 + inward,
+                      y1 - inward if rocky[1] > 0 else y0 + inward,
+                      s.between(*PEAK_RADIUS_MM), s.between(*PEAK_HEIGHT_MM)])  # fmt: skip
+
     flat = flat_grid(site, flat_rects, river, FLAT_MM)
-    dist = _chamfer(flat)
+    dist = chamfer(flat)
 
     heights = []
     for j in range(ny):

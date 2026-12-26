@@ -7,11 +7,29 @@ exact integer arithmetic.
 
 from typing import Any
 
+from merkle_city.core.alpine import (
+    BRIDGE_SIDE_MM,
+    BRIDGE_UNDER_MM,
+    BRIDGES,
+    CABLE_SIDE_MM,
+    CABLE_UNDER_MM,
+    FUNICULAR_SIDE_MM,
+    building_shapes,
+    cable_line,
+    clear_line,
+    sight_lots,
+    straight_line,
+    street_room,
+)
 from merkle_city.core.clearance import SHAPES, Clearance, circle_overlaps_rect, circles
 from merkle_city.core.countryside import road_boxes
+from merkle_city.core.elevation import MAX_MM, height_on
 from merkle_city.core.furniture import WALKS, Shapes, obstacles, strips
 from merkle_city.core.geometry import Rect, contains
 from merkle_city.core.lots import from_frame
+from merkle_city.core.massif import HEADROOM_MM, ledge_height, summit, tunnel_polygon
+from merkle_city.core.massif import MAX_HEIGHT_MM as MAX_HEIGHT_MASSIF_MM
+from merkle_city.core.massif import SHAPES as MASSIF_SHAPES
 from merkle_city.core.poly import (
     Polygon,
     area2,
@@ -24,7 +42,14 @@ from merkle_city.core.poly import (
     strip_polygon,
 )
 from merkle_city.core.props import vehicle_circles, vehicle_corners
-from merkle_city.core.relief import FLAT_MM, MAX_HEIGHT_MM, MOUNTAIN_MAX_MM, STEP_MM, flat_grid
+from merkle_city.core.relief import (
+    CRAG_MAX_MM,
+    FLAT_MM,
+    MAX_HEIGHT_MM,
+    MOUNTAIN_MAX_MM,
+    STEP_MM,
+    flat_grid,
+)
 from merkle_city.core.river import BANK_MM, River, point_near, polygon_near, rect_near
 from merkle_city.core.waterlife import (
     BRIDGE_MARGIN_MM,
@@ -127,8 +152,9 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
         lots = [_poly(lot["polygon"]) for lot in block["lots"]]
         # Lots cut from a polygonal block may leave slivers under a millimetre wide.
         missing = sum(map(area2, parts)) - sum(map(area2, lots))
-        slack = 2 * sum(map(_perimeter, parts)) if len(parts) > 1 or len(parts[0]) != 4 else 0
-        if block["kind"] == "buildings" and not 0 <= missing <= slack:
+        cut = len(parts) > 1 or len(parts[0]) != 4 or block["kind"] == "massif"
+        slack = 2 * sum(map(_perimeter, parts)) if cut else 0
+        if block["kind"] in ("buildings", "massif") and not 0 <= missing <= slack:
             problems.append(f"block {block['index']}: lots do not tile the block")
         if any(polygons_overlap(a, b) for i, a in enumerate(lots) for b in lots[:i]):
             problems.append(f"block {block['index']}: lots overlap")
@@ -217,6 +243,7 @@ def validate_plan(plan: dict[str, Any]) -> list[str]:
             problems.append(f"plant at {x}, {y} stands in the river")
     problems += _street_life(plan, cross_sections, river)
     problems += _relief(plan, river)
+    problems += _elevation(plan, river)
     problems += _countryside(plan)
     problems += _style_extras(plan, river)
     return problems
@@ -346,6 +373,230 @@ def _overlap(a: Rect, b: Rect) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+MAX_CLIMB = 450
+"""No street climbs more than this (thousandths) between two points 4 m apart or more."""
+MAX_TERRACE_MM = 24_000
+"""No retaining wall, a rocky city's highest included, is taller."""
+
+
+def _elevation(plan: dict[str, Any], river: River | None) -> list[str]:
+    """Hills only where the traits say so, water and beaches at height 0, streets that can
+    be climbed, buildings level at their door's height, and a cliff with its own fittings."""
+    grid, traits = plan["site"]["elevation"], plan["traits"]
+    lots = [lot for b in plan["blocks"] for lot in b["lots"]]
+    life = plan["water_life"]
+    if (grid is None) != (traits["slopes"] == "flat"):
+        return ["the elevation does not match the city's slopes"]
+    if traits["cliffs"] != (grid is not None and plan["water"]["kind"] == "sea"):
+        return ["only a seafront on uneven ground has cliffs"]
+    if grid is None:
+        if any(item["base"] for item in lots + plan["landmarks"]) or plan["outcrops"]:
+            return ["something is raised in a flat city"]
+        return []
+    problems = []
+    relief = plan["site"]["relief"]
+    size = [len(relief["heights"]), len(relief["heights"][0])]
+    if (grid["step"], grid["origin"]) != (relief["step"], relief["origin"]) or size != [
+        len(grid["heights"]), len(grid["heights"][0])]:  # fmt: skip
+        return ["the elevation grid does not match the relief's"]
+    if any(not 0 <= h <= MAX_MM for row in grid["heights"] for h in row):
+        problems.append("an elevation is out of range")
+
+    def ground(p) -> int:
+        return height_on(grid, p[0], p[1])
+
+    x0, y0, x1, y1 = plan["site"]["rect"]
+    if river and any(ground(p) for p in river.points if x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+        problems.append("the river does not run at height 0")
+    shore = grid["cliff"] or 0
+    for r in _rects(plan["site"]["promenade"]):
+        if any(ground(p) != shore for p in rect_polygon(r)):
+            problems.append("the promenade is not level")
+    for s in plan["streets"]:
+        points = _poly(s["points"])
+        for a, b in zip(points, points[1:], strict=False):
+            run = length(a, b)
+            stops = max(1, run // 4_000)
+            z = [ground((a[0] + (b[0] - a[0]) * k // stops, a[1] + (b[1] - a[1]) * k // stops))
+                 for k in range(stops + 1)]  # fmt: skip
+            if run >= 4_000 and any(abs(p - q) * 1_000 * stops > MAX_CLIMB * run
+                                    for p, q in zip(z, z[1:], strict=False)):  # fmt: skip
+                problems.append(f"{s['id']} is too steep")
+                break
+    problems += _massif(plan)
+    problems += _alpine(plan)
+    # A massif's lots stand on its rock, whatever the ground.
+    lots = [lot for b in plan["blocks"] if b["kind"] != "massif" for lot in b["lots"]]
+    for lot in lots:
+        if not 0 <= lot["base"] <= MAX_MM:
+            problems.append(f"{lot['id']}: the terrace is out of range")
+        elif any(abs(lot["base"] - ground(p)) > MAX_TERRACE_MM for p in lot["polygon"]):
+            problems.append(f"{lot['id']}: a retaining wall is too tall")
+    for lot in (lot for lot in lots if lot["use"] == "hillside"):
+        steps = [_poly(polygon) for _, polygon in lot["terraces"]]
+        whole = _poly(lot["polygon"])
+        missing = area2(whole) - sum(map(area2, steps))
+        if any(not polygon_within(whole, p) for p in steps) or not (
+                0 <= missing <= 2 * _perimeter(whole) * len(steps)):  # fmt: skip
+            problems.append(f"{lot['id']}: the terraces do not cover the hillside")
+        bases = [base for base, _ in lot["terraces"]]
+        if bases != sorted(bases) or not 0 <= bases[0] <= bases[-1] <= MAX_MM:
+            problems.append(f"{lot['id']}: the terraces do not climb")
+    site = tuple(plan["site"]["rect"])
+    sea = _rects(plan["site"]["water"])
+    if life["port"] and traits["cliffs"]:
+        problems.append("a port lies under a cliff")
+    if (life["hamlet"] or life["stacks"]) and not traits["cliffs"]:
+        problems.append("a hamlet or a sea stack without a cliff")
+    for x, y, r, _ in life["stacks"]:
+        if not any(contains(w, (x - r, y - r, x + r, y + r)) for w in sea):
+            problems.append(f"sea stack at {x}, {y} is not in the sea")
+    if life["hamlet"]:
+        ledges = life["hamlet"]["ledges"]
+        for ledge in ledges:
+            if not any(contains(w, tuple(ledge[:4])) for w in sea):
+                problems.append(f"ledge at {ledge[0]}, {ledge[1]} is not in the sea")
+        for house in life["hamlet"]["houses"]:
+            if not any(contains(tuple(e[:4]), tuple(house[:4])) and e[4] == house[4]
+                       for e in ledges):  # fmt: skip
+                problems.append(f"house at {house[0]}, {house[1]} does not stand on a ledge")
+    for x, y, r, _ in plan["outcrops"]:
+        if traits["slopes"] != "rocky" or not contains(site, (x - r, y - r, x + r, y + r)):
+            problems.append(f"rock at {x}, {y} is out of place")
+    return problems
+
+
+def _massif(plan: dict[str, Any]) -> list[str]:
+    """The ledges fill the blocks' rock, the road stays on them and can be climbed, houses
+    stand against a cliff, streets have headroom and nothing stands in the rock over them."""
+    m, name = plan["massif"], "massif"
+    blocks = [b for b in plan["blocks"] if b["kind"] == "massif"]
+    if m is None:
+        return [f"block {b['index']} has no massif" for b in blocks]
+    problems = []
+    if plan["traits"]["slopes"] != "rocky" or not 0 < m["height"] <= MAX_HEIGHT_MASSIF_MM or (
+            m["blocks"] != [b["index"] for b in blocks]):  # fmt: skip
+        problems.append(f"{name} is out of place")
+    rocks = [_poly(lot["polygon"]) for b in blocks for lot in b["lots"] if lot["use"] == "rock"]
+    ledges = [_poly(p) for _, _, p in m["ledges"]]
+    over = [_poly(p) for _, _, p in m["over"]]
+    missing = sum(map(area2, rocks)) - sum(map(area2, ledges))
+    pieces = ledges + over
+    if abs(missing) > 2 * sum(map(_perimeter, ledges)) or any(
+            polygons_overlap(a, b) for i, a in enumerate(pieces) for b in pieces[:i]):  # fmt: skip
+        problems.append(f"{name}: the ledges do not fill the rock")
+    if any(min(z0, z1) < HEADROOM_MM for z0, z1, _ in m["over"]):
+        problems.append(f"{name}: a tunnel has no headroom")
+    for (ax, ay, az), (bx, by, bz) in zip(m["road"], m["road"][1:], strict=False):
+        if abs(az - bz) * 1_000 > MAX_CLIMB * length((ax, ay), (bx, by)):
+            problems.append(f"{name}: the road is too steep")
+        for k in range(5):
+            x, y, z = (a + (b - a) * k // 4 for a, b in ((ax, bx), (ay, by), (az, bz)))
+            here = ledge_height(m, x, y)
+            if here is None or abs(here - z) > 700:
+                problems.append(f"{name}: the road leaves its ledge")
+                break
+    if m["road"][0][2] or m["road"][-1][2] != m["height"]:
+        problems.append(f"{name}: the road does not reach the top")
+    for block in blocks:
+        top = [lot["id"] for lot in summit(block["lots"])]
+        for lot in block["lots"]:
+            level = m["base"] + (m["height"] if lot["id"] in top else 0)
+            if (lot["id"] in top or lot["use"] == "rock") and lot["base"] != level:
+                problems.append(f"{lot['id']} does not stand on the massif")
+    if any(not 0 <= z < m["height"] for _, _, z, *_ in m["houses"]):
+        problems.append(f"{name}: a house hangs off the rock")
+    # Needles stand on the flanks, peaks on the top; a sheer mountain has none.
+    use = {name: [_poly(lot["polygon"]) for b in blocks for lot in b["lots"] if lot["use"] == name]
+           for name in ("flank", "crag")}  # fmt: skip
+    use["crag"] += [_poly(p) for z0, z1, p in m["over"] if z0 == z1 == m["height"]]
+    if m["shape"] not in dict(MASSIF_SHAPES) or (
+            m["shape"] == "mesa" and (use["flank"] or m["needles"] or m["peaks"])):  # fmt: skip
+        problems.append(f"{name}: its shape is wrong")
+    for key, where in (("needles", "flank"), ("peaks", "crag")):
+        for x, y, r, h in m[key]:
+            if min(r, h) <= 0 or not any(contains_point(p, (x, y)) for p in use[where]):
+                problems.append(f"{name}: a rock at {x}, {y} is out of place")
+    streets = {s["id"]: _poly(s["polygon"]) for s in plan["streets"]}
+    for t in m["tunnels"]:
+        if any(not contains_point(streets[t["street"]], tuple(p)) for p in t["points"]):
+            problems.append(f"{name}: a tunnel leaves its street")
+        grid = plan["site"]["elevation"]
+        if grid and any(height_on(grid, *p) > m["base"] + 1_000 for p in t["points"]):
+            problems.append(f"{name}: a tunnel has no headroom")
+    if m["gallery"]:
+        over = [*over, tunnel_polygon(m["gallery"])]
+    items = [*plan["lamps"], *plan["benches"], *plan["plants"]["items"]]
+    items += [i for group in plan["furniture"].values() for i in group]
+    if any(contains_point(inside, (i[0], i[1])) for i in items for inside in over):
+        problems.append(f"{name}: something stands in the rock over a street")
+    return problems
+
+
+def _alpine(plan: dict[str, Any]) -> list[str]:
+    """What stands on the mountain has its lot, and its bridge and cables clear every roof
+    and the traffic."""
+    m, name = plan["massif"], "massif"
+    lots = {use: sight_lots(plan, use) for use in ("sight", "stack", "station")}
+    if m is None:
+        return [f"{lot['id']} has no mountain" for found in lots.values() for lot in found]
+    problems, f = [], m["features"]
+    bridge, ascent = f["bridge"], f["ascent"]
+    grid, top = plan["site"]["elevation"], m["base"] + m["height"]
+    shapes = building_shapes(plan["blocks"], plan["landmarks"])
+    streets = [_poly(s["polygon"]) for s in plan["streets"] + plan["intersections"]]
+    streets = [(q, bbox(q)) for q in streets]
+
+    def ground(p) -> int:
+        return height_on(grid, *p)
+
+    if len(lots["sight"]) + bool(f["rim"]) > 1:
+        problems.append(f"{name}: it has more than one sight")
+    for lot in lots["sight"]:
+        what = lot["sight"]
+        if not polygon_within(_poly(lot["polygon"]), tier_polygon(lot | {"frame": what["frame"]},
+                                                                  what["rect"])):  # fmt: skip
+            problems.append(f"{lot['id']}: its sight leaves the lot")
+    if len(lots["stack"]) != bool(bridge):
+        problems.append(f"{name}: a bridge and its pinnacle do not match")
+    if bridge:
+        line = straight_line(bridge["from"], bridge["to"])
+        if bridge["kind"] != BRIDGES[plan["traits"]["style"]] or {z for _, _, z in line} != {top}:
+            problems.append(f"{name}: its bridge is out of place")
+        if not clear_line(shapes, line, BRIDGE_SIDE_MM, BRIDGE_UNDER_MM):
+            problems.append(f"{name}: its bridge runs into a building")
+        for lot in lots["stack"]:
+            x, y = lot["stack"]["at"]
+            if length((x, y), tuple(bridge["to"][:2])) > lot["stack"]["radius"] or not (
+                    contains_point(_poly(lot["polygon"]), (x, y))):  # fmt: skip
+                problems.append(f"{lot['id']}: no bridge ends on its pinnacle")
+    if len(lots["station"]) != bool(ascent and ascent["kind"] in ("cableway", "funicular")):
+        problems.append(f"{name}: a cableway and its station do not match")
+    if ascent and ascent["kind"] == "cableway":
+        line = cable_line(ascent["from"], ascent["to"])
+        clear = clear_line(shapes, line, CABLE_SIDE_MM, CABLE_UNDER_MM)
+        if not clear or not street_room(line, streets, ground):
+            problems.append(f"{name}: its cableway is in the way")
+    if ascent and ascent["kind"] == "funicular":
+        line = straight_line(ascent["from"], ascent["to"], 1_500)
+        clear = clear_line(shapes, line, FUNICULAR_SIDE_MM, 6_000)
+        if not clear or not street_room(line, streets, ground):
+            problems.append(f"{name}: its funicular is in the way")
+    for way in (bridge, ascent):
+        for x, y, _ in way["piers"] if way else ():
+            if any(contains_point(q, (x, y)) for q, _ in streets):
+                problems.append(f"{name}: a pier stands in a street")
+    flanks = [_poly(lot["polygon"]) for b in plan["blocks"] for lot in b["lots"]
+              if lot["use"] == "flank"]  # fmt: skip
+    feet = [x["clear"] for x in f["mouths"]] + ([f["fall"]["pool"]] if f["fall"] else [])
+    if any(not any(contains_point(q, (x, y)) for q in flanks) for x, y, _ in feet):
+        problems.append(f"{name}: a pool or a cave is off its flank")
+    for a, b in f["stairs"]:
+        if any(ledge_height(m, *p[:2]) is None for p in (a, b)) or a[2] >= b[2]:
+            problems.append(f"{name}: a stair leaves its ledge")
+    return problems
+
+
 def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     """The height grid covers the slab, and the city, the water and whatever stands in the
     countryside are flat."""
@@ -356,7 +607,8 @@ def _relief(plan: dict[str, Any], river: River | None) -> list[str]:
     if step != STEP_MM or relief["origin"] != [x0, y0] or (len(heights[0]), len(heights)) != size:
         return ["the relief grid does not cover the site"]
     problems = []
-    top = MOUNTAIN_MAX_MM if plan["traits"]["style"] == "asian" else MAX_HEIGHT_MM
+    top = (MOUNTAIN_MAX_MM if plan["traits"]["style"] == "asian"
+           else CRAG_MAX_MM if plan["traits"]["slopes"] == "rocky" else MAX_HEIGHT_MM)  # fmt: skip
     if any(not 0 <= h <= top for row in heights for h in row):
         problems.append("a relief height is out of range")
     flat = [bbox(item["polygon"]) for key in ("streets", "intersections") for item in plan[key]]

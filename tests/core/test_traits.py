@@ -19,11 +19,12 @@ def test_atmosphere_follows_root_and_terrain_follows_first_leaf():
                  if city_traits(seed(i), seed(2))["style"] == base["style"])  # fmt: skip
     other_root = city_traits(seed(other), seed(2))
     other_terrain = city_traits(seed(1), seed(4))
-    land = ("terrain", "layout")
+    # Uneven ground also picks the corner the city is seen from.
+    land = ("terrain", "slopes", "cliffs", "layout", "view")
     assert {k: v for k, v in base.items() if k not in land} == {
         k: v for k, v in other_terrain.items() if k not in land
     }
-    assert [base[k] for k in land] == [other_root[k] for k in land]
+    assert [base[k] for k in land[:-1]] == [other_root[k] for k in land[:-1]]
 
 
 @pytest.mark.parametrize("style", sorted(STYLES))

@@ -158,7 +158,7 @@ def _plan_block(block: Block, architecture: str, palette: dict[str, Any], landma
     transpose = stream.fork("transpose").chance(1, 2)
     cells = TEMPLATES[template]
     all_wet = all(_wet(river, _rect(block.rect, cell, transpose)) for cell in cells)
-    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * max(scale, 0))
     if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
         park, plants, benches = plan_park(block, stream.fork("park-layout"))
         if park["pond"] and _wet(river, park["pond"]):
@@ -279,7 +279,7 @@ def _plan_polygon_block(block: Block, parts: list, architecture: str, palette: d
     if landmark:
         return {**entry, "kind": "landmark", "lots": []}, [], []
     all_wet = all(_wet_polygon(river, part) for part in parts)
-    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * scale)
+    park_chance = parks or (PARK_CHANCE[0], PARK_CHANCE[1] + PARK_RARITY_PER_SCALE * max(scale, 0))
     if (block.index > 0 and stream.fork("park").chance(*park_chance)) or all_wet:
         park, plants, benches = plan_polygon_park(parts, stream.fork("park-layout"))
         if park["pond"] and _wet(river, park["pond"]):

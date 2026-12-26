@@ -47,10 +47,10 @@ POOL_MM = (3_000, 7_000)
 
 
 def dress_solar(entries: list[dict[str, Any]], root: bytes, walls: int, scale: int,
-                dense: bool = False) -> None:  # fmt: skip
+                dense: bool = False, low: frozenset = frozenset()) -> None:  # fmt: skip
     """Make every lot solarpunk: a green tower (`solar` forest, rings, pebbles, waves or
     modules), a condominium (`condo`) with its `roof`, or a water plaza (`use` `plaza`
-    with `pools` `[x, y, r]`)."""
+    with `pools` `[x, y, r]`). The `low` blocks have no towers."""
     stream = Stream(root, "solar")
     for entry in entries:
         plazas = 0
@@ -80,7 +80,8 @@ def dress_solar(entries: list[dict[str, Any]], root: bytes, walls: int, scale: i
                 continue
             x0, y0, x1, y1 = rect
             side = min(x1 - x0, y1 - y0)
-            if solar in TOWERS and side < (DENSE_TOWER_MIN_SIDE_MM if dense else TOWER_MIN_SIDE_MM):
+            if solar in TOWERS and (entry["index"] in low or side < (
+                    DENSE_TOWER_MIN_SIDE_MM if dense else TOWER_MIN_SIDE_MM)):  # fmt: skip
                 solar = "condo"
             if solar in TOWERS:
                 side = min(side, TOWER_MAX_SIDE_MM)

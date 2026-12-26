@@ -1,4 +1,4 @@
-# City plan format (plan_version 31, planner/31)
+# City plan format (plan_version 32, planner/32)
 
 The plan is the deterministic JSON document produced by the pure-Python core
 and translated 1:1 into geometry by the Blender builder. It holds only hashes,
@@ -215,8 +215,10 @@ is drawn from that style's own tables (`core/styles.py`). Atmosphere comes from
 | `rain` | never (cyberpunk: 1 in 2) | root |
 | `architecture` | classic 40, modern 35, mixed 25 | root |
 | `palette` | mediterranean 25, pastel 20, pop 20, candy 20, nordic 15 | root |
-| `view` | southeast, southwest, northwest, northeast, 25 each | root |
+| `view` | southeast, southwest, northwest, northeast, 25 each; on uneven ground a corner that sees the hillside climb across the picture, or the one opposite the main crest; over a cliff one of the two that face the sea | root (the choice: terrain_seed) |
 | `terrain` | river 30, inland 25, seafront 20, lake 15, canal 10 | terrain_seed |
+| `slopes` | flat 75, smooth 13, rocky 12, in every style | terrain_seed |
+| `cliffs` | true for a seafront that is not flat | terrain_seed |
 | `layout` | grid 30, warped 18, diagonal 18, radial 17, organic 17 (canal: grid) | terrain_seed |
 
 The values above are those of `contemporary`, today's colourful European city.
@@ -832,6 +834,13 @@ table of cosines and sines (`core/clearance.py`: millionths for every whole degr
 rounded to thousandths to turn a point), so footprints are exact integers. Boats keep their corners 0.4 m inside the water, clear of bridges,
 piers and jetties.
 
+Under a cliff there is no port, and `water_life` also holds (otherwise null and empty):
+
+- `hamlet`: a fishing hamlet on both sides of the jetty, climbing the cliff in up to
+  three steps. `ledges` are its rock terraces `[x0, y0, x1, y1, top]`, `houses` are
+  `[x0, y0, x1, y1, base, floors, wall]`, each on the ledge whose `top` is its `base`;
+- `stacks`: rocks in the water, `[x, y, radius, height]`.
+
 ## Countryside
 
 `countryside`, from the terrain seed:
@@ -923,6 +932,150 @@ faceted height fields on shared grid lines (no cracks between them), plants
 stand on the surface, and the slab's cut shows layers of earth that follow the
 hills above them, flatter the deeper they lie, down to a flat bottom.
 
+## Elevation
+
+A city is planned on flat ground, then raised. `site.elevation` is null in a flat city
+and otherwise holds the height of the ground (mm, 0 to 76 000) on the
+same grid as `site.relief`, which adds to it: `step`, `origin`, `heights[j][i]`,
+`slope`, `crests` (`[x, y, radius, height]`) and `cliff`, the height of the sea cliff or null.
+Each cell is two triangles, split along the diagonal from vertex `[j][i]` to
+`[j + 1][i + 1]`, and the ground is the plane of the triangle (`height_on` in `core/elevation.py`).
+
+- A `smooth` city lies on one long hillside that climbs 58–70 m across the picture, from
+  its left to its right or back: never towards the camera or away from it, where the climb
+  would not show. `slope` is `[ux, uy, start, reach, height]`: a point is
+  `t = ((x·ux + y·uy) / 1000 − start) / reach` of the way up, and the ground there is
+  `height` times the mean of `t` and its S-curve. It climbs over 290 m, its middle at the
+  city's centre; over a river or a canal it starts nearer, so that one bank is the high
+  one; it climbs away from a lake, and behind a sea cliff away from one end of the shore,
+  no higher than 25 % of the way inland. `slope` is null in a rocky city.
+- A `rocky` city stands on crags: `crests` (empty in a smooth city) holds a main tableland
+  15–20 m high in its middle, or one on each bank of a river or a canal, and 3–4 lower
+  crests around, with even scarps. On them rises its massif (see below).
+- Slopes are limited to 32 % and 42 % before the streets are laid, and the countryside
+  meets the streets no steeper than that.
+- The water and its banks stay at 0, and the ground rises away from them.
+- Intersections are level. Streets are level across and climb evenly between two
+  intersections (27 % at most, 31 % in a rocky city); where a short one would be too
+  steep, its higher end comes down.
+  The ground inside a block settles between the streets around it.
+- Railways, moats, aqueducts, park ponds and landmarks get level ground. A smooth city has
+  no railway, moat or aqueduct: none of them climbs a hillside.
+- On a hillside the skyline follows the ground: the blocks less than 42 % of the way up
+  have no offices or towers, and buildings of ten floors or more above 57 % are half as
+  tall again, up to 75 floors.
+- Every lot is a level terrace at `base`, the height of the ground at its building's
+  door, and a landmark stands at its own `base`; both are 0 in a flat city. The z of
+  holograms, corporate rings and skybridges already includes it. The builder lifts
+  buildings without bending them and holds terraces with retaining walls: dry stone on
+  smooth ground, bare rock on rocky ground.
+- The lots that fall more than 4 m towards the camera become `hillside` lots, without a
+  building, so the hill shows; at least a third of a block's houses always stay, and two
+  thirds on a hillside. `terraces` are
+  its steps `[base, polygon]`, the lowest first (two with a cliff between them on rocky
+  ground, two or three behind dry-stone walls on smooth ground), and `stairs` the two
+  ends of the line that climbs them; the builder draws one flight a block.
+- A rocky city also has a mountain on the slab's corner behind its main crest (one more
+  of `site.relief`'s `hills`, 28–36 m high) and `outcrops`: rocks `[x, y, radius,
+  height]` in the countryside and the parks.
+
+### Massif
+
+A rocky city of four blocks or more has a mountain among its blocks, when one finds room (99
+in 100 do). `massif` is null otherwise. The terrain seed picks its size: the back of a block
+(20 %), a block (25 %), two (30 %), three (10 %) or four round an intersection (15 %), at most
+half the city, or the next smaller size that fits. Of those sets of blocks, clear of the
+water and of a major landmark, it takes the nearest to a point just behind the city's middle
+that has a face towards the camera and room for the road. The blocks between it and the
+camera stay low. Its blocks have the `kind` `massif`. `massif` holds, with heights over
+`base`, the blocks' level:
+
+- `blocks`: their indices;
+- `shape`: `mesa` (12 %), sheer on the blocks' edges, or an irregular body: `crags` (32 %),
+  `slopes` (28 %) or `needles` (28 %). For these, lines at odd angles cut every block back, up
+  to 23 m from its corners where the road leaves room, and may set a tunnel's mouth 3–10 m
+  back from the end of its street. A mountain that cannot be cut so stays a `mesa`;
+- `height` (20–75 m) of its flat top, and `origin` and `heading` of a frame whose x runs
+  along the face and whose y goes into the rock;
+- `ledges` `[z0, z1, polygon]`: 3–5 ledges (two on the back of a block) 6.4 m deep, one above
+  the other, level but for a ramp from z0 to z1 between the frame's x `ramp[0]` and
+  `ramp[1]` (38 % at most), then an esplanade on the top. Every block under the mountain is
+  cut along the same lines, so a ledge may have several pieces. Beyond the road's bends an
+  irregular mountain's ledges break into steps 7–14 m long, each at a height of its own;
+- `needles` `[x, y, radius, height]`: spires of rock on the flanks, low ones before the face;
+- `peaks` `[x, y, radius, height]`: rock standing on the top, over the streets and on the
+  `crag` lots;
+- `approach`: where the road leaves the street, when it crosses the flank to `road[0]`, or null;
+- `over` `[z0, z1, polygon]`: the same ledges, and the top, over the streets and the
+  intersection between its blocks, 9.5 m or more above them. Where a ledge is at 0 the street
+  stays open;
+- `tunnels`: `street`, the centre line `points` under the rock and `mouths`, the edges
+  `[a, b]` of the rock where it comes out. No bridge, canal or roundabout lies under it;
+- `road` `[x, y, z]`, `road_width` wide: up every ledge in turn, in hairpins on one block,
+  from the street to the esplanade;
+- `houses` `[x, y, z, width, floors, wall]`: 1–3 floors, half inside the cliff behind a ledge
+  where it is tall enough, facing out (the face looks along the frame's −y);
+- `gallery`: for a `mesa` of one block or less, the centre line of a rock gallery over a
+  street beside it, or null. It stands over a `street` or a `lane` without bridges, never the
+  one before the face, and not in a city with an elevated railway.
+
+No lamp, tree, bench or furniture stands in a tunnel or a gallery, and an elevated railway
+keeps off the streets in tunnels. In each block the lot with the use `rock` holds its ledges;
+the lots after it are the top, built up with towers in a modern city and with the style's own
+buildings elsewhere, but for a `crag` at the back that a peak covers; those before it are the
+low houses before a massif on the back of the block, then its `flank` lots, the ground
+between the body and the block's edge.
+
+Blender draws the rock with Geometry Nodes (`rock_nodes`): plain walls, cut into facets, spread
+over the flanks towards their foot, in ribs and gullies of noise and Voronoi cells. How far each
+point may move is worked out first, so the rock keeps off the streets, the road and the houses.
+The shift depends on the place alone; the nodes are applied before the export.
+
+### Sights of the mountain
+
+`massif.features` holds what stands on the mountain and hangs from it. Each thing is drawn
+with a chance of its own (`CHANCES` in `core/alpine.py`) and left out where it finds no room,
+so no mountain has them all. Heights here are absolute.
+
+| Style | Bridge | Main sight | Way up |
+|---|---|---|---|
+| contemporary | `suspension` | `skywalk`, `observatory` | `cableway`, `funicular` |
+| metropolis | `arch` | `grand_hotel` | `cableway`, `funicular` |
+| cyberpunk | `truss` | `neon_sign`, `relay` | `cableway`, `lift` |
+| futuristic | `tube` | `halo` | `cableway`, `lift` |
+| solarpunk | `garden` | `terraces` | `cableway`, `lift` |
+| rome | `viaduct` | `temple` | – |
+| medieval | `stone` | `castle`, `monastery` | `hoist` |
+| countryside | `rope` | `refuge` | `hoist` |
+| ruins | `broken` | `colossus` | – |
+| asian | `red` | `cliff_temple`, `monastery` | `hoist` |
+
+- `bridge` `{kind, from, to, width, piers}`: level, 12–75 m long, from an end of the esplanade
+  to a pinnacle as high as the mountain on another block, clear of every roof. `piers` are
+  `[x, y, z]`, off the streets;
+- `ascent`, with the same fields: a cableway or a funicular to a station on another block, a
+  lift up a wall the picture shows, or a hoist on the rim;
+- `rim` `{kind, at, heading, width, reach}`: a sight that hangs on the cliff (`skywalk`,
+  `neon_sign`, `cliff_temple`). The other sights have a lot; a mountain has one at most;
+- `fall` `{at, heading, width, pool}`: a waterfall and its pool `[x, y, radius]` on a flank;
+- `mouths` `{kind, at, heading, clear}`: a `cave`, or a `mine` in five of the styles;
+- `arch` `[x, y, heading, half span, height]`: a natural arch on a flank;
+- `ferrata` `{at, heading}`: iron rungs up a wall; `stairs` `[from, to]`: flights that cut a
+  bend of the road short; `railings` and `telescopes` along the rim; `tents` `[x, y,
+  heading]`;
+- `snow`: the height above which the rock is white, in winter, or null;
+- `clear` `[x, y, radius]`: where the rock is not shifted.
+
+Three uses of lots go with them: `sight` (`{kind, frame, rect, height}`), `stack` (`{at, radius,
+height}`, the pinnacle under the bridge's far end) and `station` (`{kind, at, radius}`). The
+needles and houses in the way are left out, and pines grow on the ledges.
+
+### Sea cliffs
+
+A seafront on uneven ground ends in a **sea cliff**: the promenade runs level along its
+edge, 5.5–7.5 m over the water, the ground climbs on behind it, and a hamlet and sea
+stacks stand at its foot (see Water life).
+
 ## Rendering
 
 The camera is orthographic, tilted 58° from the vertical and turned to look
@@ -959,7 +1112,10 @@ lights) are not exported.
 
 ## Validation
 
-`core/validate.py` checks a whole plan, with exact polygon tests: the ground
+`core/validate.py` checks a whole plan, with exact polygon tests: the elevation is there
+only when `slopes` says so, stays between 0 and 76 m, is 0 along the river and level on the
+promenade; no street climbs more than 45 % over 4 m; no terrace stands more than 24 m off
+the ground around it; a massif's ledges fill its rock, its road stays on them up to the top and its tunnels have headroom and nothing in them, its needles stand on its flanks and its peaks on its top; its bridge is level, ends on its pinnacle and, like its cableway and its funicular, clears the roofs and the traffic, no pier stands in a street, and its sights keep to their lots; ledges and sea stacks lie in the sea; the ground
 pieces tile the site (their areas add up to the slab's and no two overlap); the
 driveable network (streets, lanes and boulevards, through the intersections they
 join, and the country roads from theirs) is connected; the city has a landmark;
@@ -988,5 +1144,5 @@ off the city and the water, and so do a medieval town's moat and a farming town'
 pastures. Property tests
 run it on random datasets and roots, and check that appending a leaf keeps the water
 when the style stays, and in a contemporary city every complete block that is not a
-major landmark's block in either plan, apart from the style fields that follow the
+major landmark's block in either plan, a massif or a block before one, apart from the style fields that follow the
 root.

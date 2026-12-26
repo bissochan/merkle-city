@@ -10,8 +10,10 @@ Colours are OKLCH in integers: lightness and chroma in thousandths, hue in degre
 from collections.abc import Sequence
 from typing import Any
 
+from merkle_city.core.elevation import SLOPES, view_of_crest
 from merkle_city.core.rng import Stream
 from merkle_city.core.styles import STYLE_WEIGHTS, STYLES
+from merkle_city.core.water import sea_side
 
 VIEW = (("southeast", 25), ("southwest", 25), ("northwest", 25), ("northeast", 25))
 """The corner of the slab the camera looks from."""
@@ -151,6 +153,15 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
     style = STYLES[name]
     atmosphere = Stream(root, "atmosphere")
     terrain = _pick(Stream(terrain_seed, "terrain"), style.terrain)
+    slopes = _pick(Stream(terrain_seed, "slopes"), SLOPES)
+    # A seafront on uneven ground ends in a cliff, seen from the sea.
+    cliffs = slopes != "flat" and terrain == "seafront"
+    if cliffs and slopes == "rocky":
+        views = [v for v in VIEW if sea_side(terrain_seed) in v[0]]
+    elif slopes != "flat":
+        views = [v for v in VIEW if v[0] == view_of_crest(terrain_seed, terrain, slopes)]
+    else:
+        views = VIEW
     return {
         "style": name,
         "time_of_day": _pick(atmosphere.fork("time_of_day"), style.time_of_day),
@@ -159,8 +170,10 @@ def city_traits(root: bytes, terrain_seed: bytes) -> dict[str, Any]:
         "rain": atmosphere.fork("rain").chance(*style.rain),
         "architecture": _pick(atmosphere.fork("architecture"), style.architecture),
         "palette": palette(_pick(atmosphere.fork("palette"), style.palettes)),
-        "view": _pick(atmosphere.fork("view"), VIEW),
+        "view": _pick(atmosphere.fork("view"), views),
         "terrain": terrain,
+        "slopes": slopes,
+        "cliffs": cliffs,
         "layout": _pick(Stream(terrain_seed, "layout"), style.layouts)
         if terrain in style.free_layout_terrains
         else "grid",

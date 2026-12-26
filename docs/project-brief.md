@@ -313,3 +313,18 @@ Feedback dopo i primi render: città troppo dispersiva e stile anonimo. Riferime
 - Palette viva: tetti neri, verde acqua, arancio, blu, giada e rossi; lacca rossa, intonaco
   bianco, legno caldo; strade di terra ocra; ciliegi rosa in primavera, aceri rossi in
   autunno; torii rossi nell'acqua, ponti a schiena d'asino, sampan, risaie e tè.
+
+## Dislivello e scogliere (planner/32) — decisioni confermate
+
+- Una città su quattro sta su terreno in dislivello, in ogni stile: metà circa dolce, come
+  una collina, metà rocciosa, come una montagna; altezze fino a 75 piani ammesse.
+- Città dolce: tutta su un unico versante alto 58–70 m, che sale da un lato all'altro
+  dell'immagine (mai verso la camera o in fuga, dove non si nota); case basse ai piedi,
+  torri in cima, lotti ripidi aperti a gradoni con scalinate.
+- Città rocciosa: una montagna di 20–75 m dentro la città, su mezzo isolato o su uno,
+  due, tre o quattro isolati, con le strade comprese che la attraversano in galleria;
+  strada a tornanti, case incastonate nella roccia, torri in cima e, se è piccola, una galleria su una strada accanto.
+- Strade che salgono, incroci in piano, edifici sempre dritti su terrazze con muri di
+  contenimento (muretti a secco o roccia).
+- Una città sul mare in dislivello finisce in una scogliera alla Cinque Terre: lungomare
+  in quota, borgo di pescatori colorato aggrappato alla roccia, faraglioni.

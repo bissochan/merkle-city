@@ -60,9 +60,26 @@ def test_water_cities_build_with_a_deterministic_glb(blender, tmp_path, start, k
     assert glb == (second / "city.glb").read_bytes()
 
 
+@pytest.mark.parametrize(("start", "slopes", "cliffs"), [(7, "smooth", True), (89, "rocky", False)])
+def test_cities_on_uneven_ground_build_with_a_deterministic_glb(
+    blender, tmp_path, start, slopes, cliffs
+):
+    # Nine leaves from 7: a metropolis over a sea cliff; from 89: a rocky solarpunk city, its
+    # mountain over two blocks and the street between them, its rock cut by Geometry Nodes.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=start)
+    assert (plan["traits"]["slopes"], plan["traits"]["cliffs"]) == (slopes, cliffs)
+    glb = (first / "city.glb").read_bytes()
+    assert (b'"cliff"' in glb) == cliffs
+    assert (b'"outcrops"' in glb) == (slopes == "rocky")
+    assert b"_hillside_" in glb
+    assert (b'_rock"' in glb) == (slopes == "rocky")
+    assert bool(plan["massif"] and plan["massif"]["tunnels"]) == (slopes == "rocky")
+    assert glb == (second / "city.glb").read_bytes()
+
+
 def test_cyberpunk_city_builds_its_dressing_with_a_deterministic_glb(blender, tmp_path):
-    # Nine leaves from 137: a cyberpunk river city in the rain.
-    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=137)
+    # Nine leaves from 218: a cyberpunk river city in the rain.
+    plan, [(first, _), (second, _)] = build_twice(blender, tmp_path, 9, start=218)
     assert plan["traits"]["style"] == "cyberpunk" and plan["traits"]["rain"]
     glb = (first / "city.glb").read_bytes()
     assert b'"plant_00000"' not in glb
@@ -216,13 +233,15 @@ def test_every_landmark_kind_and_season_builds(blender, tmp_path, group):
         block = plan["blocks"][index]
         plan["blocks"][index] = {**block, "kind": "landmark", "lots": []}
         landmarks.append({"id": f"lm_b{index}", "kind": kind, "block": index,
-                          "rect": list(bbox(block["polygons"][0])), "height": 30_000})  # fmt: skip
+                          "rect": list(bbox(block["polygons"][0])),
+                          "base": 0, "height": 30_000})  # fmt: skip
     x0, y0, x1, y1 = plan["site"]["rect"]
     corners = [(x0 + 4_000, y0 + 4_000), (x1 - 18_000, y0 + 4_000), (x0 + 4_000, y1 - 18_000),
                (x1 - 18_000, y1 - 18_000)]  # fmt: skip
     for k, ((x, y), kind) in enumerate(zip(corners, [kind for kind, _ in MINOR], strict=True)):
         landmarks.append({"id": f"lm_c{k}", "kind": kind, "block": None,
-                          "rect": [x, y, x + 14_000, y + 14_000], "height": 20_000})  # fmt: skip
+                          "rect": [x, y, x + 14_000, y + 14_000],
+                          "base": 0, "height": 20_000})  # fmt: skip
     landmarks.append(next(lm for lm in plan["landmarks"] if lm["kind"] == "lighthouse"))
     plan["landmarks"] = landmarks
     plan_path = tmp_path / "plan.json"

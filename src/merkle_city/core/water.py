@@ -42,6 +42,11 @@ class Water:
     """Sea only: how far from the centre the sea begins, beyond the promenade."""
 
 
+def sea_side(terrain_seed: bytes) -> str:
+    """The side a seafront's sea lies on."""
+    return Stream(terrain_seed, "water").fork("side").choice(SIDES)
+
+
 def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None = None,
                widen: int = 100) -> Water:  # fmt: skip
     """The water. `reach` gives how far the potential street network reaches on each side
@@ -62,7 +67,7 @@ def plan_water(terrain: str, terrain_seed: bytes, reach: dict[str, int] | None =
         rect = (-w, low, w, high) if line[0] == "h" else (low, -w, high, w)
         return Water("canal", line=line, rects=(rect,))
     if terrain == "seafront":
-        side = stream.fork("side").choice(SIDES)
+        side = sea_side(terrain_seed)
         p = reach[side] if reach else SEA_START_MM - PROMENADE_MM
         s = p + PROMENADE_MM
         sea = {"north": (-w, s, w, w), "east": (s, -w, w, w),

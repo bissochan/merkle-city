@@ -31,7 +31,12 @@ beds, two-tone facades and murals. Streets have traffic lights, bus stops,
 café tables in front of shops, kiosks, planters, bicycles and hydrants; the water
 has jetties, rowboats, sailboats, a ferry and ducks. Soft hills rise around the
 flat city, the river runs between sloping banks, and the slab's cut shows the
-layers under the hills. The render is a miniature: tilt-shift depth of field,
+layers under the hills. One city in four stands on uneven ground: it climbs a hillside up
+to 70 m high, houses at its foot and towers at its top, or has a mountain over half a
+block to four, sheer or ragged with crags, slopes, needles and peaks, with a hairpin road,
+streets in tunnels, houses in the rock and towers on its summit. Bridges, cable cars and
+funiculars, waterfalls, caves, mines and a sight in the city's style, from a glass skywalk to
+a hanging temple, may stand on it; by the sea it ends in a cliff with a fishing hamlet and sea stacks. The render is a miniature: tilt-shift depth of field,
 bloom after dusk, haze in foggy cities, low-poly clouds and birds, stars at
 night, and one of four views chosen by the root. Bigger datasets make taller,
 denser cities; the countryside can hold a railway with a station and a train,

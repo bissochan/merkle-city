@@ -8,7 +8,7 @@ them, and a gallows stands by a road outside the gates.
 
 from typing import Any
 
-from merkle_city.core.geometry import Rect
+from merkle_city.core.geometry import Rect, overlaps
 from merkle_city.core.rng import Stream
 from merkle_city.core.rome import fill_gardens, lot_rect
 
@@ -110,8 +110,9 @@ def dress_medieval(entries: list[dict[str, Any]], root: bytes, walls: int,
                   "tiers": [{**b["tiers"][0], "z": [0, height], "floors": 1}]})  # fmt: skip
 
 
-def plan_moat(walls: list[list[int]], city: Rect) -> list[list[int]]:
-    """A moat outside every stretch of wall, as long as the stretch."""
+def plan_moat(walls: list[list[int]], city: Rect, blocked: list[Rect]) -> list[list[int]]:
+    """A moat outside every stretch of wall, as long as the stretch, but not where it would
+    reach into the sea or its promenade (`blocked`)."""
     x0, y0, x1, y1 = city
     cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
     moat = []
@@ -125,4 +126,4 @@ def plan_moat(walls: list[list[int]], city: Rect) -> list[list[int]]:
             out = -1 if (w[0] + w[2]) // 2 < cx else 1
             x = w[0] if out < 0 else w[2]
             moat.append([x - MOAT_MM, w[1], x, w[3]] if out < 0 else [x, w[1], x + MOAT_MM, w[3]])
-    return moat
+    return [m for m in moat if not any(overlaps(tuple(m), b) for b in blocked)]

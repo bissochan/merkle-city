@@ -41,8 +41,10 @@ STALL_MM = (2_600, 5_200)
 PARKED_CHANCE = (3, 4)
 
 
-def dress_metropolis(entries: list[dict[str, Any]], root: bytes, paints: int) -> None:
-    """Towers, historic walkups, heliports and car parks; `paints` vehicle colours."""
+def dress_metropolis(entries: list[dict[str, Any]], root: bytes, paints: int,
+                     low: frozenset = frozenset()) -> None:  # fmt: skip
+    """Towers (none in the `low` blocks), historic walkups, heliports and car parks;
+    `paints` vehicle colours."""
     stream = Stream(root, "metropolis")
     floor_height = TYPES["skyscraper"][2]
     for entry in entries:
@@ -58,7 +60,7 @@ def dress_metropolis(entries: list[dict[str, Any]], root: bytes, paints: int) ->
                 lot["cars"] = _stalls(rect, s.fork("cars"), paints)
                 del lot["building"]
                 continue
-            if kind in PROMOTE_TYPES:
+            if kind in PROMOTE_TYPES and entry["index"] not in low:
                 if building["plan"] == "polygon":
                     # An odd lot: the tower stands square to the plan on its largest square.
                     square = inscribed_rect([tuple(p) for p in lot["polygon"]], square=True)

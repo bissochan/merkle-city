@@ -26,6 +26,7 @@ from merkle_city.core.clearance import (
     turn,
 )
 from merkle_city.core.clearance import heading_of as heading_toward
+from merkle_city.core.cliffs import plan_hamlet, plan_stacks
 from merkle_city.core.geometry import Rect, contains, overlaps
 from merkle_city.core.poly import bbox
 from merkle_city.core.props import PAINTS
@@ -184,8 +185,10 @@ def plan_water_life(
     water: Water, site: dict[str, Any], streets: list[dict], intersections: list[dict],
     blocks: list[dict], landmarks: list[dict], ground: list[Rect], clearance: Clearance,
     terrain_seed: bytes, rail_decks: list[Rect] = (), port_rule: str = "maybe",
+    cliff: int | None = None, walls: int = 1,
 ) -> dict[str, Any]:  # fmt: skip
-    """Jetties, boats and ducks; their footprints go into `clearance`."""
+    """Jetties, boats and ducks; their footprints go into `clearance`. Under a sea `cliff`
+    (its height) a hamlet in `walls` colours and sea stacks take the port's place."""
     stream = Stream(terrain_seed, "water-life")
     site_rect = tuple(site["rect"])
     jetties: list[Rect] = []
@@ -198,7 +201,9 @@ def plan_water_life(
     else:
         rects = []
     harbour = Harbour(water, rects, decks, site_rect, clearance)
-    port = None
+    port, hamlet, stacks = None, None, []
+    if cliff:
+        port_rule = "never"
 
     if water.kind == "lake":
         _lake(water.river, site_rect, ground, harbour, jetties, stream)
@@ -256,7 +261,10 @@ def plan_water_life(
                 x, y = s.between(rect[0], rect[2]), s.between(rect[1], rect[3])
                 harbour.flock(x, y, 0 if axis == "h" else 90, s)
     elif water.kind == "sea":
-        port = _sea(water, site_rect, harbour, jetties, stream, port_rule)
+        port, hamlet = _sea(water, site_rect, harbour, jetties, stream, port_rule, cliff, walls)
+        if cliff:
+            stacks = plan_stacks(water.side, water.sea_start, site_rect, harbour.decks,
+                                 clearance, cliff, stream.fork("stacks"))  # fmt: skip
 
     # Ducks on park ponds.
     for block in blocks:
@@ -274,6 +282,8 @@ def plan_water_life(
         "boat_types": [[name, *BOAT_TYPES[name]] for name in BOAT_NAMES],
         "jetties": [list(r) for r in jetties],
         "port": port,
+        "hamlet": hamlet,
+        "stacks": stacks,
         "boats": harbour.boats,
         "ducks": harbour.ducks,
     }
@@ -390,9 +400,11 @@ def _port(water: Water, site: Rect, harbour: Harbour, stream: Stream,
 
 
 def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
-         stream: Stream, rule: str = "maybe") -> dict[str, Any] | None:  # fmt: skip
+         stream: Stream, rule: str = "maybe", cliff: int | None = None,
+         walls: int = 1) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:  # fmt: skip
     """A port, a jetty from the promenade, a ferry along the shore and sailboats under one
-    wind. Returns the port."""
+    wind. Returns the port and, under a cliff, the hamlet by the jetty."""
+    hamlet = None
     port = _port(water, site, harbour, stream.fork("port"), rule)
     side = water.side
     s0 = water.sea_start
@@ -409,6 +421,9 @@ def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
     if contains(site, rect) and not any(overlaps(rect, d) for d in harbour.decks):
         jetties.append(rect)
         harbour.decks.append(rect)
+        if cliff:
+            hamlet = plan_hamlet(side, s0, rect, site, harbour.decks, cliff, walls,
+                                 stream.fork("hamlet"))  # fmt: skip
         for k, across in enumerate((-1, 1)):
             tip = (offset, sign * (s0 + length)) if along_x else (sign * (s0 + length), offset)
             x, y = turn(*tip, out, -2_600, across * (width // 2 + 1_200))
@@ -432,4 +447,4 @@ def _sea(water: Water, site: Rect, harbour: Harbour, jetties: list[Rect],
             x, y = (position, depth) if along_x else (depth, position)
             if harbour.boat(x, y, wind, "sailboat", s.below(len(PAINTS))):
                 break
-    return port
+    return port, hamlet

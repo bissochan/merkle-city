@@ -21,6 +21,7 @@ from pathlib import Path
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 MM = 1 / 1000
 COLOUR_LAYER = "Col"
@@ -2589,12 +2590,133 @@ class Relief:
         return (low * (1 - ty) + high * ty) * MM
 
 
+class Ground:
+    """The city's elevation (`site.elevation`) in metres, 0 in a flat city. Everything is
+    built on flat ground, then raised by it: streets and meadows are draped over it,
+    buildings stand level on their lots' terraces."""
+
+    def __init__(self, plan, over: bool = False) -> None:
+        """`over`: with the rock over the streets that run through a massif, for the walls
+        that end at it; everything else on those streets stands on their roadway."""
+        self.grid = plan["site"]["elevation"]
+        self.lots = []
+        self.sea = []
+        if not self.grid:
+            return
+        self.step = self.grid["step"] * MM
+        self.ox, self.oy = (v * MM for v in self.grid["origin"])
+        self.heights = self.grid["heights"]
+        if self.grid["cliff"]:
+            # Out to beyond the slab, whose cut runs through the sea.
+            site, far = rect_m(plan["site"]["rect"]), 10.0
+            for r in plan["site"]["water"]:
+                w = rect_m(r)
+                self.sea.append([v + (far if k > 1 else -far) if abs(v - site[k]) < 1e-3 else v
+                                 for k, v in enumerate(w)])  # fmt: skip
+        massif = plan["massif"]
+        for z0, z1, polygon in massif["ledges"] + massif["over"] * over if massif else ():
+            self.lots.append((bbox_m(polygon), poly_m(polygon), ledge_top(massif, z0, z1)))
+        for entry in plan["blocks"]:
+            for lot in entry["lots"]:
+                if lot["use"] == "rock":
+                    continue
+                for base, polygon in lot.get("terraces", ()):
+                    self.lots.append((bbox_m(polygon), poly_m(polygon), base * MM))
+                if lot["use"] == "hillside":
+                    continue
+                self.lots.append((bbox_m(lot["polygon"]), poly_m(lot["polygon"]),
+                                  lot["base"] * MM))  # fmt: skip
+
+    def cut(self, x: float, y: float) -> float:
+        """The height of the slab's cut: `at`, but 0 in the sea under a cliff."""
+        e = 1e-3  # the shoreline itself is land
+        if any(r[0] + e < x < r[2] - e and r[1] + e < y < r[3] - e for r in self.sea):
+            return 0.0
+        return self.at(x, y)
+
+    def at(self, x: float, y: float) -> float:
+        """The ground's height; a cliff's edge carries on level over the sea."""
+        if not self.grid:
+            return 0.0
+        fx, fy = (x - self.ox) / self.step, (y - self.oy) / self.step
+        h = self.heights
+        i = min(max(int(math.floor(fx + 1e-6)), 0), len(h[0]) - 2)
+        j = min(max(int(math.floor(fy + 1e-6)), 0), len(h) - 2)
+        fx, fy = min(max(fx - i, 0.0), 1.0), min(max(fy - j, 0.0), 1.0)
+        a, c = h[j][i], h[j + 1][i + 1]
+        if fx >= fy:
+            return (a * (1 - fx) + h[j][i + 1] * (fx - fy) + c * fy) * MM
+        return (a * (1 - fy) + h[j + 1][i] * (fy - fx) + c * fx) * MM
+
+    def under(self, x: float, y: float) -> float:
+        """The ground something small stands on: its lot's terrace, or the slope."""
+        for box, polygon, base in self.lots:
+            if box[0] <= x <= box[2] and box[1] <= y <= box[3] and inside(polygon, x, y):
+                return base(x, y) if callable(base) else base
+        return self.at(x, y)
+
+    def raise_new(self, bm, start: int, base: float) -> None:
+        """Raise the vertices added since `start` to a terrace; the solids' feet stay."""
+        if not base:
+            return
+        bm.verts.ensure_lookup_table()
+        for v in bm.verts[start:]:
+            if v.co.z > GROUND_BOTTOM + FOOT:
+                v.co.z += base
+
+    def drape(self, obj, split: float | None = 0.0, skip_gloss: bool = False) -> None:
+        """Raise a mesh by the ground under each vertex. Faces longer than `split` metres are
+        first cut along the grid's triangles, so they follow it (None: no cuts)."""
+        if not self.grid or not obj.data.vertices:
+            return
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        if split is not None:
+            self._cut(bm, split)
+        still = {v for f in bm.faces if f.material_index == GLOSS for v in f.verts
+                 } if skip_gloss else ()  # fmt: skip
+        for v in bm.verts:
+            if v.co.z > GROUND_BOTTOM + FOOT and v not in still:
+                v.co.z += self.at(v.co.x, v.co.y)
+        bm.to_mesh(obj.data)
+        bm.free()
+
+    def _cut(self, bm, split: float) -> None:
+        def long(face) -> bool:
+            xs, ys = [v.co.x for v in face.verts], [v.co.y for v in face.verts]
+            return max(max(xs) - min(xs), max(ys) - min(ys)) > split
+
+        faces = [f for f in bm.faces if long(f)]
+        geometry = faces + list({e: None for f in faces for e in f.edges}) + list(
+            {v: None for f in faces for v in f.verts})  # fmt: skip
+        if not faces:
+            return
+        points = [v.co for f in faces for v in f.verts]
+        lines = ((Vector((1.0, 0.0, 0.0)), self.ox), (Vector((0.0, 1.0, 0.0)), self.oy),
+                 (Vector((1.0, -1.0, 0.0)), self.ox - self.oy))  # fmt: skip
+        for normal, origin in lines:
+            along = [p.dot(normal) for p in points]
+            k = math.ceil((min(along) - origin) / self.step + 1e-6)
+            while origin + k * self.step < max(along) - 1e-6:
+                where = normal * ((origin + k * self.step) / normal.length_squared)
+                cut = bmesh.ops.bisect_plane(bm, geom=geometry, dist=1e-5, plane_co=where,
+                                             plane_no=normal)  # fmt: skip
+                geometry = cut["geom"]
+                k += 1
+
+
+FOOT = 5e-4
+"""Vertices this close to GROUND_BOTTOM are the feet of the ground's solids: they stay put,
+so a raised street or terrace becomes a wall down to them."""
+
+
 def soil_bottom(h: float) -> float:
     """Where the brown soil under the meadow meets the slab's strata, under a hill of h m."""
     return GROUND_BOTTOM + 0.6 * h
 
 
-def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
+def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, ground: Ground, grass,
+                 rocky: bool, bare: bool) -> None:  # fmt: skip
     """A countryside rectangle as a faceted height field on the shared grid lines, with
     soil walls down to the strata. Neighbouring pieces share every edge vertex."""
     x0, y0, x1, y1 = rect
@@ -2606,7 +2728,7 @@ def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
             a, b, c, d = top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]
             for tri in ((a, b, c), (a, c, d)):
                 face = bm.faces.new(tri)
-                colour = slope_colour(tri, grass, i + j) if ROCKY_SLOPES else grass
+                colour = slope_colour(tri, ground, grass, mix32(j, i), bare) if rocky else grass
                 for loop in face.loops:
                     loop[layer] = (*colour, 1.0)
     rim = ([top[0][i] for i in range(len(px))] + [top[j][-1] for j in range(1, len(py))]
@@ -2615,26 +2737,29 @@ def meadow_piece(bm, layer, rect, xs, ys, relief: Relief, grass) -> None:
     for k, a in enumerate(rim):
         b = rim[(k + 1) % len(rim)]
         ha, hb = a.co.z - 0.1, b.co.z - 0.1
-        add_face(bm, layer, ((*b.co.xy, b.co.z), (*a.co.xy, a.co.z), (*a.co.xy, soil_bottom(ha)),
-                             (*b.co.xy, soil_bottom(hb))), BANK)  # fmt: skip
+        lift = 2 * FOOT if ground.grid else 0.0  # the soil rises with the meadow
+        za, zb = soil_bottom(ha) + lift, soil_bottom(hb) + lift
+        add_face(bm, layer, ((*b.co.xy, b.co.z), (*a.co.xy, a.co.z), (*a.co.xy, za),
+                             (*b.co.xy, zb)), BANK)  # fmt: skip
 
 
-def slope_colour(tri, grass, parity: int):
+def slope_colour(tri, ground: Ground, grass, shade: int, bare: bool):
     """Bare rock on cliffs, moss on steep slopes, and terraced bands of two greens on the
-    gentler slopes of the mountains."""
-    zs = [v.co.z for v in tri]
+    gentler slopes of the mountains. `shade` varies the rock from cell to cell."""
+    zs = [v.co.z + ground.at(v.co.x, v.co.y) for v in tri]
     run = max(math.dist(p.co.xy, q.co.xy) for p in tri for q in tri)
     slope = (max(zs) - min(zs)) / max(run, 0.01)
-    if slope > 0.85:
-        return ROCK if parity % 2 else ROCK_DARK
-    if slope > 0.5:
-        return ROCK_MOSS
-    if min(zs) > 1.0 and int(sum(zs) / 3 / 1.4) % 2:
+    if slope > (0.62 if bare else 0.85):
+        k = shade % 5 / 4  # irregular greys: two alternating ones look like a chessboard
+        return tuple(a + (b - a) * k for a, b in zip(ROCK_DARK, ROCK, strict=True))
+    if slope > (0.42 if bare else 0.5):
+        return tuple((m * 2 + r) / 3 for m, r in zip(ROCK_MOSS, ROCK_DARK, strict=True))
+    if min(v.co.z for v in tri) > 1.0 and int(sum(zs) / 3 / 1.4) % 2:
         return tuple(c * 0.84 for c in grass)
     return grass
 
 
-def strata(bm, layer, plan, relief: Relief, xs, ys) -> None:
+def strata(bm, layer, plan, relief: Relief, ground: Ground, xs, ys) -> None:
     """The slab's cut around the site: layers of earth that follow the hills above them,
     flatter the deeper they lie, down to a flat bottom."""
     x0, y0, x1, y1 = plan["site"]["rect"]
@@ -2642,18 +2767,22 @@ def strata(bm, layer, plan, relief: Relief, xs, ys) -> None:
     rim = ([(x, y0) for x in xs] + [(x1, y) for y in ys[1:]] + [(x, y1) for x in xs[-2::-1]]
            + [(x0, y) for y in ys[-2:0:-1]])  # fmt: skip
 
-    def bands(point):
+    def bands(point, middle):
+        """The layers at `point`; at a shoreline, on the side `middle` lies on."""
         h = relief.at(*point)
+        e = ground.cut(point[0] * MM * 0.999 + middle[0] * MM * 0.001,
+                      point[1] * MM * 0.999 + middle[1] * MM * 0.001)  # fmt: skip
         return (
-            soil_bottom(h),
-            GROUND_BOTTOM - depth * STRATA[0][0] + 0.35 * h,
-            GROUND_BOTTOM - depth * (STRATA[0][0] + STRATA[1][0]) + 0.12 * h,
+            soil_bottom(h) + e,
+            GROUND_BOTTOM - depth * STRATA[0][0] + 0.35 * h + 0.6 * e,
+            GROUND_BOTTOM - depth * (STRATA[0][0] + STRATA[1][0]) + 0.12 * h + 0.25 * e,
             GROUND_BOTTOM - depth,
         )
 
     for k, a in enumerate(rim):
         b = rim[(k + 1) % len(rim)]
-        za, zb = bands(a), bands(b)
+        middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        za, zb = bands(a, middle), bands(b, middle)
         pa, pb = (a[0] * MM, a[1] * MM), (b[0] * MM, b[1] * MM)
         for n, (_, colour) in enumerate(STRATA):
             add_face(bm, layer, ((*pb, zb[n]), (*pa, za[n]), (*pa, za[n + 1]), (*pb, zb[n + 1])),
@@ -2665,21 +2794,27 @@ def build_ground(plan, materials, collection) -> list:
     objects the river must carve."""
     season = plan["traits"]["season"]
     grass = GRASS_BY_SEASON[season]
-    relief = Relief(plan)
+    relief, ground = Relief(plan), Ground(plan)
+    bare = plan["traits"]["slopes"] == "rocky"
+    rocky = ROCKY_SLOPES or bare
     x0, y0, x1, y1 = plan["site"]["rect"]
     fill = plan["site"]["fill"]
-    xs = relief.lines(x0, x1, relief.ox, [v for r in fill for v in (r[0], r[2])])
-    ys = relief.lines(y0, y1, relief.oy, [v for r in fill for v in (r[1], r[3])])
+    # The slab's cut steps down at a cliff's shoreline.
+    edges = fill + (plan["site"]["promenade"] if plan["traits"]["cliffs"] else [])
+    xs = relief.lines(x0, x1, relief.ox, [v for r in edges for v in (r[0], r[2])])
+    ys = relief.lines(y0, y1, relief.oy, [v for r in edges for v in (r[1], r[3])])
     bm, layer = new_bmesh()
-    strata(bm, layer, plan, relief, xs, ys)
+    strata(bm, layer, plan, relief, ground, xs, ys)
     new_object("site_strata", bm, materials, collection)
     bm, layer = new_bmesh()
     for piece in fill:
-        meadow_piece(bm, layer, piece, xs, ys, relief, grass)
+        meadow_piece(bm, layer, piece, xs, ys, relief, ground, grass, rocky, bare)
     for piece in plan["site"]["water"]:
         add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, WATER_LEVEL, WATER, WATER, GLOSS)
     for piece in plan["site"]["promenade"]:
-        add_box(bm, layer, rect_m(piece), GROUND_BOTTOM, CURB, STONE, PLAZA)
+        # On a cliff the whole promenade rises, down to its feet.
+        foot = GROUND_BOTTOM + (2 * FOOT if plan["traits"]["cliffs"] else 0.0)
+        add_box(bm, layer, rect_m(piece), foot, CURB, STONE, PLAZA)
     for piece in plan["site"]["apron"]:
         add_slab(bm, layer, poly_m(piece), GROUND_BOTTOM, 0.1, BANK, grass)
     land = new_object("site", bm, materials, collection)
@@ -2701,6 +2836,8 @@ def build_blocks(plan, materials, collection) -> list:
     lit = plan["lighting"]["lamps_on"]
     by_block = {lm["block"]: lm for lm in plan["landmarks"] if lm["block"] is not None}
     grounds = []
+    slope = Ground(plan, over=True)
+    terrace = {"flat": CURB_SIDE, "smooth": TERRACE_WALL, "rocky": ROCK}[plan["traits"]["slopes"]]
     for entry in plan["blocks"]:
         ground, ground_layer = new_bmesh()
         bm, layer = new_bmesh()
@@ -2719,15 +2856,23 @@ def build_blocks(plan, materials, collection) -> list:
             landmark_ground(ground, ground_layer, lm, season, entry["polygons"])
             landmark(bm, layer, lm, palette, season, lit)
         else:
-            for part in entry["polygons"]:
-                add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE,
-                         LOT_PAVING)  # fmt: skip
+            if not slope.grid:
+                for part in entry["polygons"]:
+                    add_slab(ground, ground_layer, poly_m(part), GROUND_BOTTOM, CURB, CURB_SIDE,
+                             LOT_PAVING)  # fmt: skip
             for lot in entry["lots"]:
+                if lot["use"] in ("hillside", "rock"):
+                    continue  # by build_hillsides and build_massifs
+                feet = (len(ground.verts), len(bm.verts))
+                if slope.grid:
+                    # On a hill every lot is a terrace of its own, between retaining walls.
+                    add_slab(ground, ground_layer, poly_m(lot["polygon"]), GROUND_BOTTOM, CURB,
+                             terrace, LOT_PAVING)  # fmt: skip
                 if lot["use"] == "plaza" and "pools" in lot:
                     water_plaza(ground, ground_layer, bm, layer, lot)
                 elif lot["use"] == "plaza":
                     plaza(ground, ground_layer, bm, layer, lot, palette)
-                elif lot["use"] == "garden":
+                elif lot["use"] in ("garden", "flank", "crag", "sight", "stack", "station"):
                     add_slab(ground, ground_layer, poly_m(lot["polygon"], 0.3), CURB, GRASS,
                              CURB_SIDE, grass)  # fmt: skip
                 elif lot["use"] in ("field", "pen", "orchard", "hives"):
@@ -2746,9 +2891,22 @@ def build_blocks(plan, materials, collection) -> list:
                     frame = Frame(b["frame"])
                     framed(bm, frame, add_building, bm, layer, local_lot(lot, frame), b,
                            palette, CURB, plan["lighting"], grass)  # fmt: skip
+                slope.raise_new(ground, feet[0], lot["base"] * MM)
+                summit = entry["kind"] == "massif" and lot["use"] != "flank" and (
+                    lot["base"] == plan["massif"]["base"] + plan["massif"]["height"])  # fmt: skip
+                if slope.grid and not summit:
+                    retaining_walls(ground, ground_layer, lot, slope, plan["traits"]["slopes"])
+                slope.raise_new(bm, feet[1], lot["base"] * MM)
         name = f"block_{entry['index']}_{entry['kind']}"
+        if entry["kind"] == "landmark":
+            slope.raise_new(bm, 0, by_block[entry["index"]]["base"] * MM)
         grounds.append(new_object(f"{name}_ground", ground, materials, collection))
-        new_object(name, bm, materials, collection)
+        building = new_object(name, bm, materials, collection)
+        if not entry["lots"]:
+            # Parks and blocks drawn in one piece follow the ground, level where they need it.
+            slope.drape(grounds[-1])
+            if entry["kind"] != "landmark":
+                slope.drape(building, None)
     for lm in plan["landmarks"]:
         if lm["block"] is not None:
             continue
@@ -2757,6 +2915,7 @@ def build_blocks(plan, materials, collection) -> list:
             lighthouse(bm, layer, lm, lit)
         else:
             landmark(bm, layer, lm, palette, season, lit)
+        slope.raise_new(bm, 0, lm["base"] * MM)
         new_object(f"{lm['id']}_{lm['kind']}", bm, materials, collection)
     return grounds
 
@@ -6938,6 +7097,8 @@ def build_street_life(plan, materials, scene_collection) -> None:
     bm, layer = new_bmesh()
     for rect in life["jetties"]:
         top = CURB if plan["water"]["kind"] == "sea" else 0.15
+        if plan["traits"]["cliffs"]:
+            rect = cliff_jetty(plan, rect)
         jetty(bm, layer, rect_m(rect), top)
     foam(bm, layer, plan)
     new_object("jetties_and_foam", bm, materials, collection)
@@ -7856,6 +8017,7 @@ def add_steam(plan) -> None:
     sky = bpy.data.collections.new("steam")
     bpy.context.scene.collection.children.link(sky)
     obj = new_object("steam", bm, (glow_material("city_steam", 0.22, 0.25),), sky)
+    Ground(plan).drape(obj, None)
     obj.visible_shadow = False
 
 
@@ -7889,6 +8051,2671 @@ def build_countryside(plan, materials, collection) -> None:
     bm, layer = new_bmesh()
     port(bm, layer, plan)
     new_object("port", bm, materials, collection)
+
+
+# ------------------------------------------------------------------- hills and cliffs
+
+
+TERRACE_WALL = (0.70, 0.62, 0.50)
+"""The dry-stone walls between the terraces of a hill town."""
+DRY_STONE = ((0.70, 0.62, 0.50), (0.64, 0.56, 0.45), (0.74, 0.67, 0.55), (0.60, 0.53, 0.43))
+ROCK_PALE = (0.66, 0.64, 0.58)
+CLIFF_ROCK = ((0.60, 0.52, 0.42), (0.50, 0.43, 0.35), (0.68, 0.60, 0.48), (0.42, 0.37, 0.32))
+CLIFF_ROWS = (0.0, 0.16, 0.34, 0.55, 0.78, 1.0)
+CLIFF_STEP = 3.2
+"""Heights of a cliff's facets, as shares of it, and their length along the shore (m)."""
+SHUTTERS = ((0.16, 0.42, 0.26), (0.22, 0.36, 0.52), (0.45, 0.26, 0.16))
+DRAPED = {"site": 0.0, "streets": 0.0, "country_roads": 0.0, "railway": 3.0, "farmland": 3.0,
+          "pastures": 3.0, "walls": 3.0, "elevated": 3.0, "sewers": None, "favelas": None,
+          "tombs": None, "aqueduct": 3.0, "moat": 3.0, "peaks": None, "bridges": None,
+          "outcrops": None}  # fmt: skip
+"""Objects raised with the ground under them, and the longest face left uncut (m). Whatever
+is not here is level already (blocks, landmarks) or lies on the water."""
+
+
+def retaining_walls(bm, layer, lot, ground: Ground, kind: str) -> None:
+    """The sides of a lot's terrace where they stand clear of the ground outside: courses
+    of dry stone in a smooth hill town, jagged living rock in a rocky one."""
+    outline = poly_m(lot["polygon"])
+    if sum(a[0] * b[1] - b[0] * a[1] for a, b in
+           zip(outline, [*outline[1:], outline[0]], strict=True)) < 0:  # fmt: skip
+        outline.reverse()
+    height = lot["base"] if callable(lot["base"]) else (lambda x, y: lot["base"] * MM)
+    seed = seed_of(*lot["polygon"][0])
+    rocky = kind == "rocky"
+    for e, (a, b) in enumerate(zip(outline, [*outline[1:], outline[0]], strict=True)):
+        length = math.dist(a, b)
+        if length < 0.3:
+            continue
+        n = ((b[1] - a[1]) / length, (a[0] - b[0]) / length)
+        wide, high = (2.6, 1.7) if rocky else (1.5, 0.55)
+        columns = max(1, round(length / wide))
+
+        def at(t: float, out: float, a=a, b=b, n=n):
+            return (a[0] + (b[0] - a[0]) * t + n[0] * out, a[1] + (b[1] - a[1]) * t + n[1] * out)
+
+        for i in range(columns):
+            t0, t1 = i / columns, (i + 1) / columns
+            low = min(ground.under(*at(t, 0.4)) for t in (t0 + 0.02, t1 - 0.02))
+            tops = [height(*at(t, 0.0)) + CURB for t in (t0, t1)]
+            if max(tops) - low < 0.7:
+                continue
+            rows = max(1, math.ceil((max(tops) - low + 0.4) / high))
+            tall = max(tops) - low > 8.0
+
+            def corner(k: int, row: int, e=e, columns=columns, at=at, tops=tops, i=i,
+                       tall=tall, high=high):  # fmt: skip
+                """Rock juts out further down; its top and its ends keep to the outline."""
+                top = tops[k - i]
+                if row == 0 or k in (0, columns):
+                    return (*at(k / columns, 0.03), top - row * high)
+                m = mix32(seed + e, k * 31 + row)
+                out = 0.1 + (m % 100) / 140
+                if tall:
+                    # A tall cliff has ribs and gullies from its rim down.
+                    rib = mix32(seed + e, 7_000 + k // 2) % 100 / 100
+                    out = 0.05 + min(row / 3, 1.0) * (0.3 + 1.3 * rib * (0.6 + 0.4 * (k % 2)))
+                    out += (m % 100) / 400
+                return (*at(k / columns, out), top - row * high
+                        + ((m // 100) % 100 / 100 - 0.5) * 0.6)  # fmt: skip
+
+            for row in range(rows):
+                m = mix32(seed + e, i * 131 + row)
+                if rocky:
+                    p, q = corner(i, row + 1), corner(i + 1, row + 1)
+                    r, s = corner(i + 1, row), corner(i, row)
+                    for k, tri in enumerate(((p, q, r), (p, r, s))):
+                        colour = (ROCK, ROCK_DARK, ROCK_PALE, ROCK_DARK, ROCK)[
+                            (m // 7 + k * 2) % 5]  # fmt: skip
+                        if m % 23 == 0:
+                            colour = ROCK_MOSS
+                        add_face(bm, layer, tri, colour)
+                    continue
+                # Courses are staggered by half a stone.
+                shift = 0.5 / columns if row % 2 else 0.0
+                u0, u1 = min(1.0, t0 + shift), min(1.0, t1 + shift)
+                if u1 - u0 < 1e-4:
+                    continue
+                z1, z0 = tops[0] - row * high, tops[0] - (row + 1) * high
+                add_face(bm, layer, ((*at(u0, 0.03), z0), (*at(u1, 0.03), z0),
+                                     (*at(u1, 0.03), z1), (*at(u0, 0.03), z1)),
+                         DRY_STONE[m % len(DRY_STONE)])  # fmt: skip
+
+
+def raise_city(plan) -> None:
+    """Raise what was built on flat ground: long things are draped over the hills, small
+    ones stand on them, and vehicles tilt with the street."""
+    ground = Ground(plan)
+    if not ground.grid:
+        return
+    for name, split in DRAPED.items():
+        obj = bpy.data.objects.get(name)
+        if obj:
+            ground.drape(obj, split, skip_gloss=name == "site")
+    for name in ("plants", "benches", "lamps", "vehicles", "street_life"):
+        collection = bpy.data.collections.get(name)
+        for obj in collection.objects if collection else ():
+            x, y = obj.location.x, obj.location.y
+            if obj.name.startswith(("boat_", "jetties")):
+                continue
+            obj.location.z += ground.under(x, y)
+            if obj.name.startswith("vehicle_"):
+                c, s = math.cos(obj.rotation_euler.z), math.sin(obj.rotation_euler.z)
+                climb = (ground.at(x + 2 * c, y + 2 * s) - ground.at(x - 2 * c, y - 2 * s)) / 4
+                lean = (ground.at(x - s, y + c) - ground.at(x + s, y - c)) / 2
+                obj.rotation_euler = (math.atan(lean), -math.atan(climb), obj.rotation_euler.z)
+
+
+def build_hillsides(plan, materials, collection) -> None:
+    """The steep lots left open inside the city: gardens on dry-stone terraces, or bare
+    cliffs, with a flight of stairs up every wall."""
+    ground = Ground(plan)
+    kind = plan["traits"]["slopes"]
+    side = {"flat": CURB_SIDE, "smooth": TERRACE_WALL, "rocky": ROCK}[kind]
+    grass = GRASS_BY_SEASON[plan["traits"]["season"]]
+    for entry in plan["blocks"]:
+        stairs = False
+        for lot in entry["lots"]:
+            if lot["use"] != "hillside":
+                continue
+            bm, layer = new_bmesh()
+            for k, (base, polygon) in enumerate(lot["terraces"]):
+                feet = len(bm.verts)
+                green = tuple(c * (0.9 if k % 2 else 1.0) for c in grass)
+                add_slab(bm, layer, poly_m(polygon), GROUND_BOTTOM, CURB, side, green)
+                ground.raise_new(bm, feet, base * MM)
+                retaining_walls(bm, layer, {"polygon": polygon, "base": base}, ground, kind)
+            if len(lot["terraces"]) > 1 and not stairs:
+                stairs = True  # one flight a block is enough
+                hillside_stairs(bm, layer, lot, *poly_m(lot["stairs"]))
+            name = f"block_{entry['index']}_hillside_{lot['id']}"
+            new_object(name, bm, materials, collection)
+
+
+def ledge_top(massif, z0: int, z1: int):
+    """The height (m) of a massif's ledge, as a function of the place: level, or climbing
+    between the ramp's ends from z0 to z1."""
+    ox, oy = (v * MM for v in massif["origin"])
+    a, b = (v * MM for v in massif["ramp"])
+    c, s = math.cos(math.radians(massif["heading"])), math.sin(math.radians(massif["heading"]))
+    base = massif["base"]
+
+    def height(x: float, y: float) -> float:
+        t = ((x - ox) * c + (y - oy) * s - a) / (b - a)
+        return (base + z0 + (z1 - z0) * min(max(t, 0.0), 1.0)) * MM
+
+    return height
+
+
+ROCK_SHAPES = {"mesa": (0.6, 1.0, 0.0), "crags": (0.95, 0.7, 0.5), "slopes": (0.7, 0.3, 0.15),
+               "needles": (1.2, 0.6, 0.6)}  # fmt: skip
+"""How a massif's rock spreads over its flanks: the power of its profile from the rim down
+(1: a straight slope), how deep its ribs and gullies cut, and how broken up it is."""
+ROCK_ROW = 3.4
+ROCK_COLUMN = 3.6
+"""Size of its facets (m)."""
+ROCK_REACH = 11.0
+ROCK_TIGHT = 0.85
+"""How far rock may bulge where a road, houses or a street run along it."""
+ROCK_OVERHANG = 2.6
+"""And well above a street."""
+
+
+def rock_nodes(shape: str, seed: int):
+    """The Geometry Nodes that turn a massif's plain walls into rock. Every point moves along
+    its `push` by up to its `room`: more towards the foot (`fall`, 0 at the rim), in ribs and
+    gullies of a noise stretched down the cliff, broken up by a finer one and by Voronoi
+    cells. The shift depends on the place alone, so walls that meet stay joined."""
+    power, ribs, rough = ROCK_SHAPES[shape]
+    tree = bpy.data.node_groups.new("massif_rock", "GeometryNodeTree")
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+    def node(kind: str, values=(), **settings):
+        made = tree.nodes.new(kind)
+        for name, value in settings.items():
+            setattr(made, name, value)
+        for socket, value in zip([s for s in made.inputs if s.enabled], values, strict=False):
+            if hasattr(value, "is_output"):
+                tree.links.new(value, socket)
+            elif value is not None:
+                socket.default_value = value
+        return next(s for s in made.outputs if s.enabled) if made.outputs else made
+
+    def math_node(operation: str, *values, clamp: bool = False):
+        return node("ShaderNodeMath", values, operation=operation, use_clamp=clamp)
+
+    def vector(operation: str, *values):
+        made = tree.nodes.new("ShaderNodeVectorMath")
+        made.operation = operation
+        for socket, value in zip([s for s in made.inputs if s.enabled], values, strict=True):
+            if hasattr(value, "is_output"):
+                tree.links.new(value, socket)
+            else:
+                socket.default_value = value
+        return made.outputs["Vector"]
+
+    def attribute(name: str, kind: str = "FLOAT"):
+        return node("GeometryNodeInputNamedAttribute", (name,), data_type=kind)
+
+    def noise(where, scale: float, output: str):
+        made = tree.nodes.new("ShaderNodeTexNoise")
+        tree.links.new(where, made.inputs["Vector"])
+        made.inputs["Scale"].default_value = scale
+        made.inputs["Detail"].default_value = 1.0
+        return made.outputs[output]
+
+    place = vector("ADD", node("GeometryNodeInputPosition"),
+                   (float(seed % 997), float(seed // 997 % 991), 0.0))  # fmt: skip
+    # Stretched down the cliff: ribs and gullies.
+    rib = noise(vector("MULTIPLY", place, (1.0, 1.0, 0.22)), 0.13, "Factor")
+    rib = math_node("MULTIPLY_ADD", rib, 2.6, -0.8, clamp=True)
+    cells = tree.nodes.new("ShaderNodeTexVoronoi")
+    tree.links.new(place, cells.inputs["Vector"])
+    cells.inputs["Scale"].default_value = 0.16
+    fine = math_node("MULTIPLY_ADD", cells.outputs["Distance"], 1.0, -0.45)
+
+    slope = math_node("POWER", attribute("fall"), power)
+    cut = math_node("MULTIPLY_ADD", rib, ribs, 1.0 - ribs)
+    spread = math_node("MULTIPLY", slope, cut)
+    spread = math_node("MULTIPLY_ADD", fine, rough, spread)
+    # Its rim is ragged too.
+    spread = math_node("MULTIPLY_ADD", rib, 0.16, spread, clamp=True)
+    spread = math_node("MULTIPLY", spread, attribute("room"))
+    push = node("ShaderNodeVectorMath", operation="SCALE")
+    push = push.node
+    tree.links.new(attribute("push", "FLOAT_VECTOR"), push.inputs["Vector"])
+    tree.links.new(spread, push.inputs["Scale"])
+
+    # Loose blocks: every corner off its row and column.
+    shake = vector("SUBTRACT", noise(place, 0.37, "Color"), (0.5, 0.5, 0.5))
+    loose = node("ShaderNodeVectorMath", operation="SCALE").node
+    tree.links.new(vector("MULTIPLY", shake, (3.0, 3.0, 6.5)), loose.inputs["Vector"])
+    tree.links.new(attribute("loose"), loose.inputs["Scale"])
+
+    start = tree.nodes.new("NodeGroupInput")
+    end = tree.nodes.new("NodeGroupOutput")
+    move = tree.nodes.new("GeometryNodeSetPosition")
+    tree.links.new(start.outputs[0], move.inputs["Geometry"])
+    tree.links.new(vector("ADD", push.outputs["Vector"], loose.outputs["Vector"]),
+                   move.inputs["Offset"])  # fmt: skip
+    tree.links.new(move.outputs[0], end.inputs[0])
+    return tree
+
+
+class RockSkin:
+    """The walls of a massif as one joined mesh, given to `rock_nodes`."""
+
+    def __init__(self) -> None:
+        self.points: dict = {}
+        self.places: list = []
+        self.values: list = []
+        self.faces: list = []
+
+    def point(self, place, push, room: float, fall: float, loose: float) -> int:
+        key = tuple(round(v * 100) for v in place)
+        if key not in self.points:
+            self.points[key] = len(self.places)
+            self.places.append(place)
+            self.values.append((push, room, fall, loose))
+        return self.points[key]
+
+    def strip(self, left: list[int], right: list[int]) -> None:
+        """Triangles between two columns of points, each from the bottom up; the outside is
+        seen with `left` on the left."""
+        i = j = 0
+        while i < len(left) - 1 or j < len(right) - 1:
+            up = [self.places[left[i + 1]][2]] if i < len(left) - 1 else []
+            other = [self.places[right[j + 1]][2]] if j < len(right) - 1 else []
+            # A quad's diagonal turns now one way, now the other.
+            if up and other and abs(up[0] - other[0]) < 1e-3:
+                first = mix32(left[i], right[j]) % 2 == 0
+            else:
+                first = bool(up) and (not other or up[0] < other[0])
+            if first:
+                self.faces.append((left[i], right[j], left[i + 1]))
+                i += 1
+            else:
+                self.faces.append((left[i], right[j], right[j + 1]))
+                j += 1
+
+    def carve(self, shape: str, seed: int, collection) -> list:
+        """The rock's points once the nodes have moved them."""
+        mesh = bpy.data.meshes.new("massif_rock")
+        mesh.from_pydata(self.places, [], [f for f in self.faces if len(set(f)) == 3])
+        push = mesh.attributes.new("push", "FLOAT_VECTOR", "POINT")
+        push.data.foreach_set("vector", [v for value in self.values for v in (*value[0], 0.0)])
+        for k, name in enumerate(("room", "fall", "loose")):
+            layer = mesh.attributes.new(name, "FLOAT", "POINT")
+            layer.data.foreach_set("value", [value[k + 1] for value in self.values])
+        obj = bpy.data.objects.new("massif_rock", mesh)
+        collection.objects.link(obj)
+        tree = rock_nodes(shape, seed)
+        obj.modifiers.new("rock", "NODES").node_group = tree
+        bpy.context.view_layer.update()
+        moved = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        found = [tuple(v.co) for v in moved.data.vertices]
+        bpy.data.objects.remove(obj)
+        bpy.data.meshes.remove(mesh)
+        bpy.data.node_groups.remove(tree)
+        return found
+
+
+class Cliffs:
+    """The finished rock, to lay water and ladders on its face."""
+
+    def __init__(self, places, faces) -> None:
+        self.tree = BVHTree.FromPolygons([Vector(p) for p in places],
+                                         [f for f in faces if len(set(f)) == 3])  # fmt: skip
+
+    def out(self, x: float, y: float, z: float, d, reach: float = 13.0) -> float:
+        """How far the rock stands out of a wall at a height (0: not at all)."""
+        start = Vector((x + d[0] * reach, y + d[1] * reach, z))
+        hit = self.tree.ray_cast(start, Vector((-d[0], -d[1], 0.0)), reach + 1.0)
+        return max(reach - hit[3], 0.0) if hit[0] else 0.0
+
+
+def rock_spire(skin: RockSkin, centre, base: float, r: float, h: float, profile, lean: float,
+               seed: int) -> None:  # fmt: skip
+    """A needle or a peak in rings of corners. `profile` is what its foot adds to its tip's
+    radius, the tip's (shares of r), and the power between them."""
+    x, y = centre
+    turn = mix32(seed, int(x * 1000)) % 628 / 100
+    rows, sides = max(4, round(h / 3.0)), max(7, round(r * 1.5))
+    rings = []
+    for k in range(rows + 1):
+        t = k / rows
+        wide = r * (profile[1] + profile[0] * (1.0 - t) ** profile[2])
+        bend, ring = r * lean * t * t, []
+        for i in range(sides):
+            angle = turn + 2 * math.pi * (i + 0.5 * (k % 2)) / sides
+            c, s = math.cos(angle), math.sin(angle)
+            place = (x + wide * c + bend * math.cos(turn), y + wide * s + bend * math.sin(turn),
+                     base - 1.0 if k == 0 else base + h * t)  # fmt: skip
+            room = r * 0.4 * (1.0 - 0.6 * t)
+            ring.append(skin.point(place, (c, s), room, 1.0, min(r / 20, 0.45) if k else 0.0))
+        rings.append(ring)
+    for k, (below, above) in enumerate(zip(rings, rings[1:], strict=False)):
+        for i in range(sides):
+            j = (i + 1) % sides
+            if k % 2:
+                skin.faces += [(below[i], below[j], above[j]), (below[i], above[j], above[i])]
+            else:
+                skin.faces += [(below[i], below[j], above[i]), (below[j], above[j], above[i])]
+    skin.faces += [(rings[-1][0], rings[-1][i], rings[-1][i + 1]) for i in range(1, sides - 1)]
+
+
+def massif_rock(bm, layer, plan, ground: Ground, mouths, grass, collection) -> Cliffs:
+    """The cliffs of a massif: its walls, cut into facets, spread over its flanks by
+    `rock_nodes`, with moss, grass or snow where the rock lies flat enough."""
+    m = plan["massif"]
+    seed = seed_of(*m["origin"])
+    top = (m["base"] + m["height"]) * MM + CURB
+    entries = [b for b in plan["blocks"] if b["kind"] == "massif"]
+    flanks = [poly_m(lot["polygon"]) for b in entries for lot in b["lots"]
+              if lot["use"] == "flank"]  # fmt: skip
+    solid = []
+    for z0, z1, polygon in m["ledges"] + m["over"]:
+        if z0 or z1:
+            solid.append((poly_m(polygon), ledge_top(m, z0, z1)))
+    for lot in (lot for b in entries for lot in b["lots"]):
+        if lot["use"] not in ("rock", "flank") and lot["base"] == m["base"] + m["height"]:
+            solid.append((poly_m(lot["polygon"]), lambda x, y: top - CURB))
+    solid = [(bounds(p), p, height) for p, height in solid]
+    corners = [p for _, polygon, _ in solid for p in polygon]
+
+    def in_rock(x: float, y: float) -> bool:
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and inside(p, x, y)
+                   for b, p, _ in solid)  # fmt: skip
+
+    # Every wall, cut at the corners of the pieces beside it.
+    edges = []
+    for _, polygon, height in solid:
+        if sum(a[0] * b[1] - b[0] * a[1] for a, b in
+               zip(polygon, [*polygon[1:], polygon[0]], strict=True)) < 0:  # fmt: skip
+            polygon = polygon[::-1]
+        for a, b in zip(polygon, [*polygon[1:], polygon[0]], strict=True):
+            size = math.dist(a, b)
+            if size < 0.02:
+                continue
+            d = ((b[0] - a[0]) / size, (b[1] - a[1]) / size)
+            stops = {0.0: a, size: b}
+            for p in corners:
+                along = (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]
+                aside = abs((p[0] - a[0]) * d[1] - (p[1] - a[1]) * d[0])
+                if aside < 0.02 and all(abs(along - s) > 0.05 for s in stops) and 0 < along < size:
+                    stops[along] = p
+            marks = [stops[s] for s in sorted(stops)]
+            n = (d[1], -d[0])
+            for p, q in zip(marks, marks[1:], strict=False):
+                x, y = (p[0] + q[0]) / 2 + n[0] * 0.3, (p[1] + q[1]) / 2 + n[1] * 0.3
+                edges.append((p, q, n, height, not in_rock(x, y), frozenset((a, b)) in mouths))
+
+    # Which way the outline's corners move: between the walls that meet there.
+    turns: dict = {}
+
+    def spot(p):
+        found = next((k for k in turns if math.dist(k, p) < 0.06), None)
+        if found is None:
+            found = p
+            turns[p] = [0.0, 0.0, False, [], []]
+        return turns[found]
+
+    for p, q, n, _, outer, mouth in edges:
+        if outer:
+            for end in (p, q):
+                turn = spot(end)
+                turn[0] += n[0]
+                turn[1] += n[1]
+                turn[2] |= mouth
+                turn[3].append(n)
+    # The tops of all the walls that end at a corner, where each of them has a point.
+    for p, q, _, height, _, _ in edges:
+        for end in (p, q):
+            found = next((k for k in turns if math.dist(k, end) < 0.06), None)
+            if found:
+                turns[found][4].append(height(*end) + CURB)
+
+    def direction(p):
+        turn = spot(p)
+        size = math.hypot(turn[0], turn[1])
+        if size < 0.2:
+            return (0.0, 0.0)
+        x, y = turn[0] / size, turn[1] / size
+        far = 1.0 / max(min(x * n[0] + y * n[1] for n in turn[3]), 0.75)
+        return (x * far, y * far)
+
+    clear = [[v * MM for v in c] for c in m["features"]["clear"]]
+    snow = m["features"]["snow"]
+    snow = math.inf if snow is None else snow * MM
+    way = None
+    if m["approach"]:
+        way = [tuple(v * MM for v in m["approach"]), tuple(v * MM for v in m["road"][0][:2])]
+
+    def off_road(x: float, y: float) -> bool:
+        if not way:
+            return True
+        (ax, ay), (bx, by) = way
+        size = max(math.dist(*way), 1e-6)
+        t = min(max(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / size**2, 0.0), 1.0)
+        return math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t) > 3.2
+
+    def room(p, push) -> float:
+        """How far the rock may spread from its outline before a street or the road."""
+        size = math.hypot(*push)
+        far = 0.3
+        while size and far < ROCK_REACH:
+            x, y = p[0] + push[0] * far, p[1] + push[1] * far
+            if not any(inside(f, x, y) for f in flanks) or not off_road(x, y):
+                break
+            if any((x - a) ** 2 + (y - b) ** 2 < r * r for a, b, r in clear):
+                break
+            far += 0.4
+        return max(far - 0.3, ROCK_TIGHT)
+
+    steps = sorted({(m["base"] + z) * MM + CURB for z0, z1, _ in m["ledges"] + m["over"]
+                    for z in (z0, z1)} | {top})  # fmt: skip
+    low = min(ground.at(*p) for p in corners) - 3.0
+    levels = [low + ROCK_ROW * k for k in range(int((top - low) / ROCK_ROW) + 1)]
+    levels = sorted([z for z in levels if all(abs(z - s) > 1.3 for s in steps)] + steps)
+    skin = RockSkin()
+    rims = []
+    for a, b, n, height, outer, mouth in edges:
+        size = math.dist(a, b)
+        count = max(1, round(size / ROCK_COLUMN))
+        ends = [direction(a), direction(b)] if outer else [n, n]
+        columns, caps = [], []
+        for i in range(count + 1):
+            t = i / count
+            p = a if i == 0 else b if i == count else (a[0] + (b[0] - a[0]) * t,
+                                                       a[1] + (b[1] - a[1]) * t)  # fmt: skip
+            rim = height(*p) + CURB
+            inner = min(max(t, 0.02), 0.98)
+            foot = ground.under(a[0] + (b[0] - a[0]) * inner + n[0] * 0.4,
+                                a[1] + (b[1] - a[1]) * inner + n[1] * 0.4)  # fmt: skip
+            foot += PORTAL if mouth else 0.0
+            # The end of a ledge's wall belongs to the outline.
+            edge = outer or (i in (0, count) and any(math.dist(k, p) < 0.06 for k in turns))
+            if edge:
+                push = [ends[0][k] * (1 - t) + ends[1][k] * t for k in (0, 1)]
+                push = push if outer else direction(p)
+                space = room(p, push)
+                if mouth or (i in (0, count) and spot(p)[2]):
+                    space = 0.3
+            else:
+                push, space = n, ROCK_TIGHT
+            if rim - foot < 0.7:
+                columns.append(None)
+                continue
+            street = ground.at(*p)
+            bottom = foot - (0.0 if mouth else 1.2)
+            column = []
+            tops = spot(p)[4] if edge and i in (0, count) else [rim]
+            marks = [z for z in levels if all(abs(z - top) > 0.8 for top in tops)]
+            marks = sorted({z for z in marks + tops if bottom + 0.4 < z < rim - 0.01})
+            for z in [bottom, *marks, rim]:
+                if edge:
+                    # The same for every wall that ends here.
+                    fall = min(max((top - z) / (top - low), 0.0), 1.0)
+                    # Clear of the pavement below, and of a tunnel's face.
+                    over = ROCK_OVERHANG * min(max((z - street - 5.0) / 5.0, 0.0), 1.0)
+                    wide = max(space, over)
+                else:
+                    fall = 0.7
+                    wide = space * min((rim - z) / 3.0, 1.0)
+                free = all(abs(z - s) > 0.05 for s in steps + tops) and z != bottom
+                loose = min(space / 3.0, 1.0) if edge else 0.25
+                column.append(skin.point((*p, z), tuple(push), wide, fall, loose * free))
+            columns.append(column)
+            caps.append(column[-1])
+        for left, right in zip(columns, columns[1:], strict=False):
+            if left and right:
+                skin.strip(left, right)
+                if outer:
+                    rims.append((left[-1], right[-1]))
+
+    needles = len(skin.faces)
+    for x, y, r, h in m["needles"]:
+        # Broad at the foot, then a shaft that narrows to a blunt tip.
+        rock_spire(skin, (x * MM, y * MM), ground.under(x * MM, y * MM), r * MM, h * MM,
+                   (0.42, 0.34, 2.2), 0.5, seed)  # fmt: skip
+    for x, y, r, h in m["peaks"]:
+        rock_spire(skin, (x * MM, y * MM), top, r * MM, h * MM, (0.7, 0.06, 1.25), 0.25, seed)
+
+    places = skin.carve(m["shape"], seed, collection)
+    strata = (ROCK, ROCK_DARK, ROCK, ROCK_PALE)
+    for k, face in enumerate(skin.faces):
+        if len(set(face)) < 3:
+            continue
+        tri = [Vector(places[i]) for i in face]
+        up = (tri[1] - tri[0]).cross(tri[2] - tri[0])
+        if up.length < 1e-4:
+            continue
+        up = up.normalized().z
+        middle = sum(tri, Vector()) / 3
+        # Tilted beds of rock, a shade apart, with odd stones in them.
+        bed = middle.z / 6.5 + (middle.x + middle.y * 0.6) / 60 + seed % 13
+        colour = strata[int(bed) % 4]
+        if mix32(seed, k) % 6 == 0:
+            colour = strata[mix32(seed, k + 7) % 4]
+        shade = 0.95 + (mix32(seed, k + 3) % 100) / 1000
+        colour = tuple(c * shade for c in colour)
+        if up > (0.62 if k < needles else 0.5):
+            colour = grass if mix32(seed, k + 5) % 3 else ROCK_MOSS
+        elif up > 0.45 and mix32(seed, k + 5) % 3 == 0:
+            colour = ROCK_MOSS
+        if middle.z > snow and up > 0.22 + 0.2 * (mix32(seed, k + 9) % 100) / 100:
+            colour = SNOW
+        add_face(bm, layer, tri, colour)
+    for i, j in rims:
+        # The top between the outline and the rock's own ragged rim.
+        p, q = skin.places[i], skin.places[j]
+        r, s = places[j], places[i]
+        for tri in ((p, s, r), (p, r, q)):
+            up = (Vector(tri[1]) - Vector(tri[0])).cross(Vector(tri[2]) - Vector(tri[0]))
+            if up.length > 1e-3:
+                add_face(bm, layer, tri if up.z > 0 else tri[::-1], grass)
+    if way:
+        # The road's way in from the street.
+        (ax, ay), (bx, by) = way
+        size = math.dist(*way)
+        w = m["road_width"] * MM / 2 / size
+        nx, ny = (by - ay) * w, (ax - bx) * w
+        z0, z1 = ground.under(ax, ay) + CURB + 0.2, m["base"] * MM + CURB + 0.06
+        add_face(bm, layer, ((ax + nx, ay + ny, z0), (bx + nx, by + ny, z1),
+                             (bx - nx, by - ny, z1), (ax - nx, ay - ny, z0)), ASPHALT)  # fmt: skip
+    return Cliffs(places, skin.faces)
+
+
+def bounds(polygon) -> tuple[float, float, float, float]:
+    xs, ys = [p[0] for p in polygon], [p[1] for p in polygon]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def build_massifs(plan, materials, collection) -> None:
+    """The mountain in the middle of a rocky city: ledges between jagged cliffs, the road
+    that climbs them in hairpins, houses set into the rock and a gallery over a street."""
+    m = plan["massif"]
+    if m:
+        ground = Ground(plan, over=True)
+        grass = GRASS_BY_SEASON[plan["traits"]["season"]]
+        mouths = {frozenset(poly_m(edge)) for t in m["tunnels"] for edge in t["mouths"]}
+        first = m["blocks"][0]
+        bm, layer = new_bmesh()
+        for z0, z1, polygon in m["ledges"] + m["over"]:
+            height = ledge_top(m, z0, z1)
+            outline = poly_m(polygon)
+            top = [(x, y, height(x, y) + CURB) for x, y in outline]
+            if sum(a[0] * b[1] - b[0] * a[1] for a, b in
+                   zip(outline, [*outline[1:], outline[0]], strict=True)) < 0:  # fmt: skip
+                top.reverse()
+            snowy = m["features"]["snow"] is not None and m["base"] + z1 > m["features"]["snow"]
+            add_face(bm, layer, top, SNOW if snowy else grass if z0 == z1 else ROCK_MOSS)
+        cliffs = massif_rock(bm, layer, plan, ground, mouths, grass, collection)
+        base = m["base"] * MM + CURB
+        massif_road(bm, layer, m, base, plan["lighting"]["lamps_on"])
+        for k, house in enumerate(m["houses"]):
+            rock_house(bm, layer, house, m["heading"], base, plan, first * 97 + k)
+        for tunnel in m["tunnels"]:
+            rock_tunnel(bm, layer, tunnel, ground, plan["lighting"]["lamps_on"])
+        summit_rocks(bm, layer, m, grass)
+        if m["gallery"]:
+            rock_gallery(bm, layer, m, ground, seed_of(*m["origin"]))
+        build_sights(plan, materials, collection, cliffs, ground)
+        new_object(f"block_{first}_rock", bm, materials, collection)
+
+
+def massif_road(bm, layer, m, base: float, lit: bool) -> None:
+    """Asphalt along the ledges with a dashed line, a stone parapet on the drop's side and
+    lamps at the bends."""
+    points = [(x * MM, y * MM, z * MM + base + 0.06) for x, y, z in m["road"]]
+    half = m["road_width"] * MM / 2
+    across = []
+    for k, p in enumerate(points):
+        before, after = points[max(k - 1, 0)], points[min(k + 1, len(points) - 1)]
+        u, v = Vector(p[:2]) - Vector(before[:2]), Vector(after[:2]) - Vector(p[:2])
+        u = u.normalized() if u.length > 1e-6 else v.normalized()
+        v = v.normalized() if v.length > 1e-6 else u
+        n = Vector((-(u + v).y, (u + v).x))
+        n.normalize()
+        # A mitre at the corners, no longer than the road is wide.
+        across.append(n * min(half / max(abs(n.dot(Vector((-u.y, u.x)))), 0.5), half * 1.45))
+    posts = list(zip(points, across, strict=True))
+    for (a, na), (b, nb) in zip(posts, posts[1:], strict=False):
+        add_face(bm, layer, ((a[0] - na.x, a[1] - na.y, a[2]), (b[0] - nb.x, b[1] - nb.y, b[2]),
+                             (b[0] + nb.x, b[1] + nb.y, b[2]),
+                             (a[0] + na.x, a[1] + na.y, a[2])), ASPHALT)  # fmt: skip
+        run = math.dist(a[:2], b[:2])
+        if run < 9.0:
+            continue
+        d = ((b[0] - a[0]) / run, (b[1] - a[1]) / run)
+
+        def at(s: float, w: float, a=a, b=b, d=d, run=run):
+            t = s / run
+            return (a[0] + d[0] * s - d[1] * w, a[1] + d[1] * s + d[0] * w,
+                    a[2] + (b[2] - a[2]) * t)  # fmt: skip
+
+        for i in range(int(run // 3.0)):
+            s = 1.0 + i * 3.0
+            quad = (at(s, -0.08), at(s + 1.4, -0.08), at(s + 1.4, 0.08), at(s, 0.08))
+            add_face(bm, layer, [(x, y, z + 0.02) for x, y, z in quad], LINE_WHITE)
+        # The mountain is on the left when the road runs along the frame's x.
+        c, sn = (math.cos(math.radians(m["heading"])), math.sin(math.radians(m["heading"])))
+        side = -1 if d[0] * c + d[1] * sn > 0 else 1
+        w0, w1 = side * (half + 0.05), side * (half + 0.3)
+        count = int(run // 2.4)
+        for i in range(count):
+            s0, s1 = run * i / count + 0.15, run * (i + 1) / count - 0.15
+            low = [at(s0, w0), at(s1, w0), at(s1, w1), at(s0, w1)]
+            parapet(bm, layer, low if side > 0 else low[::-1], 0.75)
+        if lit or run > 14.0:
+            for s in (run * 0.25, run * 0.75):
+                x, y, z = at(s, w1)
+                add_prism(bm, layer, (x, y), z, z + 2.6, 0.07, 0.05, 5, ROCK_DARK)
+                add_prism(bm, layer, (x, y), z + 2.55, z + 2.95, 0.2, 0.26, 6,
+                          LIT_WINDOW if lit else PLASTER, EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def parapet(bm, layer, low, height: float) -> None:
+    """A low wall on a sloping base (its four corners, counter-clockwise)."""
+    top = [(x, y, z + height) for x, y, z in low]
+    add_face(bm, layer, top, ROCK_PALE)
+    for i in range(4):
+        j = (i + 1) % 4
+        add_face(bm, layer, (low[i], low[j], top[j], top[i]), STONE)
+
+
+def rock_house(bm, layer, house, heading: int, base: float, plan, seed: int) -> None:
+    """A narrow painted house half inside the cliff, its front over the road's ledge."""
+    x, y, z, width, floors, paint = house
+    palette, lit = plan["traits"]["palette"], plan["lighting"]["lamps_on"]
+    wall = oklch(palette["walls"][paint])
+    shutter = SHUTTERS[mix32(seed, 1) % len(SHUTTERS)]
+    half, z0 = width * MM / 2, z * MM + base
+
+    def draw() -> None:
+        rect = (-half, -1.5, half, 1.0)
+        top = z0 + floors * 2.9 + 0.2
+        add_box(bm, layer, rect, z0 - 0.3, top, wall, wall)
+        roof = (-half - 0.2, -1.8, half + 0.2, 1.2)
+        if mix32(seed, 2) % 3:
+            add_box(bm, layer, roof, top, top + 0.3, oklch(palette["roof"]), oklch(palette["roof"]))
+        else:
+            add_ring(bm, layer, rect, top, top + 0.6, 0.25, wall, wall)
+        front = next(s for s in walls(rect) if round(s.ny) == -1)
+        n = 3 if width > 5_600 else 2
+        for floor in range(floors):
+            for i in range(n):
+                t, w = (i + 0.5) / n, 0.45 / front.length
+                zz = z0 + floor * 2.9 + 0.9
+                if floor == 0 and i == mix32(seed, 3) % n:
+                    front.quad(bm, layer, t - w, t + w, z0, z0 + 2.1, 0.04, shutter)
+                    continue
+                glow = lit and mix32(seed, floor * 7 + i) % 3 > 0
+                glass, material = (LIT_WINDOW, EMISSIVE) if glow else (CURTAIN_GLASS, BASE)
+                front.quad(bm, layer, t - w, t + w, zz, zz + 1.3, 0.04, glass, material)
+                for s in (-1, 1):
+                    k = t + s * w * 1.45
+                    front.quad(bm, layer, k - w * 0.4, k + w * 0.4, zz, zz + 1.3, 0.06, shutter)
+
+    framed(bm, Frame({"origin": [x, y], "heading": heading}), draw)
+
+
+GALLERY_OPEN = 5.0
+"""Half the width of a rock gallery's opening: the roadway and its verges."""
+GALLERY_HALF = 8.0
+GALLERY_SPRING, GALLERY_CROWN = 3.6, 6.2
+
+
+PORTAL = 8.7
+"""Height of the dressed face round a tunnel's mouth; the living rock starts above it."""
+TUNNEL_OPEN = 5.3
+
+
+def tunnel_arch() -> list[tuple[float, float]]:
+    """A tunnel's section, from its right foot over the crown to its left one."""
+    arch = 8
+    ring = [(TUNNEL_OPEN, 0.0)]
+    ring += [(TUNNEL_OPEN * math.cos(math.pi * i / arch),
+              GALLERY_SPRING + (GALLERY_CROWN - GALLERY_SPRING) * math.sin(math.pi * i / arch))
+             for i in range(arch + 1)]  # fmt: skip
+    return [*ring, (-TUNNEL_OPEN, 0.0)]
+
+
+def rock_tunnel(bm, layer, tunnel, ground: Ground, lit: bool) -> None:
+    """A street's way through the massif: its vault, and a dressed stone face with a ring of
+    voussoirs where it comes out of the rock."""
+    points = [(x * MM, y * MM) for x, y in tunnel["points"]]
+    ring = tunnel_arch()
+    mouths = [poly_m(edge) for edge in tunnel["mouths"]]
+    ends = {0: None, len(points) - 1: None}
+    for mouth in mouths:
+        middle = ((mouth[0][0] + mouth[1][0]) / 2, (mouth[0][1] + mouth[1][1]) / 2)
+        ends[min(ends, key=lambda k, m=middle: math.dist(points[k], m))] = mouth
+    sections = []
+    for k, p in enumerate(points):
+        q, r = Vector(points[max(k - 1, 0)]), Vector(points[min(k + 1, len(points) - 1)])
+        t = (r - q).normalized()
+        z = ground.at(*p) + CURB
+        section = [(p[0] - t.y * w, p[1] + t.x * w, z + h) for w, h in ring]
+        if ends.get(k):
+            # Cut along the rock's face, however askew it stands to the street.
+            a, b = ends[k]
+            nx, ny = b[1] - a[1], a[0] - b[0]
+            lean = t.x * nx + t.y * ny
+            section = [(x + t.x * s, y + t.y * s, h) for x, y, h in section
+                       for s in [((a[0] - x) * nx + (a[1] - y) * ny) / lean]]  # fmt: skip
+        sections.append(section)
+    for s0, s1 in zip(sections, sections[1:], strict=False):
+        for i in range(len(ring) - 1):
+            add_face(bm, layer, (s1[i], s1[i + 1], s0[i + 1], s0[i]), ROCK_DARK)
+        if lit:
+            x, y, z = ((u + v) / 2 for u, v in zip(s0[5], s1[5], strict=True))
+            add_box(bm, layer, (x - 0.5, y - 0.5, x + 0.5, y + 0.5), z - 0.25, z - 0.1,
+                    LIT_WINDOW, LIT_WINDOW, material=EMISSIVE)  # fmt: skip
+    for k, mouth in ends.items():
+        if mouth is None:
+            continue
+        a, b = mouth
+        size = math.dist(a, b)
+        u = ((b[0] - a[0]) / size, (b[1] - a[1]) / size)
+        n = (u[1], -u[0])
+        section = sections[k]
+        z = min(p[2] for p in section)
+
+        def face(s: float, h: float, out: float, a=a, u=u, n=n, z=z):
+            return (a[0] + u[0] * s + n[0] * out, a[1] + u[1] * s + n[1] * out, z + h)
+
+        # The opening in the face's own plane, from its left foot to its right one.
+        hole = [((x - a[0]) * u[0] + (y - a[1]) * u[1], h - z) for x, y, h in section]
+        if hole[0][0] > hole[-1][0]:
+            hole.reverse()
+        last = len(hole) - 1
+        frame = [(0.0, 0.0), (0.0, PORTAL * 0.6), (0.0, PORTAL)]
+        frame += [(size * i / 6, PORTAL) for i in range(1, 6)]
+        frame += [(size, PORTAL), (size, PORTAL * 0.6), (size, 0.0)]
+        out = 0.35
+        for i in range(last):
+            p, q, r, s = hole[i], hole[i + 1], frame[i + 1], frame[i]
+            add_face(bm, layer, [face(*c, out) for c in (p, q, r, s)][::-1],
+                     (ROCK_PALE, STONE)[i % 2])  # fmt: skip
+            # The soffit, from the face back into the vault, and the voussoirs before it.
+            add_face(bm, layer, (face(*p, out), face(*q, out), face(*q, -0.1), face(*p, -0.1)),
+                     ROCK_DARK)  # fmt: skip
+            cx, cy = (hole[0][0] + hole[last][0]) / 2, 2.0
+            grow = [(cx + (c[0] - cx) * 1.13, cy + (c[1] - cy) * 1.16 if c[1] > 0 else 0.0)
+                    for c in (p, q)]  # fmt: skip
+            rim = [face(*c, out + 0.25) for c in (p, q, grow[1], grow[0])]
+            back = [face(*c, out) for c in (p, q, grow[1], grow[0])]
+            add_face(bm, layer, rim[::-1], (STONE, ROCK_PALE)[i % 2])
+            add_face(bm, layer, (rim[3], rim[2], back[2], back[3]), STONE)
+            add_face(bm, layer, (rim[1], rim[0], back[0], back[1]), STONE)
+        # Piers at its sides close the joint with the living rock.
+        for s0, s1 in ((-0.7, 0.02), (size - 0.02, size + 0.7)):
+            low = [face(s0, 0.0, -1.4), face(s0, 0.0, 0.5), face(s1, 0.0, 0.5),
+                   face(s1, 0.0, -1.4)]  # fmt: skip
+            parapet(bm, layer, low, PORTAL + 0.75)
+        # A cornice along the top, back to the rock.
+        low = [face(0.0, PORTAL, -0.2), face(0.0, PORTAL, out + 0.3),
+               face(size, PORTAL, out + 0.3), face(size, PORTAL, -0.2)]  # fmt: skip
+        parapet(bm, layer, low, 0.6)
+
+
+def summit_rocks(bm, layer, m, grass) -> None:
+    """Boulders and bushes on the open top over the streets."""
+    top = m["height"]
+    for z0, _, polygon in m["over"]:
+        if z0 != top:
+            continue
+        outline = poly_m(polygon)
+        x0, y0, x1, y1 = bbox_m(polygon)
+        z = (m["base"] + top) * MM + CURB
+        for i in range(int((x1 - x0) * (y1 - y0) / 45)):
+            n = mix32(seed_of(*polygon[0]), i)
+            x = x0 + (x1 - x0) * (n % 1000) / 1000
+            y = y0 + (y1 - y0) * (n // 1000 % 1000) / 1000
+            r = 0.7 + (n // 1_000_000 % 100) / 60
+            if any(math.dist((x, y), (a * MM, b * MM)) < r + 3.0
+                   for a, b, _ in m["features"]["tents"]):  # fmt: skip
+                continue
+            if all(inside(outline, x + dx * r * 1.3, y + dy * r * 1.3)
+                   for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):  # fmt: skip
+                colours = (ROCK, ROCK_PALE, ROCK_MOSS) if n % 3 else (grass, ROCK_MOSS, grass)
+                boulder(bm, layer, (x, y), z - 0.3, r, r * 1.1, n % 9973, colours)
+
+
+def rock_gallery(bm, layer, m, ground: Ground, seed: int) -> None:
+    """A shoulder of the mountain over a street: a vault of rock, highest against the
+    massif, on the pavements either side."""
+    points = [(x * MM, y * MM) for x, y in m["gallery"]]
+    middle = points[len(points) // 2]
+    centre = Vector((0.0, 0.0))
+    ledge = [p for _, _, polygon in m["ledges"] for p in poly_m(polygon)]
+    for p in ledge:
+        centre += Vector(p) / len(ledge)
+    first, last = Vector(points[0]), Vector(points[-1])
+    d = (last - first).normalized()
+    n = Vector((-d.y, d.x))
+    towards = 1.0 if (centre - Vector(middle)).dot(n) > 0 else -1.0
+    arch = 8
+    sections = []
+    for k, p in enumerate(points):
+        q, r = Vector(points[max(k - 1, 0)]), Vector(points[min(k + 1, len(points) - 1)])
+        t = (r - q).normalized()
+        across = Vector((-t.y, t.x))
+        z = ground.at(*p) + CURB
+        inner = [(GALLERY_OPEN, 0.0)]
+        inner += [(GALLERY_OPEN * math.cos(math.pi * i / arch),
+                   GALLERY_SPRING + (GALLERY_CROWN - GALLERY_SPRING) * math.sin(math.pi * i / arch))
+                  for i in range(arch + 1)]  # fmt: skip
+        inner.append((-GALLERY_OPEN, 0.0))
+        # The outside, from the side of w > 0 over the top: it slopes up to the massif.
+        near, far = m["height"] * MM * 0.42 + 6.0, 9.0
+        outer = []
+        shares = (1.0, 1.0, 1.0, 0.8, 0.5, 0.15, -0.2, -0.55, -0.85, -1.0, -1.0, -1.0)
+        for i, w in enumerate(shares):
+            rim = far + (near - far) * (0.5 + 0.5 * w * towards) ** 1.4
+            share = {0: 0.0, 1: 0.45, 2: 0.85, 9: 0.85, 10: 0.45, 11: 0.0}.get(i, 1.0)
+            wobble = (mix32(seed + k, i) % 100 / 100 - 0.5) * (1.8 if share else 0.0)
+            # Lower towards both mouths, and never off the pavement.
+            dip = 1.0 - 0.18 * abs(2 * k / (len(points) - 1) - 1) ** 2
+            outer.append((w * GALLERY_HALF - (0.0 if abs(w) < 1 else math.copysign(
+                (mix32(seed + k, i + 50) % 100) / 160, w)), max(rim * share * dip + wobble, 0.0)
+                if share else 0.0))  # fmt: skip
+        sections.append(
+            (
+                [(p[0] + across.x * w, p[1] + across.y * w, z + h) for w, h in inner],
+                [(p[0] + across.x * w, p[1] + across.y * w, z + h) for w, h in outer],
+            )
+        )
+    greys = (ROCK, ROCK_DARK, ROCK_PALE, ROCK_DARK, ROCK)
+    for k, ((in0, out0), (in1, out1)) in enumerate(zip(sections, sections[1:], strict=False)):
+        for i in range(len(out0) - 1):
+            for j, tri in enumerate(((out0[i], out0[i + 1], out1[i + 1]),
+                                     (out0[i], out1[i + 1], out1[i]))):  # fmt: skip
+                crown = 3 <= i <= 7 and mix32(seed, k * 31 + i) % 3
+                add_face(bm, layer, tri, ROCK_MOSS if crown else greys[mix32(
+                    seed, k * 53 + i * 3 + j) % len(greys)])  # fmt: skip
+        for i in range(len(in0) - 1):
+            add_face(bm, layer, (in1[i], in1[i + 1], in0[i + 1], in0[i]), ROCK_DARK)
+    # Both mouths: a face of rock round a ring of dressed stone.
+    for (ring, outside), flip in ((sections[0], False), (sections[-1], True)):
+        steps = len(outside) - 1
+        for i in range(steps):
+            j0 = round(i * (len(ring) - 1) / steps)
+            j1 = round((i + 1) * (len(ring) - 1) / steps)
+            corners = [ring[j0], outside[i], outside[i + 1], ring[j1]]
+            corners = corners[:3] if j0 == j1 else corners
+            add_face(bm, layer, corners[::-1] if not flip else corners,
+                     greys[mix32(seed, 900 + i) % len(greys)])  # fmt: skip
+
+
+# ------------------------------------------------------------- the mountain's sights
+
+CONCRETE_PALE = (0.80, 0.79, 0.76)
+RAIL_STEEL = (0.36, 0.38, 0.42)
+BRIDGE_GREEN = (0.16, 0.36, 0.32)
+CABLE_RED = (0.86, 0.14, 0.10)
+CABIN_COLOURS = {"contemporary": (0.86, 0.14, 0.10), "metropolis": (0.95, 0.72, 0.12),
+                 "cyberpunk": (0.20, 0.21, 0.26), "futuristic": (0.96, 0.97, 0.98),
+                 "solarpunk": (0.30, 0.66, 0.36)}  # fmt: skip
+NEON_PINK, NEON_CYAN, NEON_AMBER = (1.0, 0.10, 0.55), (0.08, 0.85, 1.0), (1.0, 0.62, 0.10)
+SKY_GLASS = (0.56, 0.80, 0.88)
+ROPE = (0.62, 0.50, 0.32)
+TENTS = ((0.95, 0.45, 0.10), (0.12, 0.50, 0.72), (0.85, 0.75, 0.15), (0.55, 0.20, 0.50))
+CANVAS = ((0.90, 0.84, 0.70), (0.78, 0.18, 0.14), (0.24, 0.34, 0.62))
+FIRE = (1.0, 0.45, 0.10)
+FALL_WATER = ((0.80, 0.91, 0.95), (0.55, 0.78, 0.86), (0.90, 0.96, 0.98))
+MODERN_STYLES = ("contemporary", "metropolis", "cyberpunk", "futuristic", "solarpunk")
+
+
+class Way:
+    """A straight way between two points in space: places `s` metres along it, `w` to its
+    left and `h` above it."""
+
+    def __init__(self, a, b) -> None:
+        self.a, self.b = Vector(a), Vector(b)
+        flat = (self.b - self.a).to_2d()
+        self.length = flat.length
+        self.d = flat.normalized()
+        self.climb = (self.b.z - self.a.z) / max(self.length, 1e-6)
+
+    def at(self, s: float, w: float = 0.0, h: float = 0.0) -> tuple[float, float, float]:
+        return (self.a.x + self.d.x * s - self.d.y * w, self.a.y + self.d.y * s + self.d.x * w,
+                self.a.z + self.climb * s + h)  # fmt: skip
+
+    def slab(self, bm, layer, s0, s1, w0, w1, h0, h1, side, top, material=BASE, rise=None) -> None:
+        """A block of the way between two places along and across it; `rise(s)` bends it."""
+        lift = rise or (lambda s: 0.0)
+        low = [self.at(s, w, h0 + lift(s)) for s, w in ((s0, w0), (s1, w0), (s1, w1), (s0, w1))]
+        high = [self.at(s, w, h1 + lift(s)) for s, w in ((s0, w0), (s1, w0), (s1, w1), (s0, w1))]
+        add_face(bm, layer, high, top, material)
+        add_face(bm, layer, low[::-1], side, material)
+        for i in range(4):
+            j = (i + 1) % 4
+            add_face(bm, layer, (low[i], low[j], high[j], high[i]), side, material)
+
+    def beam(self, bm, layer, p, q, thick, colour, material=BASE) -> None:
+        add_beam(bm, layer, self.at(*p), self.at(*q), thick, colour, material)
+
+    def steps(self, size: float) -> list[float]:
+        n = max(1, round(self.length / size))
+        return [self.length * k / n for k in range(n + 1)]
+
+
+def handrail(bm, layer, way: Way, w: float, colour, height=1.1, step=2.0, rise=None) -> None:
+    lift = rise or (lambda s: 0.0)
+    marks = way.steps(step)
+    for s in marks:
+        way.beam(bm, layer, (s, w, lift(s)), (s, w, lift(s) + height), 0.1, colour)
+    for s, t in zip(marks, marks[1:], strict=False):
+        for h in (height, height * 0.55):
+            way.beam(bm, layer, (s, w, lift(s) + h), (t, w, lift(t) + h), 0.08, colour)
+
+
+def bridge_suspension(bm, layer, way: Way, half, lit) -> None:
+    """Two portals, two draped cables with their hangers and a thin deck."""
+    size = way.length
+    way.slab(bm, layer, 0, size, -half, half, -0.45, 0.0, RAIL_STEEL, ASPHALT)
+    ends, high = (size * 0.12, size * 0.88), 3.0 + size * 0.15
+    for s in ends:
+        for w in (-half - 0.3, half + 0.3):
+            way.slab(bm, layer, s - 0.45, s + 0.45, w - 0.35, w + 0.35, -1.6, high, CABLE_RED,
+                     CABLE_RED)  # fmt: skip
+        for h in (high - 0.8, high * 0.55):
+            way.slab(bm, layer, s - 0.3, s + 0.3, -half, half, h, h + 0.6, CABLE_RED, CABLE_RED)
+        way.slab(bm, layer, s - 0.6, s + 0.6, -half - 0.7, half + 0.7, -1.6, -0.45, CABLE_RED,
+                 CABLE_RED)  # fmt: skip
+
+    def drape(s: float) -> float:
+        if s < ends[0]:
+            return 0.4 + (high - 0.4) * s / ends[0]
+        if s > ends[1]:
+            return 0.4 + (high - 0.4) * (size - s) / (size - ends[1])
+        t = (s - ends[0]) / (ends[1] - ends[0])
+        return 1.3 + (high - 1.3) * (2 * t - 1) ** 2
+
+    marks = way.steps(2.0)
+    for w in (-half - 0.3, half + 0.3):
+        for s, t in zip(marks, marks[1:], strict=False):
+            way.beam(bm, layer, (s, w, drape(s)), (t, w, drape(t)), 0.2, CABLE_RED)
+            way.beam(bm, layer, (s, w, -0.1), (s, w, drape(s)), 0.07, STEEL)
+        handrail(bm, layer, way, w * 0.96, WHITE)
+
+
+def bridge_arch(bm, layer, way: Way, half, lit) -> None:
+    """A trussed steel arch that carries the deck from below."""
+    size, drop = way.length, min(way.length * 0.24, 11.0)
+    way.slab(bm, layer, 0, size, -half, half, -0.5, 0.0, BRIDGE_GREEN, ASPHALT)
+    marks = way.steps(3.0)
+
+    def under(s: float) -> float:
+        return -0.9 - drop * (2 * s / size - 1) ** 2
+
+    for w in (-half + 0.3, half - 0.3):
+        for k, (s, t) in enumerate(zip(marks, marks[1:], strict=False)):
+            way.beam(bm, layer, (s, w, under(s)), (t, w, under(t)), 0.5, BRIDGE_GREEN)
+            way.beam(bm, layer, (s, w, under(s)), (s, w, -0.4), 0.22, BRIDGE_GREEN)
+            if k % 2:
+                way.beam(bm, layer, (s, w, under(s)), (t, w, -0.4), 0.14, BRIDGE_GREEN)
+            else:
+                way.beam(bm, layer, (s, w, -0.4), (t, w, under(t)), 0.14, BRIDGE_GREEN)
+        handrail(bm, layer, way, w, BRIDGE_GREEN)
+    for s in marks[1:-1]:
+        way.beam(bm, layer, (s, -half + 0.3, under(s)), (s, half - 0.3, under(s)), 0.2,
+                 BRIDGE_GREEN)  # fmt: skip
+    for s in marks[1::3]:
+        for w in (-half + 0.3, half - 0.3):
+            way.beam(bm, layer, (s, w, 0), (s, w, 3.0), 0.1, ROCK_DARK)
+            way.slab(bm, layer, s - 0.2, s + 0.2, w - 0.2, w + 0.2, 3.0, 3.4,
+                     LIT_WINDOW if lit else WHITE, WHITE, EMISSIVE if lit else BASE)  # fmt: skip
+
+
+def bridge_truss(bm, layer, way: Way, half, lit) -> None:
+    """A box of dark steel lattice with pipes along it and strips of neon."""
+    dark, high = (0.15, 0.16, 0.20), 3.6
+    way.slab(bm, layer, 0, way.length, -half, half, -0.4, 0.0, dark, (0.24, 0.24, 0.28))
+    marks = way.steps(3.6)
+    for w in (-half, half):
+        for h in (0.0, high):
+            way.beam(bm, layer, (0, w, h), (way.length, w, h), 0.34, dark)
+        for k, s in enumerate(marks):
+            way.beam(bm, layer, (s, w, 0), (s, w, high), 0.24, dark)
+            if k:
+                p, q = ((marks[k - 1], w, 0), (s, w, high)) if k % 2 else (
+                    (marks[k - 1], w, high), (s, w, 0))  # fmt: skip
+                way.beam(bm, layer, p, q, 0.18, dark)
+        glow = NEON_PINK if w < 0 else NEON_CYAN
+        for h in (high + 0.28, -0.55):
+            way.beam(bm, layer, (0, w, h), (way.length, w, h), 0.2, glow, EMISSIVE)
+    for s in marks:
+        way.beam(bm, layer, (s, -half, high), (s, half, high), 0.2, dark)
+    for w, colour in (
+        (-0.7, (0.55, 0.30, 0.12)),
+        (0.1, (0.42, 0.44, 0.46)),
+        (0.8, (0.6, 0.5, 0.1)),
+    ):
+        add_tube(bm, layer, way.at(0, w, -0.75), way.at(way.length, w, -0.75), 0.28, colour, 8)
+
+
+def bridge_tube(bm, layer, way: Way, half, lit) -> None:
+    """A slim tube of glass in white rings, with a thread of light under it."""
+    marks, r = way.steps(2.4), half * 1.05
+    sides = 10
+    ring = [(r * math.cos(2 * math.pi * k / sides), 1.3 + r * math.sin(2 * math.pi * k / sides))
+            for k in range(sides)]  # fmt: skip
+    for s, t in zip(marks, marks[1:], strict=False):
+        for k in range(sides):
+            (w0, h0), (w1, h1) = ring[k], ring[(k + 1) % sides]
+            glass = h0 + h1 > 1.6
+            add_face(bm, layer, (way.at(s, w0, h0), way.at(s, w1, h1), way.at(t, w1, h1),
+                                 way.at(t, w0, h0)), SKY_GLASS if glass else FUT_WHITE)  # fmt: skip
+    for s in marks:
+        for k in range(sides):
+            (w0, h0), (w1, h1) = ring[k], ring[(k + 1) % sides]
+            way.beam(bm, layer, (s, w0 * 1.04, h0), (s, w1 * 1.04, h1), 0.26, FUT_WHITE)
+    way.beam(bm, layer, (0, 0, 1.3 - r - 0.1), (way.length, 0, 1.3 - r - 0.1), 0.24, NEON_CYAN,
+             EMISSIVE)  # fmt: skip
+
+
+def bridge_garden(bm, layer, way: Way, half, lit) -> None:
+    """A garden on a deck of timber, hung by stays from two white masts that lean out."""
+    size = way.length
+    way.slab(bm, layer, 0, size, -half, half, -0.6, 0.0, WHITE, (0.66, 0.50, 0.32))
+    high = 4.0 + size * 0.2
+    for end, lean in ((0.6, -1), (size - 0.6, 1)):
+        for w in (-half - 0.1, half + 0.1):
+            way.beam(bm, layer, (end, w, -1.4), (end + lean * 1.6, w * 0.25, high), 0.55, WHITE)
+            for k in range(1, 7):
+                s = end - lean * size * 0.075 * k
+                h = high * (1 - 0.07 * (6 - k))
+                way.beam(bm, layer, (end + lean * 1.6 * h / high, w * (1 - 0.75 * h / high), h),
+                         (s, w, 0.0), 0.09, WHITE)  # fmt: skip
+    for i, s in enumerate(way.steps(1.7)[1:-1]):
+        for w in (-half + 0.45, half - 0.45):
+            way.slab(bm, layer, s - 0.75, s + 0.75, w - 0.4, w + 0.4, 0.0, 0.5, WHITE, DIRT)
+            x, y, z = way.at(s, w, 0.45)
+            n = mix32(i * 2 + (w > 0), 77)
+            shrub(bm, layer, x, y, z, 0.7 + (n % 50) / 100, leaf(n, i))
+            if n % 3 == 0:
+                x, y, z = way.at(s, w * 1.35, -1.2)
+                shrub(bm, layer, x, y, z, 0.7, IVY)
+    for w in (-half, half):
+        way.beam(bm, layer, (0, w, 1.0), (size, w, 1.0), 0.09, WHITE)
+
+
+def bridge_masonry(bm, layer, way: Way, half, piers, kind: str, seed: int) -> None:
+    """Arches of stone on tall piers: a Roman viaduct, a walled medieval bridge with a gate
+    tower, or a ruin fallen in between with vines on it."""
+    stone, pale = {"viaduct": (TRAVERTINE, MARBLE), "stone": (FIELDSTONE[1], FIELDSTONE[2]),
+                   "broken": (STONE, ROCK_PALE)}[kind]  # fmt: skip
+    size = way.length
+    stops = [(0.0, None)]
+    for x, y, z in piers:
+        s = (Vector((x * MM, y * MM)) - way.a.to_2d()).dot(way.d)
+        stops.append((s, z * MM + CURB))
+    stops.append((size, None))
+    gap = None
+    if kind == "broken":
+        spans = [(b[0] - a[0], k) for k, (a, b) in enumerate(zip(stops, stops[1:], strict=False))]
+        long = max(spans)[1]
+        middle = (stops[long][0] + stops[long + 1][0]) / 2
+        hole = min(4.0, max(spans)[0] * 0.17)
+        gap = (middle - hole, middle + hole)
+    thick, wide = 1.15, half + 0.15
+
+    def whole(s0: float, s1: float) -> bool:
+        return gap is None or s1 <= gap[0] or s0 >= gap[1]
+
+    for (s0, _), (s1, _) in zip(stops, stops[1:], strict=False):
+        a, b = s0 + (0.9 if s0 else 0.0), s1 - (0.9 if s1 < size else 0.0)
+        rise = min((b - a) * 0.42, 9.0)
+        n = max(6, round((b - a) / 1.5))
+        marks = [a + (b - a) * k / n for k in range(n + 1)]
+
+        def under(s: float, a=a, b=b, rise=rise) -> float:
+            t = 2 * (s - a) / (b - a) - 1
+            return -thick - rise + rise * math.sqrt(max(0.0, 1 - t * t))
+
+        for s, t in zip(marks, marks[1:], strict=False):
+            if not whole(s, t):
+                continue
+            hs, ht = under(s), under(t)
+            for w, turn in ((-wide, 1), (wide, -1)):
+                face = (way.at(s, w, hs), way.at(t, w, ht), way.at(t, w, 0.0), way.at(s, w, 0.0))
+                add_face(bm, layer, face[::turn], stone)
+                # The ring of voussoirs, just proud of the wall.
+                out = w * 1.03
+                ring = (way.at(s, out, hs), way.at(t, out, ht), way.at(t, out, ht + 0.55),
+                        way.at(s, out, hs + 0.55))  # fmt: skip
+                add_face(bm, layer, ring[::turn], pale)
+            add_face(bm, layer, (way.at(s, wide, hs), way.at(t, wide, ht), way.at(t, -wide, ht),
+                                 way.at(s, -wide, hs)), stone)  # fmt: skip
+        for s, t in zip(marks, marks[1:], strict=False):
+            if not whole(s, t):
+                continue
+            way.slab(bm, layer, s, t, -wide - 0.15, wide + 0.15, 0.0, 0.14, pale, stone)
+            for w in (-wide, wide):
+                if kind == "broken" and mix32(seed, int(s * 10) + (w > 0)) % 3 == 0:
+                    continue
+                high = 1.0 if kind != "stone" or int(s / 1.5) % 2 else 1.7
+                way.slab(bm, layer, s, t, w - 0.2, w + 0.2, 0.14, high, pale, pale)
+    for s, foot in stops[1:-1]:
+        top = -thick - 0.2
+        low = foot - way.at(s)[2] - 1.0
+        n = max(1, round((top - low) / 7.0))
+        for k in range(n):
+            h0, h1 = low + (top - low) * k / n, low + (top - low) * (k + 1) / n
+            grow = 0.35 * (n - k - 1)
+            way.slab(bm, layer, s - 0.9 - grow * 0.6, s + 0.9 + grow * 0.6, -wide - grow,
+                     wide + grow, h0, h1, stone if k % 2 else pale, pale)  # fmt: skip
+        # The spandrels over the pier.
+        way.slab(bm, layer, s - 0.9, s + 0.9, -wide, wide, top - 0.2, 0.14, stone, stone)
+    if kind == "stone":
+        s = min(4.0, size * 0.2)
+        for w in (-wide + 0.1, wide - 0.1):
+            way.slab(bm, layer, s - 1.6, s + 1.6, w - 0.6, w + 0.6, -1.0, 4.2, stone, stone)
+        way.slab(bm, layer, s - 1.8, s + 1.8, -wide - 0.7, wide + 0.7, 4.2, 8.0, stone, pale)
+        for k in range(4):
+            for w in (-wide - 0.5, wide + 0.5):
+                t = s - 1.8 + k * 1.03
+                way.slab(bm, layer, t, t + 0.55, w - 0.25, w + 0.25, 8.0, 8.9, pale, pale)
+        x, y, z = way.at(s, 0.0, 8.0)
+        add_prism(bm, layer, (x, y), z, z + 4.2, 2.1, 0.0, 4, SPIRE_BLUE,
+                  rotation=math.atan2(way.d.y, way.d.x) + math.pi / 4)  # fmt: skip
+    if kind == "broken":
+        for k, s in enumerate(way.steps(2.2)):
+            if whole(s - 1.0, s + 1.0) and mix32(seed, k + 90) % 3:
+                for w in (-wide - 0.12, wide + 0.12):
+                    drop = 1.5 + mix32(seed, k * 2 + (w > 0)) % 40 / 10
+                    way.slab(bm, layer, s - 0.35, s + 0.35, w - 0.08, w + 0.08, -drop, 0.9, IVY,
+                             MOSS)  # fmt: skip
+
+
+def bridge_rope(bm, layer, way: Way, half, lit) -> None:
+    """Planks on sagging ropes between two pairs of posts."""
+    size, half = way.length, 1.1
+    dip = size * 0.06
+
+    def sag(s: float) -> float:
+        return -dip * (1 - (2 * s / size - 1) ** 2)
+
+    for k in range(int(size / 0.62)):
+        s = 0.1 + k * 0.62
+        tone = (WOOD, DARK_WOOD, TANK)[mix32(k, 11) % 3]
+        way.slab(bm, layer, s, min(s + 0.48, size), -half, half, -0.12, 0.0, tone, tone, rise=sag)
+    marks = way.steps(1.6)
+    for w in (-half - 0.05, half + 0.05):
+        for s, t in zip(marks, marks[1:], strict=False):
+            way.beam(bm, layer, (s, w, sag(s) + 1.25), (t, w, sag(t) + 1.25), 0.15, ROPE)
+            way.beam(bm, layer, (s, w, sag(s) - 0.15), (t, w, sag(t) - 0.15), 0.18, ROPE)
+            way.beam(bm, layer, (s, w, sag(s) - 0.1), (s, w, sag(s) + 1.25), 0.07, ROPE)
+        for s, out in ((0.0, -1), (size, 1)):
+            way.beam(bm, layer, (s, w, -0.8), (s, w, 2.3), 0.4, DARK_WOOD)
+            way.beam(bm, layer, (s, w, 2.1), (s + out * 1.8, w, 0.0), 0.12, ROPE)
+    for s in (0.0, size):
+        way.beam(bm, layer, (s, -half - 0.6, 2.2), (s, half + 0.6, 2.2), 0.3, DARK_WOOD)
+
+
+def bridge_red(bm, layer, way: Way, half, lit) -> None:
+    """A humped bridge of lacquered timber with lanterns, a little gate at each end."""
+    size = way.length
+    hump = min(size * 0.09, 4.0)
+
+    def rise(s: float) -> float:
+        return hump * (1 - (2 * s / size - 1) ** 2)
+
+    marks = way.steps(2.0)
+    for s, t in zip(marks, marks[1:], strict=False):
+        for w0, w1, h0, h1, colour, top in (
+            (-half, half, -0.35, 0.0, DARK_WOOD, WOOD),
+            (-half - 0.15, -half + 0.15, -0.8, -0.1, LACQUER, LACQUER),
+            (half - 0.15, half + 0.15, -0.8, -0.1, LACQUER, LACQUER),
+        ):
+            low = [way.at(u, w, h + rise(u)) for h in (h0, h1)
+                   for u, w in ((s, w0), (t, w0), (t, w1), (s, w1))]  # fmt: skip
+            add_face(bm, layer, low[4:], top)
+            add_face(bm, layer, low[:4][::-1], colour)
+            add_face(bm, layer, (low[0], low[1], low[5], low[4]), colour)
+            add_face(bm, layer, (low[2], low[3], low[7], low[6]), colour)
+    # A bow of timber under it, down against the rock at both ends.
+    for w in (-half + 0.4, half - 0.4):
+        for s, t in zip(marks, marks[1:], strict=False):
+            u, v = (rise(q) * 1.9 - hump * 0.9 - 1.8 for q in (s, t))
+            way.beam(bm, layer, (s, w, u), (t, w, v), 0.42, LACQUER)
+            way.beam(bm, layer, (s, w, u), (s, w, rise(s) - 0.3), 0.2, DARK_WOOD)
+    for w in (-half, half):
+        handrail(bm, layer, way, w, LACQUER, 1.15, 2.0, rise)
+    for k, s in enumerate(marks[1:-1]):
+        if k % 2 == 0:
+            for w in (-half - 0.35, half + 0.35):
+                x, y, z = way.at(s, w, rise(s) + 0.9)
+                hanging_lantern(bm, layer, x, y, z, lit)
+    for s in (0.6, size - 0.6):
+        for w in (-half, half):
+            way.beam(bm, layer, (s, w, -0.3), (s, w, 3.6), 0.34, LACQUER)
+        way.beam(bm, layer, (s, -half - 0.7, 2.9), (s, half + 0.7, 2.9), 0.26, LACQUER)
+        for w0, w1 in ((-half - 1.0, 0.0), (0.0, half + 1.0)):
+            way.beam(bm, layer, (s, w0, 3.95 if w0 else 3.65), (s, w1, 3.95 if w1 else 3.65), 0.36,
+                     (0.14, 0.12, 0.12))  # fmt: skip
+
+
+def mountain_bridge(bm, layer, bridge, style: str, lit: bool) -> None:
+    a, b = ([v * MM for v in bridge[k]] for k in ("from", "to"))
+    a[2], b[2] = a[2] + CURB, b[2] + CURB
+    way = Way(a, b)
+    # Both ends lie on the rock.
+    way = Way(way.at(-1.2, 0, 0.12), way.at(way.length + 0.8, 0, 0.12))
+    half, kind = bridge["width"] * MM / 2, bridge["kind"]
+    if kind in ("viaduct", "stone", "broken"):
+        bridge_masonry(bm, layer, way, half, bridge["piers"], kind, seed_of(*bridge["from"][:2]))
+        return
+    draw = {"suspension": bridge_suspension, "arch": bridge_arch, "truss": bridge_truss,
+            "tube": bridge_tube, "garden": bridge_garden, "rope": bridge_rope,
+            "red": bridge_red}[kind]  # fmt: skip
+    draw(bm, layer, way, half, lit)
+
+
+def pinnacle(bm, layer, lot, style: str, grass, snow, lit: bool) -> None:
+    """The needle of rock a bridge ends on, flat on top, with a small building of the style."""
+    x, y = (v * MM for v in lot["stack"]["at"])
+    r, h = lot["stack"]["radius"] * MM, lot["stack"]["height"] * MM
+    z0 = lot["base"] * MM + CURB
+    seed, sides = seed_of(*lot["stack"]["at"]), 11
+    rows = max(5, round(h / 3.4))
+    rings = []
+    for k in range(rows + 1):
+        t = k / rows
+        waist = 1.0 - 0.34 * math.sin(math.pi * min(t * 1.15, 1.0)) * (0.8 + 0.4 * t)
+        ring = []
+        for i in range(sides):
+            n = mix32(seed, i * 7 + 1)
+            m = mix32(seed, k * 53 + i)
+            rib = 0.84 + (n % 100) / 100 * 0.16
+            q = r * waist * rib * (0.93 + (m % 100) / 1000)
+            if k == rows:
+                q = r * 0.86
+            a = 2 * math.pi * (i + 0.35 * ((m // 100 % 100) / 100 - 0.5)) / sides
+            up = 0.0 if k in (0, rows) else ((m // 10_000 % 100) / 100 - 0.5) * 1.6
+            ring.append((x + q * math.cos(a), y + q * math.sin(a), z0 + h * t + up))
+        rings.append(ring)
+    strata = (ROCK, ROCK_DARK, ROCK, ROCK_PALE)
+    for k, (low, high) in enumerate(zip(rings, rings[1:], strict=False)):
+        for i in range(sides):
+            j = (i + 1) % sides
+            for n, tri in enumerate(((low[i], low[j], high[j]), (low[i], high[j], high[i]))):
+                m = mix32(seed, k * 97 + i * 2 + n)
+                # Tilted beds, as in the mountain beside it.
+                bed = sum(p[2] for p in tri) / 19.5 + (tri[0][0] + tri[0][1] * 0.6) / 17
+                colour = strata[int(bed + seed % 13 + (m % 5 == 0)) % 4]
+                shade = 0.93 + (m // 7 % 100) / 800
+                colour = tuple(c * shade for c in colour)
+                if snow is not None and m % 9 == 0 and sum(p[2] for p in tri) / 3 > snow:
+                    colour = SNOW
+                elif m % 11 == 0:
+                    colour = ROCK_MOSS
+                add_face(bm, layer, tri, colour)
+    top, z = SNOW if snow is not None else grass, z0 + h
+    add_face(bm, layer, rings[-1], top)
+    for k in range(5):
+        m = mix32(seed, 400 + k)
+        a = m % 628 / 100
+        boulder(bm, layer, (x + r * 0.72 * math.cos(a), y + r * 0.72 * math.sin(a)), z - 0.3, 0.8,
+                0.9 + m % 7 / 10, m % 9973, (ROCK, ROCK_PALE, ROCK_MOSS))  # fmt: skip
+    s = r * 0.42
+    rect = (x - s, y - s, x + s, y + s)
+    glow, material = (LIT_WINDOW, EMISSIVE) if lit else (CURTAIN_GLASS, BASE)
+    if style == "asian":
+        red_posts(bm, layer, rect, z, z + 2.8, 2.6)
+        railing(bm, layer, (x - s - 0.7, y - s - 0.7, x + s + 0.7, y + s + 0.7), z)
+        curved_roof(bm, layer, rect, z + 2.8, 1.9, TILES["teal"], 0.9, 0.6)
+    elif style == "rome":
+        tholos(bm, layer, (x, y), z, s * 1.25, 5.5, (0.62, 0.30, 0.16))
+    elif style == "medieval":
+        round_tower(bm, layer, (x, y), z - 0.5, z + 7.0, s, FIELDSTONE[0], SPIRE_BLUE, BANNERS[0])
+    elif style == "countryside":
+        add_box(bm, layer, rect, z, z + 2.6, WOOD, WOOD)
+        add_gable(bm, layer, rect, z + 2.6, 1.8, (0.42, 0.24, 0.14), WOOD, 0.7)
+    elif style == "ruins":
+        for k in range(6):
+            a = math.pi * k / 3
+            n = mix32(seed, 600 + k) % 100 / 100
+            add_prism(bm, layer, (x + s * 1.2 * math.cos(a), y + s * 1.2 * math.sin(a)), z,
+                      z + 1.2 + 3.4 * n, 0.42, 0.36, 8, STONE)  # fmt: skip
+        shrub(bm, layer, x, y, z, 1.4, IVY)
+    elif style == "cyberpunk":
+        add_box(bm, layer, rect, z, z + 3.0, (0.16, 0.17, 0.21), (0.16, 0.17, 0.21))
+        add_ring(bm, layer, rect, z + 1.6, z + 2.1, 0.08, NEON_PINK, NEON_PINK)
+        for w in walls(rect):
+            w.quad(bm, layer, 0.05, 0.95, z + 1.6, z + 2.1, 0.12, NEON_PINK, EMISSIVE)
+        add_prism(bm, layer, (x, y), z + 3.0, z + 13.0, 0.22, 0.06, 5, STEEL)
+        add_prism(bm, layer, (x, y), z + 13.0, z + 13.4, 0.25, 0.25, 6, BEACON, EMISSIVE)
+    elif style == "futuristic":
+        add_prism(bm, layer, (x, y), z, z + 1.0, s * 0.7, s * 0.7, 12, FUT_WHITE)
+        add_prism(bm, layer, (x, y), z + 1.0, z + 3.2, s * 1.35, s * 1.5, 14, SKY_GLASS)
+        add_prism(bm, layer, (x, y), z + 3.2, z + 4.6, s * 1.6, s * 0.3, 14, FUT_WHITE)
+    elif style == "solarpunk":
+        add_prism(bm, layer, (x, y), z, z + 3.0, s, s, 10, SKY_GLASS)
+        add_prism(bm, layer, (x, y), z + 3.0, z + 3.4, s * 1.4, s * 1.4, 10, WHITE)
+        add_blob(bm, layer, (x, y), z + 3.3, z + 6.6, s * 1.25, 8, (0.30, 0.60, 0.20))
+    else:
+        # A round lookout of glass under a flat roof.
+        add_prism(bm, layer, (x, y), z, z + 0.4, s * 1.4, s * 1.4, 12, CONCRETE_PALE)
+        add_prism(bm, layer, (x, y), z + 0.4, z + 3.2, s, s, 12, glow, material)
+        add_prism(bm, layer, (x, y), z + 3.2, z + 3.7, s * 1.45, s * 1.45, 12, WHITE)
+
+
+# --------------------------------------------------------------------------- ways up
+
+
+def cable(way: Way, s: float, sag: float) -> float:
+    t = s / way.length
+    return -4 * sag * t * (1 - t)
+
+
+def shed(bm, layer, frame, rect, z: float, style: str, height: float, lit: bool) -> None:
+    """A station of the cableway or of the funicular, open towards its low x."""
+    paint, roof = CABIN_COLOURS.get(style, WHITE), (0.30, 0.32, 0.36)
+    x0, y0, x1, y1 = rect
+
+    def draw() -> None:
+        wall = {"cyberpunk": (0.18, 0.19, 0.23), "futuristic": FUT_WHITE}.get(style, CONCRETE_PALE)
+        add_box(bm, layer, (x0, y0, x1, y1), z - 0.4, z + 0.3, wall, wall)
+        for y in (y0, y1 - 0.4):
+            add_box(bm, layer, (x0, y, x1, y + 0.4), z + 0.3, z + height, wall, wall)
+        add_box(bm, layer, (x1 - 0.4, y0, x1, y1), z + 0.3, z + height, wall, wall)
+        for w in walls((x0, y0, x1, y1))[:3]:
+            w.quad(bm, layer, 0.15, 0.85, z + height * 0.35, z + height * 0.75, 0.05,
+                   LIT_WINDOW if lit else CURTAIN_GLASS, EMISSIVE if lit else BASE)  # fmt: skip
+        if style == "solarpunk":
+            add_box(bm, layer, (x0 - 1, y0 - 0.6, x1 + 0.6, y1 + 0.6), z + height, z + height + 0.5,
+                    WHITE, (0.30, 0.60, 0.20))  # fmt: skip
+        else:
+            # A roof that sweeps up over the mouth.
+            low, high = z + height, z + height + 2.0
+            top = [(x0 - 1.4, y0 - 0.6, high), (x1 + 0.6, y0 - 0.6, low), (x1 + 0.6, y1 + 0.6, low),
+                   (x0 - 1.4, y1 + 0.6, high)]  # fmt: skip
+            up = [(x, y, h + 0.4) for x, y, h in top]
+            add_face(bm, layer, up, FUT_WHITE if style == "futuristic" else roof)
+            add_face(bm, layer, top[::-1], roof)
+            for i in range(4):
+                j = (i + 1) % 4
+                add_face(bm, layer, (top[i], top[j], up[j], up[i]), paint)
+
+    framed(bm, frame, draw)
+
+
+def way_frame(way: Way, s: float, back: bool) -> Frame:
+    """A frame at a place on a way, its x away from the way's middle."""
+    x, y, _ = way.at(s)
+    frame = Frame({"origin": [0, 0], "heading": 0})
+    frame.ox, frame.oy, frame.heading = x, y, 1
+    k = -1 if back else 1
+    frame.c, frame.s = way.d.x * k, way.d.y * k
+    return frame
+
+
+def cableway(bm, layer, ascent, station, style: str, lit: bool) -> None:
+    a, b = ([v * MM for v in ascent[k]] for k in ("from", "to"))
+    a[2], b[2] = a[2] + CURB, b[2] + CURB
+    way = Way(a, b)
+    sag, size = way.length * 0.045, way.length
+    marks = way.steps(4.0)
+    for w in (-1.35, 1.35):
+        for s, t in zip(marks, marks[1:], strict=False):
+            way.beam(bm, layer, (s, w, cable(way, s, sag)), (t, w, cable(way, t, sag)), 0.17,
+                     (0.12, 0.12, 0.13))  # fmt: skip
+    paint = CABIN_COLOURS[style]
+    for s, w in ((size * 0.3, -1.35), (size * 0.66, 1.35)):
+        hang = cable(way, s, sag)
+        x, y, z = way.at(s, w, hang)
+        add_beam(bm, layer, (x, y, z), (x, y, z - 1.7), 0.16, STEEL)
+        add_box(bm, layer, (x - 0.5, y - 0.12, x + 0.5, y + 0.12), z - 0.1, z + 0.2, STEEL, STEEL)
+        frame = way_frame(way, s, False)
+        frame.ox, frame.oy = x, y
+
+        def cabin(z=z) -> None:
+            add_slab(bm, layer, [(-1.9, -0.9), (-1.4, -1.3), (1.4, -1.3), (1.9, -0.9), (1.9, 0.9),
+                                 (1.4, 1.3), (-1.4, 1.3), (-1.9, 0.9)], z - 4.3, z - 3.3, paint,
+                     paint)  # fmt: skip
+            glass = (LIT_WINDOW, EMISSIVE) if lit else (CURTAIN_GLASS, BASE)
+            add_slab(bm, layer, [(-1.8, -0.85), (-1.35, -1.2), (1.35, -1.2), (1.8, -0.85),
+                                 (1.8, 0.85), (1.35, 1.2), (-1.35, 1.2), (-1.8, 0.85)], z - 3.3,
+                     z - 2.2, *[glass[0]] * 2, glass[1])  # fmt: skip
+            add_box(bm, layer, (-1.95, -1.35, 1.95, 1.35), z - 2.2, z - 1.7, paint, WHITE)
+
+        framed(bm, frame, cabin)
+    # The upper station on the rim, the lower one on its lot under a pylon.
+    steel = NEON_CYAN if style == "cyberpunk" else paint
+    ground = station["base"] * MM + CURB
+    for s, foot in ((0.2, a[2] - 7.0), (size - 0.5, ground)):
+        head = way.at(s)[2]
+        for w in (-2.3, 2.3):
+            x, y, _ = way.at(s, w)
+            add_beam(bm, layer, (x, y, foot), (x, y, head + 0.9), 0.5, STEEL)
+        way.slab(bm, layer, s - 0.4, s + 0.4, -2.8, 2.8, 0.3, 0.9, steel, steel,
+                 EMISSIVE if style == "cyberpunk" else BASE)  # fmt: skip
+        for w in (-1.35, 1.35):
+            x, y, z = way.at(s, w)
+            add_prism(bm, layer, (x, y), z - 0.15, z + 0.2, 0.6, 0.6, 8, STEEL)
+    room = min(station["station"]["radius"] * MM * 0.8, 6.0)
+    shed(bm, layer, way_frame(way, 0.4, True), (0.0, -2.6, 3.6, 2.6), a[2] - 7.0, style, 4.6, lit)
+    shed(bm, layer, way_frame(way, size, False), (-room * 0.5, -room * 0.7, room, room * 0.7),
+         ground, style, 4.8, lit)  # fmt: skip
+
+
+def funicular(bm, layer, ascent, station, style: str, lit: bool) -> None:
+    """A car on rails down a sloping viaduct."""
+    a, b = ([v * MM for v in ascent[k]] for k in ("from", "to"))
+    way = Way((a[0], a[1], a[2] + CURB), (b[0], b[1], b[2] + CURB))
+    size, half = way.length, ascent["width"] * MM / 2
+    paint = CABIN_COLOURS[style]
+    way.slab(bm, layer, -0.5, size, -half, half, -0.9, 0.0, CONCRETE_PALE, CONCRETE)
+    for s in way.steps(1.0):
+        way.slab(bm, layer, s - 0.12, s + 0.12, -0.95, 0.95, 0.0, 0.1, DARK_WOOD, DARK_WOOD)
+    for w in (-0.6, 0.6):
+        way.beam(bm, layer, (0, w, 0.18), (size, w, 0.18), 0.13, STEEL)
+    for w in (-half + 0.1, half - 0.1):
+        handrail(bm, layer, way, w, RAIL_STEEL, 0.9, 2.4)
+    for x, y, z in ascent["piers"]:
+        s = (Vector((x * MM, y * MM)) - way.a.to_2d()).dot(way.d)
+        foot = z * MM - way.at(s)[2]
+        for w in (-half + 0.35, half - 0.35):
+            way.slab(bm, layer, s - 0.4, s + 0.4, w - 0.35, w + 0.35, foot - 0.5, -0.8,
+                     CONCRETE_PALE, CONCRETE)  # fmt: skip
+        way.slab(bm, layer, s - 0.6, s + 0.6, -half - 0.1, half + 0.1, -1.5, -0.85, CONCRETE,
+                 CONCRETE)  # fmt: skip
+    # A stepped car: three level compartments.
+    s0 = size * 0.42
+    for k in range(3):
+        s = s0 + k * 2.0
+        x, y, z = way.at(s + 1.0)
+        frame = way_frame(way, s + 1.0, False)
+
+        def draw(z=z) -> None:
+            up = abs(way.climb) + 0.35
+            add_box(bm, layer, (-1.0, -1.25, 1.0, 1.25), z - 0.1, z + up + 0.9, paint, paint)
+            glass = (LIT_WINDOW, EMISSIVE) if lit else (CURTAIN_GLASS, BASE)
+            add_box(bm, layer, (-0.97, -1.2, 0.97, 1.2), z + up + 0.9, z + up + 2.0,
+                    glass[0], glass[0], glass[1])  # fmt: skip
+            add_box(bm, layer, (-1.0, -1.3, 1.0, 1.3), z + up + 2.0, z + up + 2.3, WHITE, WHITE)
+
+        framed(bm, frame, draw)
+    ground = station["base"] * MM + CURB
+    room = min(station["station"]["radius"] * MM * 0.8, 6.5)
+    shed(bm, layer, way_frame(way, size, False), (-room * 0.4, -room * 0.62, room, room * 0.62),
+         ground, style, b[2] - ground + 4.4, lit)  # fmt: skip
+    for w in (-half - 0.3, half + 0.3):
+        way.slab(bm, layer, -0.8, -0.4, w - 0.2, w + 0.2, -0.2, 4.0, WHITE, WHITE)
+    way.slab(bm, layer, -2.4, 1.2, -half - 0.8, half + 0.8, 4.0, 4.4, paint, WHITE)
+
+
+def glass_lift(bm, layer, ascent, style: str, lit: bool) -> None:
+    """A shaft of glass before the cliff, with a gangway to the top."""
+    a, b = ([v * MM for v in ascent[k]] for k in ("from", "to"))
+    x, y, foot, top = b[0], b[1], b[2] + CURB, a[2] + CURB
+    frame_colour = {"cyberpunk": (0.17, 0.18, 0.22)}.get(style, FUT_WHITE)
+    glow = {"cyberpunk": NEON_PINK, "futuristic": NEON_CYAN}.get(style)
+    way = Way((x, y, top), (a[0], a[1], top))
+    frame = way_frame(way, 0.0, False)
+    head, r = top + 4.2, 1.6
+
+    def draw() -> None:
+        add_box(bm, layer, (-r - 0.8, -r - 0.8, r + 0.8, r + 0.8), foot - 1.0, foot + 3.4,
+                frame_colour, frame_colour)  # fmt: skip
+        add_box(bm, layer, (-r + 0.15, -r + 0.15, r - 0.15, r - 0.15), foot, head, SKY_GLASS, WHITE)
+        rows = max(2, round((head - foot) / 4.0))
+        for k in range(rows + 1):
+            z = foot + (head - foot) * k / rows
+            add_ring(bm, layer, (-r + 0.15, -r + 0.15, r - 0.15, r - 0.15), z - 0.18, z + 0.18, 0.2,
+                     frame_colour, frame_colour)  # fmt: skip
+        for dx in (-r, r):
+            for dy in (-r, r):
+                add_beam(bm, layer, (dx, dy, foot), (dx, dy, head + 0.3), 0.34, frame_colour)
+                if glow:
+                    add_beam(bm, layer, (dx * 1.12, dy * 1.12, foot + 3.4),
+                             (dx * 1.12, dy * 1.12, head), 0.12, glow, EMISSIVE)  # fmt: skip
+        z = foot + (top - foot) * 0.62
+        add_box(
+            bm,
+            layer,
+            (-r + 0.05, -r + 0.05, r - 0.05, r - 0.05),
+            z,
+            z + 2.6,
+            LIT_WINDOW if lit else CABIN_COLOURS[style],
+            WHITE,
+            EMISSIVE if lit else BASE,
+        )
+        add_box(bm, layer, (-r - 0.4, -r - 0.4, r + 0.4, r + 0.4), head, head + 0.6, frame_colour,
+                (0.30, 0.60, 0.20) if style == "solarpunk" else frame_colour)  # fmt: skip
+        add_box(bm, layer, (r - 0.2, -1.2, way.length + 0.8, 1.2), top - 0.4, top + 0.05,
+                frame_colour, frame_colour)  # fmt: skip
+        for dy in (-1.2, 1.2):
+            add_beam(bm, layer, (r, dy, top + 1.1), (way.length + 0.5, dy, top + 1.1), 0.1,
+                     frame_colour)  # fmt: skip
+
+    framed(bm, frame, draw)
+
+
+def hoist(bm, layer, ascent, heading: int, style: str) -> None:
+    """A treadwheel crane on the rim, letting a platform of goods down the cliff."""
+    x, y, z = ascent["from"]
+    top, low = z * MM + CURB, ascent["to"][2] * MM + CURB
+    timber = (WOOD, DARK_WOOD)
+
+    def draw() -> None:
+        for dx in (-1.5, 1.5):
+            add_beam(bm, layer, (dx, 2.4, top), (dx, 0.4, top + 5.4), 0.34, timber[1])
+            add_beam(bm, layer, (dx, 0.4, top - 0.5), (dx, 0.4, top + 5.4), 0.38, timber[1])
+            add_beam(bm, layer, (dx, 0.4, top + 2.6), (dx, -2.6, top + 5.0), 0.28, timber[0])
+            add_beam(bm, layer, (dx, 2.6, top + 5.2), (dx, -3.4, top + 5.2), 0.36, timber[1])
+        for dy, h in ((-3.0, 5.2), (0.4, 5.2), (0.4, 2.6)):
+            add_beam(bm, layer, (-1.7, dy, top + h), (1.7, dy, top + h), 0.3, timber[0])
+        roof = {"asian": TILES["black"], "medieval": (0.45, 0.24, 0.14)}.get(style, timber[0])
+        add_gable(bm, layer, (-1.9, -3.4, 1.9, 2.4), top + 5.4, 1.5, roof, timber[0], 0.4)
+        # The treadwheel.
+        for k in range(12):
+            t, u = 2 * math.pi * k / 12, 2 * math.pi * (k + 1) / 12
+            for dx in (-0.7, 0.7):
+                add_beam(bm, layer, (dx, 1.0 + 1.5 * math.cos(t), top + 1.7 + 1.5 * math.sin(t)),
+                         (dx, 1.0 + 1.5 * math.cos(u), top + 1.7 + 1.5 * math.sin(u)), 0.2,
+                         timber[0])  # fmt: skip
+        z = low + (top - low) * 0.55
+        for dx in (-1.2, 1.2):
+            add_beam(bm, layer, (dx, -3.0, top + 5.1), (dx, -3.0, z), 0.12, ROPE)
+        add_box(bm, layer, (-1.5, -4.0, 1.5, -2.0), z - 0.25, z, timber[1], timber[0])
+        add_box(bm, layer, (-1.1, -3.6, -0.1, -2.6), z, z + 0.9, TANK, WOOD)
+        add_prism(bm, layer, (0.8, -3.0), z, z + 1.0, 0.45, 0.4, 8, TANK)
+
+    framed(bm, Frame({"origin": [x, y], "heading": heading}), draw)
+
+
+# ------------------------------------------------------------ sights of every style
+
+
+def window_grid(bm, layer, wall: Wall, z0: float, floors: int, floor_h: float, seed: int,
+                lit: bool, step: float = 2.4, high: float = 0.55) -> None:  # fmt: skip
+    count = max(1, int(wall.length / step))
+    for f in range(floors):
+        for i in range(count):
+            t, w = (i + 0.5) / count, min(0.55, wall.length / count * 0.3) / wall.length
+            glow = lit and mix32(seed, f * 41 + i) % 3 > 0
+            z = z0 + f * floor_h + floor_h * 0.25
+            glass, material = (LIT_WINDOW, EMISSIVE) if glow else (CURTAIN_GLASS, BASE)
+            wall.quad(bm, layer, t - w, t + w, z, z + floor_h * high, 0.05, glass, material)
+
+
+def sight_observatory(bm, layer, rect, z, h, look) -> None:
+    """White domes for telescopes over a round building."""
+    x0, y0, x1, y1 = rect
+    cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, min(x1 - x0, y1 - y0) * 0.36
+    add_box(bm, layer, (x0, cy - r * 0.6, x1, cy + r * 0.6), z, z + h * 0.24, CONCRETE_PALE, WHITE)
+    for w in walls((x0, cy - r * 0.6, x1, cy + r * 0.6)):
+        window_grid(bm, layer, w, z, 1, h * 0.24, 5, look["lit"])
+    for x, y, q, high in ((cx, cy, r, h * 0.42), (x0 + r * 0.55, cy, r * 0.5, h * 0.36)):
+        add_prism(bm, layer, (x, y), z, z + high, q, q, 16, WHITE)
+        add_prism(bm, layer, (x, y), z + high, z + high + 0.5, q * 1.08, q * 1.08, 16, STEEL)
+        base = z + high + 0.5
+        for k in range(5):
+            a0, a1 = math.pi / 2 * k / 5, math.pi / 2 * (k + 1) / 5
+            add_prism(bm, layer, (x, y), base + q * math.sin(a0), base + q * math.sin(a1),
+                      q * math.cos(a0), q * math.cos(a1) if k < 4 else 0, 16, WHITE,
+                      cap=False)  # fmt: skip
+        # The open slit, towards the front.
+        for k in range(1, 4):
+            a0, a1 = math.pi / 2 * k / 5, math.pi / 2 * (k + 1) / 5
+            p = [(x + dx * q * 0.16, y - q * 1.02 * math.cos(a), base + q * 1.02 * math.sin(a))
+                 for a, dx in ((a0, -1), (a0, 1), (a1, 1), (a1, -1))]  # fmt: skip
+            add_face(bm, layer, p, ARCH_SHADOW)
+        add_beam(bm, layer, (x, y - q * 0.4, base + q * 0.5), (x, y - q * 1.15, base + q * 1.0),
+                 q * 0.2, STEEL)  # fmt: skip
+
+
+def sight_grand_hotel(bm, layer, rect, z, h, look) -> None:
+    """A castle of a hotel: steep green roofs, turrets and hundreds of windows."""
+    x0, y0, x1, y1 = rect
+    wall, trim, roof = (0.80, 0.70, 0.54), (0.92, 0.88, 0.78), (0.22, 0.46, 0.40)
+    w, d = x1 - x0, y1 - y0
+    floors = max(3, int(h * 0.55 / 3.0))
+    top, lit = z + floors * 3.0, look["lit"]
+    wings = [((x0 + w * 0.08, y0 + d * 0.3, x1 - w * 0.08, y1 - d * 0.1), top),
+             ((x0 + w * 0.34, y0 + d * 0.1, x1 - w * 0.34, y1), top + 3.0)]  # fmt: skip
+    for k, (r, high) in enumerate(wings):
+        add_box(bm, layer, r, z, high, wall, wall)
+        add_ring(bm, layer, r, high - 0.4, high, 0.3, trim, trim)
+        for i, side in enumerate(walls(r)):
+            window_grid(bm, layer, side, z, round((high - z) / 3.0), 3.0, k * 9 + i, lit, 2.2)
+        add_mansard(bm, layer, r, high, roof, trim, 3.0)
+        rise = min(r[2] - r[0], r[3] - r[1]) * 0.55
+        add_hip(bm, layer, (r[0] + 1.4, r[1] + 1.4, r[2] - 1.4, r[3] - 1.4), high + 2.6, roof)
+        add_box(bm, layer, (r[0] + 2, r[3] - 2.4, r[0] + 3, r[3] - 1.4), high, high + rise + 3.0,
+                trim, trim)  # fmt: skip
+    q = min(w, d) * 0.12
+    for x, y, high in ((x0 + w * 0.1, y0 + d * 0.32, top + 2),
+                       (x1 - w * 0.1, y0 + d * 0.32, top + 2),
+                       (x0 + w * 0.36, y0 + d * 0.12, top + 6)):  # fmt: skip
+        add_prism(bm, layer, (x, y), z, high, q, q, 10, trim)
+        add_prism(bm, layer, (x, y), high, high + q * 3.2, q * 1.25, 0, 10, roof)
+    front = walls(wings[1][0])[0]
+    front.quad(bm, layer, 0.35, 0.65, z, z + 3.0, 0.08, DOOR)
+    add_box(bm, layer, front.slab(0.25, 0.75, 0.0, 1.6), z + 3.0, z + 3.3, look["accent"],
+            look["accent"])  # fmt: skip
+
+
+def lattice_mast(bm, layer, x: float, y: float, z: float, h: float, r: float, colours) -> None:
+    rows = max(4, round(h / 3.0))
+    corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    for k in range(rows):
+        q0, q1 = r * (1 - 0.85 * k / rows), r * (1 - 0.85 * (k + 1) / rows)
+        z0, z1 = z + h * k / rows, z + h * (k + 1) / rows
+        colour = colours[k % len(colours)]
+        for i, (dx, dy) in enumerate(corners):
+            ex, ey = corners[(i + 1) % 4]
+            add_beam(bm, layer, (x + dx * q0, y + dy * q0, z0), (x + dx * q1, y + dy * q1, z1), 0.2,
+                     colour)  # fmt: skip
+            add_beam(bm, layer, (x + dx * q0, y + dy * q0, z0), (x + ex * q1, y + ey * q1, z1),
+                     0.12, colour)  # fmt: skip
+
+
+def dish(bm, layer, x: float, y: float, z: float, r: float, turn: float, colour) -> None:
+    """A parabolic aerial that looks up and out."""
+    d = Vector((math.cos(turn), math.sin(turn), 0.55)).normalized()
+    side = d.cross(Vector((0, 0, 1))).normalized()
+    up = side.cross(d)
+    centre, n = Vector((x, y, z)), 10
+    ring = [centre + d * r * 0.45 + (side * math.cos(2 * math.pi * k / n)
+            + up * math.sin(2 * math.pi * k / n)) * r for k in range(n)]  # fmt: skip
+    for k in range(n):
+        p, q = ring[k], ring[(k + 1) % n]
+        add_face(bm, layer, (centre, p, q), colour)
+        add_face(bm, layer, (centre, q, p), colour)
+    add_beam(bm, layer, centre, centre + d * r * 0.9, 0.12, STEEL)
+
+
+def sight_relay(bm, layer, rect, z, h, look) -> None:
+    """A bunker bristling with masts and dishes, all red beacons."""
+    x0, y0, x1, y1 = rect
+    w, d, dark = x1 - x0, y1 - y0, (0.17, 0.18, 0.22)
+    body = (x0 + w * 0.12, y0 + d * 0.12, x1 - w * 0.12, y1 - d * 0.12)
+    add_box(bm, layer, body, z, z + 5.0, dark, (0.24, 0.25, 0.30))
+    for k, side in enumerate(walls(body)):
+        side.quad(bm, layer, 0.03, 0.97, z + 3.6, z + 4.0, 0.06, NEON_CYAN if k % 2 else NEON_PINK,
+                  EMISSIVE)  # fmt: skip
+        window_grid(bm, layer, side, z, 1, 3.4, k, True, 3.0, 0.35)
+    r = min(w, d)
+    for x, y, high in (
+        (x0 + w * 0.32, y0 + d * 0.62, h * 1.25),
+        (x0 + w * 0.7, y0 + d * 0.7, h * 0.95),
+    ):
+        lattice_mast(bm, layer, x, y, z + 5.0, high, r * 0.1, (dark, (0.70, 0.10, 0.12)))
+        for t in (0.5, 0.75, 1.0):
+            add_prism(bm, layer, (x, y), z + 5.0 + high * t, z + 5.6 + high * t, 0.4, 0.3, 6,
+                      BEACON, EMISSIVE)  # fmt: skip
+        dish(bm, layer, x, y - r * 0.08, z + 5.0 + high * 0.38, r * 0.1, -1.2, WHITE)
+    for k in range(3):
+        x = x0 + w * (0.26 + 0.24 * k)
+        add_prism(bm, layer, (x, y0 + d * 0.3), z + 5.0, z + 6.4, 0.3, 0.3, 6, STEEL)
+        dish(bm, layer, x, y0 + d * 0.3, z + 6.4, r * 0.13, -1.9 + 0.35 * k, (0.80, 0.82, 0.85))
+
+
+def annulus(bm, layer, centre, r0, r1, z0, z1, n, side, top, material=BASE, tilt=0.0) -> None:
+    """A flat ring, tilted about its x axis."""
+
+    def at(r: float, a: float, z: float):
+        x, y = r * math.cos(a), r * math.sin(a)
+        return (centre[0] + x, centre[1] + y, z + y * tilt)
+
+    for k in range(n):
+        a, b = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        add_face(bm, layer, (at(r0, a, z1), at(r1, a, z1), at(r1, b, z1), at(r0, b, z1)), top,
+                 material)  # fmt: skip
+        add_face(bm, layer, (at(r0, b, z0), at(r1, b, z0), at(r1, a, z0), at(r0, a, z0)), side,
+                 material)  # fmt: skip
+        add_face(bm, layer, (at(r1, a, z0), at(r1, b, z0), at(r1, b, z1), at(r1, a, z1)), side,
+                 material)  # fmt: skip
+        add_face(bm, layer, (at(r0, b, z0), at(r0, a, z0), at(r0, a, z1), at(r0, b, z1)), side,
+                 material)  # fmt: skip
+
+
+def sight_halo(bm, layer, rect, z, h, look) -> None:
+    """Rings of glass that float round a slender mast."""
+    x0, y0, x1, y1 = rect
+    c, r = ((x0 + x1) / 2, (y0 + y1) / 2), min(x1 - x0, y1 - y0) / 2
+    h = h * 1.2
+    add_prism(bm, layer, c, z, z + 1.0, r * 0.7, r * 0.6, 18, FUT_WHITE)
+    add_prism(bm, layer, c, z + 1.0, z + h * 0.5, r * 0.22, r * 0.1, 12, FUT_WHITE)
+    add_prism(bm, layer, c, z + h * 0.5, z + h, r * 0.1, r * 0.02, 12, FUT_WHITE)
+    for t, q, tilt in ((0.42, 1.0, 0.0), (0.66, 0.74, 0.14)):
+        zz = z + h * t
+        annulus(
+            bm, layer, c, r * q * 0.78, r * q, zz, zz + 0.4, 28, FUT_WHITE, FUT_WHITE, tilt=tilt
+        )
+        annulus(bm, layer, c, r * q * 0.8, r * q * 0.98, zz + 0.4, zz + 2.4, 28, SKY_GLASS,
+                SKY_GLASS, tilt=tilt)  # fmt: skip
+        annulus(bm, layer, c, r * q * 0.77, r * q * 1.01, zz + 2.4, zz + 2.8, 28, FUT_WHITE,
+                FUT_WHITE, tilt=tilt)  # fmt: skip
+        annulus(bm, layer, c, r * q * 1.01, r * q * 1.04, zz + 0.1, zz + 0.35, 28, NEON_CYAN,
+                NEON_CYAN, EMISSIVE, tilt)  # fmt: skip
+        for k in range(3):
+            a = 2 * math.pi * k / 3 + t
+            x, y = r * q * 0.8 * math.cos(a), r * q * 0.8 * math.sin(a)
+            add_beam(bm, layer, (c[0], c[1], zz + 1.0), (c[0] + x, c[1] + y, zz + 1.0 + y * tilt),
+                     0.4, FUT_WHITE)  # fmt: skip
+    add_prism(bm, layer, c, z + h, z + h + 0.6, 0.4, 0.4, 8, NEON_CYAN, EMISSIVE)
+
+
+def sight_terraces(bm, layer, rect, z, h, look) -> None:
+    """Round gardens one above the other with water running down, and wind turbines."""
+    x0, y0, x1, y1 = rect
+    c, r = ((x0 + x1) / 2, (y0 + y1) / 2 + (y1 - y0) * 0.06), min(x1 - x0, y1 - y0) / 2
+    levels = 4
+    for k in range(levels):
+        q, zz = r * (0.94 - 0.2 * k), z + 1.9 * k
+        add_prism(bm, layer, c, zz, zz + 1.7, q, q * 0.98, 18, WHITE)
+        add_prism(bm, layer, c, zz + 1.7, zz + 1.9, q * 0.96, q * 0.96, 18, look["grass"])
+        for i in range(round(q * 3.2)):
+            a = 2 * math.pi * i / round(q * 3.2)
+            if abs(math.sin(a) + 1) < 0.12:
+                continue  # the water's way down
+            s = 0.55 + mix32(k * 50 + i, 3) % 60 / 100
+            shrub(bm, layer, c[0] + q * 0.86 * math.cos(a), c[1] + q * 0.86 * math.sin(a),
+                  zz + 1.8, s, leaf(k * 50 + i, 9))  # fmt: skip
+        out, up = c[1] - q - 0.12, c[1] - q * 0.8
+        add_box(bm, layer, (c[0] - 1.1, out, c[0] + 1.1, up), zz, zz + 2.0, FALL_WATER[0],
+                FALL_WATER[1], GLOSS)  # fmt: skip
+    top = z + 1.9 * levels
+    add_prism(bm, layer, c, top, top + 3.2, r * 0.24, r * 0.24, 10, SKY_GLASS)
+    add_prism(bm, layer, c, top + 3.2, top + 3.6, r * 0.32, r * 0.32, 10, WHITE)
+    for side, high in ((-1, h * 1.15), (1, h * 0.9)):
+        x, y = c[0] + side * r * 0.72, c[1] + r * 0.62
+        add_prism(bm, layer, (x, y), z, z + high, 0.36, 0.2, 8, WHITE)
+        hub = z + high
+        for k in range(3):
+            a = math.pi / 2 + 2 * math.pi * k / 3 + side * 0.4
+            tip = (x + high * 0.36 * math.cos(a), y - 0.5, hub + high * 0.36 * math.sin(a))
+            add_beam(bm, layer, (x, y - 0.5, hub), tip, 0.34, WHITE)
+        add_box(bm, layer, (x - 0.4, y - 0.7, x + 0.4, y + 0.9), hub - 0.4, hub + 0.4, WHITE, WHITE)
+
+
+def sight_temple(bm, layer, rect, z, h, look) -> None:
+    """A temple on the crag, on a terrace with a flight of steps up to it."""
+    x0, y0, x1, y1 = rect
+    rise, d = h * 0.2, (y1 - y0) * 0.24
+    add_box(bm, layer, (x0, y0 + d, x1, y1), z, z + rise, TRAVERTINE, (0.80, 0.74, 0.62))
+    xm, w = (x0 + x1) / 2, (x1 - x0) * 0.26
+    n = max(4, round(rise / 0.45))
+    for k in range(n):
+        add_box(bm, layer, (xm - w, y0 + d * k / n, xm + w, y0 + d + 0.01), z + rise * k / n,
+                z + rise * (k + 1) / n, MARBLE, MARBLE)  # fmt: skip
+    m = 0.7
+    temple(bm, layer, (x0 + m, y0 + d + m, x1 - m, y1 - m), z + rise, h * 0.75, look["roof"], "s",
+           look["accent"])  # fmt: skip
+    for x in (x0 + 0.8, x1 - 0.8):
+        fire(bm, layer, (x, y0 + d + 0.9), z + rise, 1.3)
+
+
+def fire(bm, layer, at, z: float, height: float) -> None:
+    add_prism(bm, layer, at, z, z + height * 0.6, 0.22, 0.45, 7, DARK_WOOD)
+    add_prism(bm, layer, at, z + height * 0.6, z + height * 1.25, 0.34, 0.0, 6, FIRE, EMISSIVE)
+
+
+def sight_castle(bm, layer, rect, z, h, look) -> None:
+    """A castle at the edge of the cliff: a keep and four towers in a curtain wall."""
+    x0, y0, x1, y1 = rect
+    stone, m = FIELDSTONE[0], min(x1 - x0, y1 - y0)
+    q = max(1.3, m * 0.12)
+    r = (x0 + q, y0 + q, x1 - q, y1 - q)
+    wall_h, t = h * 0.36, 1.0
+    for x, y, u, v in ((r[0], r[1], r[2], r[1] + t), (r[0], r[3] - t, r[2], r[3]),
+                       (r[0], r[1], r[0] + t, r[3]), (r[2] - t, r[1], r[2], r[3])):  # fmt: skip
+        add_box(bm, layer, (x, y, u, v), z, z + wall_h, stone, stone)
+        battlements(bm, layer, (x, y, u, v), z + wall_h, stone)
+    for k, (x, y) in enumerate(((r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3]))):
+        round_tower(bm, layer, (x, y), z, z + wall_h + (2.5 if k < 2 else 5.0), q, stone,
+                    SPIRE_BLUE, BANNERS[k % 4])  # fmt: skip
+    cx, cy, s = (x0 + x1) / 2, (y0 + y1) / 2 + m * 0.08, m * 0.2
+    keep = (cx - s, cy - s, cx + s, cy + s)
+    add_box(bm, layer, keep, z, z + h * 0.72, stone, stone)
+    battlements(bm, layer, keep, z + h * 0.72, stone)
+    for k, w in enumerate(walls(keep)):
+        window_grid(bm, layer, w, z + h * 0.36, 2, h * 0.16, k, look["lit"], 2.2, 0.4)
+    round_tower(bm, layer, (keep[2], keep[3]), z, z + h * 0.88, s * 0.5, stone, SPIRE_BLUE,
+                BANNERS[1])  # fmt: skip
+    gate = Wall("gate", None, (cx - 1.8, r[1]), (cx + 1.8, r[1]))
+    gate.quad(bm, layer, 0.1, 0.9, z, z + 2.6, 0.06, DOOR)
+    arch(bm, layer, gate, 0.1, 0.9, z + 2.6, DOOR)
+
+
+def sight_monastery(bm, layer, rect, z, h, look) -> None:
+    """Monks' houses round a church, on buttresses; in the mountains of Asia, a pagoda over
+    halls with curved roofs behind a red gate."""
+    x0, y0, x1, y1 = rect
+    w, d, lit = x1 - x0, y1 - y0, look["lit"]
+    if look["style"] == "asian":
+        tiles = TILES["black"]
+        add_box(bm, layer, rect, z, z + 1.0, ROCK_PALE, STONE)
+        for r, high in (
+            ((x0 + 1.4, y0 + d * 0.42, x0 + w * 0.5, y1 - 1.4), h * 0.24),
+            ((x0 + 1.4, y0 + d * 0.12, x0 + w * 0.36, y0 + d * 0.34), h * 0.16),
+        ):
+            add_box(bm, layer, r, z + 1.0, z + 1.0 + high, PLASTER, PLASTER)
+            red_posts(bm, layer, r, z + 1.0, z + 1.0 + high, 2.4)
+            curved_roof(bm, layer, r, z + 1.0 + high, high * 0.8, tiles, 1.0, 0.7)
+        side = min(w, d) * 0.34
+        tiered_pagoda(bm, layer, (x1 - side * 0.95, y1 - side * 0.95), z + 1.0, side, h * 1.05,
+                      tiles, PLASTER, 5)  # fmt: skip
+        torii(bm, layer, x0 + w * 0.62, y0 + 0.8, z + 1.0, True, min(4.0, w * 0.3), 4.2)
+        for x in (x0 + w * 0.45, x0 + w * 0.8):
+            stone_lantern(bm, layer, x, y0 + d * 0.22, z + 1.0, lit)
+        pine(bm, layer, (x1 - 1.6, y0 + d * 0.3), z + 1.0, 4.0, 1.8)
+        return
+    stone, roof = FIELDSTONE[2], (0.52, 0.26, 0.16)
+    church = (x0 + w * 0.3, y0 + d * 0.38, x1, y0 + d * 0.72)
+    cells = (x0, y0 + d * 0.1, x0 + w * 0.3, y1)
+    north = (x0 + w * 0.3, y1 - d * 0.18, x1, y1)
+    for k, (r, high) in enumerate(((church, h * 0.42), (cells, h * 0.34), (north, h * 0.3))):
+        add_box(bm, layer, r, z, z + high, stone, stone)
+        for i, side in enumerate(walls(r)):
+            window_grid(bm, layer, side, z, max(1, int(high / 3.0)), 3.0, k * 5 + i, lit, 2.4, 0.45)
+        add_gable(bm, layer, r, z + high, min(r[2] - r[0], r[3] - r[1]) * 0.6, roof, stone, 0.5)
+    s = min(w, d) * 0.12
+    tower = (x1 - 2 * s, church[1] - 0.6, x1 + 0.0, church[1] - 0.6 + 2 * s)
+    add_box(bm, layer, tower, z, z + h * 0.78, stone, stone)
+    for side in walls(tower):
+        side.quad(bm, layer, 0.3, 0.7, z + h * 0.6, z + h * 0.72, 0.06, ARCH_SHADOW)
+    tip = ((tower[0] + tower[2]) / 2, (tower[1] + tower[3]) / 2)
+    add_prism(bm, layer, tip, z + h * 0.78, z + h * 1.15, s * 1.55, 0.0, 4, SPIRE_BLUE,
+              rotation=math.pi / 4)  # fmt: skip
+    # The cloister's garden before the church.
+    yard = (x0 + w * 0.34, y0 + d * 0.06, x1 - 0.4, y0 + d * 0.34)
+    add_box(bm, layer, yard, z, z + 0.1, look["grass"], look["grass"])
+    add_ring(bm, layer, yard, z, z + 1.0, 0.35, stone, FIELDSTONE[0])
+    for t in (0.25, 0.5, 0.75):
+        cypress(bm, layer, (yard[0] + (yard[2] - yard[0]) * t, (yard[1] + yard[3]) / 2), z, 4.5)
+
+
+def sight_refuge(bm, layer, rect, z, h, look) -> None:
+    """A mountain hut of stone and timber with its cow shed, and the cross of the summit."""
+    x0, y0, x1, y1 = rect
+    w, d = x1 - x0, y1 - y0
+    k = min(1.0, 11.0 / max(w * 0.62, 1.0))
+    hut = (x0 + w * 0.05, y0 + d * 0.3, x0 + w * (0.05 + 0.62 * k), y0 + d * (0.3 + 0.55 * k))
+    add_box(bm, layer, hut, z, z + 2.6, FIELDSTONE[2], FIELDSTONE[2])
+    add_box(bm, layer, hut, z + 2.6, z + 5.4, WOOD, WOOD)
+    for i, side in enumerate(walls(hut)):
+        window_grid(bm, layer, side, z, 2, 2.7, i, look["lit"], 2.2, 0.42)
+        for t in (0.2, 0.5, 0.8):
+            side.quad(bm, layer, t - 0.05, t + 0.05, z + 2.75, z + 3.1, 0.35, CABLE_RED)
+    front = walls(hut)[0]
+    add_box(bm, layer, front.slab(0.0, 1.0, 0.0, 1.2), z + 2.5, z + 2.7, DARK_WOOD, WOOD)
+    front.quad(bm, layer, 0.0, 1.0, z + 3.2, z + 3.4, 1.2, DARK_WOOD)
+    front.quad(bm, layer, 0.42, 0.58, z, z + 2.1, 0.06, DARK_WOOD)
+    add_gable(bm, layer, hut, z + 5.4, min(hut[2] - hut[0], hut[3] - hut[1]) * 0.42,
+              (0.40, 0.20, 0.12), WOOD, 1.2)  # fmt: skip
+    add_box(bm, layer, (hut[0] + 1, hut[3] - 2.2, hut[0] + 1.9, hut[3] - 1.3), z + 5, z + 9.5,
+            FIELDSTONE[1], FIELDSTONE[1])  # fmt: skip
+    barn = (x1 - w * 0.3, y1 - d * 0.32, x1, y1)
+    add_box(bm, layer, barn, z, z + 2.4, DARK_WOOD, DARK_WOOD)
+    add_gable(bm, layer, barn, z + 2.4, 1.6, (0.46, 0.44, 0.40), DARK_WOOD, 0.6)
+    # The cross on its cairn.
+    x, y = x1 - w * 0.14, y0 + d * 0.16
+    boulder(bm, layer, (x, y), z - 0.2, 1.7, 1.5, 77, (ROCK, ROCK_PALE, ROCK_DARK))
+    add_beam(bm, layer, (x, y, z + 1.0), (x, y, z + 8.5), 0.42, DARK_WOOD)
+    add_beam(bm, layer, (x - 1.9, y, z + 6.6), (x + 1.9, y, z + 6.6), 0.38, DARK_WOOD)
+    for t in range(4):
+        zz = z + 0.3 * t
+        add_box(bm, layer, (hut[2] + 0.2, hut[1] + 0.5, hut[2] + 1.1, hut[1] + 3.5), zz, zz + 0.26,
+                TANK if t % 2 else WOOD, WOOD)  # fmt: skip
+
+
+def sight_colossus(bm, layer, rect, z, h, look) -> None:
+    """A giant's face carved in the living rock, half overgrown."""
+    x0, y0, x1, y1 = rect
+    r = min(x1 - x0, y1 - y0) / 2
+    h = min(h, r * 3.0)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2 + r * 0.05
+    seed, sides = int(r * 1000), 14
+    # Rings of a head from its neck to its crown: height, half width, half depth, forward.
+    rows = ((0.0, 0.94, 0.86, 0.0), (0.09, 0.80, 0.72, 0.0), (0.16, 0.62, 0.62, 0.08),
+            (0.24, 0.66, 0.72, 0.10), (0.36, 0.78, 0.78, 0.05), (0.52, 0.82, 0.80, 0.02),
+            (0.66, 0.82, 0.80, 0.0), (0.76, 0.84, 0.82, 0.0), (0.80, 0.92, 0.90, 0.0),
+            (0.88, 0.86, 0.84, 0.0), (0.95, 0.58, 0.58, 0.0), (1.0, 0.24, 0.24, 0.0))  # fmt: skip
+    rings = []
+    for t, wide, deep, ahead in rows:
+        ring = []
+        for i in range(sides):
+            a = 2 * math.pi * (i + 0.5) / sides
+            c, s = math.cos(a), math.sin(a)
+            # Flatter in front, where the face is.
+            flat = 0.86 if s < -0.6 else 1.0
+            ring.append((cx + r * wide * c, cy + r * (deep * s * flat - ahead), z + h * t))
+        rings.append(ring)
+    tones = (STONE, ROCK_PALE, ROCK)
+    for k, (low, high) in enumerate(zip(rings, rings[1:], strict=False)):
+        for i in range(sides):
+            j = (i + 1) % sides
+            n = mix32(seed, k * 31 + i)
+            colour = MOSS if n % 9 == 0 or (k > 8 and n % 2) else tones[(n // 9) % 3]
+            add_face(bm, layer, (low[i], low[j], high[j], high[i]), colour)
+    add_face(bm, layer, rings[-1], MOSS)
+
+    def y_front(t: float) -> float:
+        for (t0, _, d0, a0), (t1, _, d1, a1) in zip(rows, rows[1:], strict=False):
+            if t <= t1:
+                u = (t - t0) / (t1 - t0)
+                return cy - r * ((d0 + (d1 - d0) * u) * 0.84 + a0 + (a1 - a0) * u)
+        return cy
+
+    def bump(x, half, t0, t1, out, colour, back=0.35) -> None:
+        y = min(y_front(t0), y_front(t1))
+        add_box(bm, layer, (cx + r * (x - half), y - r * out, cx + r * (x + half), y + r * back),
+                z + h * t0, z + h * t1, colour, colour)  # fmt: skip
+
+    bump(0.0, 0.52, 0.63, 0.69, 0.10, ROCK_PALE)
+    nose = y_front(0.5)
+    tip = (cx, nose - r * 0.34, z + h * 0.44)
+    low = [(cx - r * 0.17, nose + 0.1, z + h * 0.42), (cx + r * 0.17, nose + 0.1, z + h * 0.42)]
+    top = (cx, nose - r * 0.06, z + h * 0.65)
+    add_face(bm, layer, (low[0], tip, top), STONE)
+    add_face(bm, layer, (tip, low[1], top), ROCK_PALE)
+    add_face(bm, layer, (low[0], low[1], tip), ROCK_DARK)
+    for side in (-1, 1):
+        bump(side * 0.32, 0.15, 0.555, 0.61, 0.03, ARCH_SHADOW)
+        bump(side * 0.32, 0.17, 0.535, 0.56, 0.08, ROCK_PALE)
+        x = cx + side * r * 0.84
+        add_box(bm, layer, (x - r * 0.1, cy - r * 0.18, x + r * 0.1, cy + r * 0.2), z + h * 0.40,
+                z + h * 0.66, ROCK_PALE, ROCK_PALE)  # fmt: skip
+    bump(0.0, 0.30, 0.335, 0.365, 0.07, ROCK_PALE)
+    bump(0.0, 0.32, 0.318, 0.335, 0.02, ARCH_SHADOW)
+    bump(0.0, 0.25, 0.285, 0.318, 0.08, ROCK_PALE)
+    for k in range(9):
+        a = 2 * math.pi * k / 9 + 0.3
+        drop = h * (0.1 + mix32(seed, 500 + k) % 30 / 100)
+        x, y = cx + r * 0.9 * math.cos(a), cy + r * 0.88 * math.sin(a)
+        if math.sin(a) < -0.75:
+            drop *= 0.4
+        add_box(bm, layer, (x - 0.35, y - 0.3, x + 0.35, y + 0.3), z + h * 0.84 - drop,
+                z + h * 0.88, IVY, MOSS)  # fmt: skip
+    for k in range(6):
+        n = mix32(seed, 700 + k)
+        shrub(bm, layer, cx + r * 0.5 * math.cos(k), cy + r * 0.5 * math.sin(k), z + h * 0.93,
+              1.0 + n % 60 / 100, (MOSS, IVY)[k % 2])  # fmt: skip
+
+
+# ----------------------------------------------------------------- on the cliff's rim
+
+
+def rim_skywalk(bm, layer, z: float, width: float, reach: float, look) -> None:
+    """A horseshoe of glass out over the drop."""
+    r1, n = width * 0.42, 14
+    r0 = r1 - 2.6
+    straight = reach - r1
+    line = [(r1, 1.6), (r1, -straight)]
+    line += [(r1 * math.cos(math.pi * k / n), -straight - r1 * math.sin(math.pi * k / n))
+             for k in range(1, n)]  # fmt: skip
+    line += [(-r1, -straight), (-r1, 1.6)]
+    inner = [(x * r0 / r1, y if y > -straight else -straight + (y + straight) * r0 / r1)
+             for x, y in line]  # fmt: skip
+    for k in range(len(line) - 1):
+        a, b, c, d = line[k], line[k + 1], inner[k + 1], inner[k]
+        for h0, h1, colour in ((-0.1, 0.1, SKY_GLASS),):
+            add_face(bm, layer, [(*p, z + h1) for p in (d, c, b, a)][::1], colour)
+            add_face(bm, layer, [(*p, z + h0) for p in (a, b, c, d)], colour)
+        for p, q in ((a, b), (d, c)):
+            add_beam(bm, layer, (*p, z - 0.25), (*q, z - 0.25), 0.55, WHITE)
+            add_beam(bm, layer, (*p, z + 1.25), (*q, z + 1.25), 0.12, WHITE)
+            add_beam(bm, layer, (*p, z), (*p, z + 1.25), 0.1, WHITE)
+        if k % 2 == 0:
+            add_beam(bm, layer, (*a, z + 0.12), (*d, z + 0.12), 0.12, WHITE)
+    for x in (-r1, r1):
+        add_beam(bm, layer, (x, -straight - r1 * 0.3, z - 0.4), (x * 0.9, 0.4, z - 5.0), 0.5, WHITE)
+
+
+def rim_neon_sign(bm, layer, z: float, width: float, reach: float, look) -> None:
+    """A great sign on a scaffold: four glyphs of neon in a glowing frame."""
+    half, low, high = width / 2 - 0.4, z + 2.4, z + 10.4
+    dark = (0.14, 0.15, 0.19)
+    for k in range(6):
+        x = -half + 2 * half * k / 5
+        add_beam(bm, layer, (x, 0.9, z - 0.5), (x, 0.9, high), 0.3, dark)
+        add_beam(bm, layer, (x, 3.4, z), (x, 0.9, high - 2.0), 0.2, dark)
+    add_box(bm, layer, (-half, 0.5, half, 0.8), low, high, dark, dark)
+    for a, b in (((-half, low), (half, low)), ((-half, high), (half, high)),
+                 ((-half, low), (-half, high)), ((half, low), (half, high))):  # fmt: skip
+        add_beam(bm, layer, (a[0], 0.4, a[1]), (b[0], 0.4, b[1]), 0.26, NEON_CYAN, EMISSIVE)
+    size = (2 * half - 1.6) / 4
+    for g in range(4):
+        x0 = -half + 0.8 + g * size
+        colour = (NEON_PINK, NEON_AMBER)[mix32(look["seed"], g) % 2]
+        spots = [(x0 + size * (0.16 + 0.34 * i), low + 0.9 + (high - low - 1.8) * j / 3)
+                 for j in range(4) for i in range(3)]  # fmt: skip
+        strokes = [(0, 2), (9, 11), (1, 10), (3, 5), (6, 8), (0, 9), (2, 11), (4, 6), (4, 8),
+                   (7, 9), (1, 3), (7, 11)]  # fmt: skip
+        for k, (i, j) in enumerate(strokes):
+            if k in (g, g + 4) or mix32(look["seed"], g * 40 + k) % 2:
+                a, b = spots[i], spots[j]
+                add_beam(bm, layer, (a[0], 0.34, a[1]), (b[0], 0.34, b[1]), 0.32, colour, EMISSIVE)
+
+
+def rim_cliff_temple(bm, layer, z: float, width: float, reach: float, look) -> None:
+    """Pavilions hung before the cliff on beams, at two heights, joined by galleries."""
+    tiles, out = TILES["teal"], reach - 0.6
+    for x, w, drop, high, floors in ((-width * 0.33, 4.6, 2.6, 2.6, 1), (0.0, 6.0, 0.0, 2.8, 2),
+                                     (width * 0.33, 4.6, 1.3, 2.6, 1)):  # fmt: skip
+        base = z - drop
+        deck = (x - w / 2 - 0.7, -out, x + w / 2 + 0.7, 0.8)
+        add_box(bm, layer, deck, base - 0.35, base, DARK_WOOD, WOOD)
+        railing(bm, layer, (deck[0], deck[1], deck[2], 0.2), base)
+        for dx in (-w / 2, 0.0, w / 2):
+            add_beam(bm, layer, (x + dx, -out + 0.4, base - 0.3), (x + dx, 0.3, base - 4.2), 0.3,
+                     LACQUER)  # fmt: skip
+        r = (x - w / 2, -out + 0.9, x + w / 2, 0.4)
+        for f in range(floors):
+            zz = base + f * (high + 0.9)
+            s = 0.5 * f
+            q = (r[0] + s, r[1] + s, r[2] - s, r[3])
+            add_box(bm, layer, q, zz, zz + high, PLASTER, PLASTER)
+            red_posts(bm, layer, q, zz, zz + high, 2.0)
+            walls(q)[0].quad(bm, layer, 0.36, 0.64, zz, zz + high * 0.75, 0.05,
+                             LIT_WINDOW if look["lit"] else DARK_WOOD,
+                             EMISSIVE if look["lit"] else BASE)  # fmt: skip
+            if f == floors - 1:
+                curved_roof(bm, layer, q, zz + high, 1.9, tiles, 1.0, 0.7)
+            else:
+                skirt(bm, layer, q, zz + high + 0.5, 1.1, tiles, 0.4)
+        for dx in (-w / 2, w / 2):
+            hanging_lantern(bm, layer, x + dx, -out + 0.5, base + high - 0.1, look["lit"])
+    for a, b in ((-width * 0.33 + 2.6, -3.4), (3.4, width * 0.33 - 2.6)):
+        lo, hi = (z - 2.6, z) if a < 0 else (z, z - 1.3)
+        add_beam(bm, layer, (a, -1.4, lo - 0.1), (b, -1.4, hi - 0.1), 0.9, WOOD)
+
+
+# --------------------------------------------------------------- nature and small things
+
+
+def waterfall(bm, layer, fall, cliffs: Cliffs, ground: Ground) -> None:
+    """Water over the rim and down the rock into a pool."""
+    x, y, z = (v * MM for v in fall["at"])
+    px, py, r = (v * MM for v in fall["pool"])
+    a = math.radians(fall["heading"])
+    d = (math.cos(a), math.sin(a))
+    n = (-d[1], d[0])
+    low, top = ground.under(px, py) + CURB + 0.35, z + CURB + 0.1
+    half, strands = fall["width"] * MM / 2, 6
+    far = math.dist((x, y), (px, py)) - 0.4
+    rows = max(6, round((top - low) / 1.5))
+    lines = []
+    for i in range(strands + 1):
+        w = half * (2 * i / strands - 1)
+        # From a spring on the top.
+        line = [(x - d[0] * 2.4 + n[0] * w * 0.5, y - d[1] * 2.4 + n[1] * w * 0.5, top)]
+        out = 0.35
+        for k in range(rows + 1):
+            zz = top + (low - top) * k / rows
+            here = max(cliffs.out(x + n[0] * u, y + n[1] * u, zz, d) for u in (w - 0.7, w, w + 0.7))
+            spread = 1.0 + 0.45 * k / rows
+            out = min(max(out + 0.03, here + 0.3), far)
+            jag = (mix32(seed_of(*fall["at"][:2]), k * 11 + i) % 100) / 400
+            line.append((x + d[0] * (out + jag) + n[0] * w * spread,
+                         y + d[1] * (out + jag) + n[1] * w * spread, zz))  # fmt: skip
+        lines.append(line)
+    for i, (left, right) in enumerate(zip(lines, lines[1:], strict=False)):
+        for k in range(len(left) - 1):
+            colour = FALL_WATER[mix32(i, k // 3) % 3]
+            face = (left[k], left[k + 1], right[k + 1], right[k])
+            add_face(bm, layer, face, colour)
+    seed = seed_of(*fall["at"][:2])
+    add_prism(bm, layer, (px, py), low - 1.2, low, r, r, 16, WATER, GLOSS)
+    for k in range(13):
+        t = 2 * math.pi * k / 13
+        m = mix32(seed, k)
+        boulder(bm, layer, (px + r * 1.02 * math.cos(t), py + r * 1.02 * math.sin(t)), low - 0.8,
+                0.75 + m % 40 / 100, 1.2 + m % 50 / 100, m % 9973,
+                (ROCK, ROCK_PALE, ROCK_MOSS))  # fmt: skip
+    foot = lines[strands // 2][-1]
+    for k in range(6):
+        w = half * 1.5 * (k / 2.5 - 1)
+        add_blob(bm, layer, (foot[0] + n[0] * w + d[0] * 0.4, foot[1] + n[1] * w + d[1] * 0.4),
+                 low - 0.1, low + 0.7 + mix32(seed, 50 + k) % 60 / 100, 0.75, 6, FOAM)  # fmt: skip
+
+
+def cave_mouth(bm, layer, mouth, ground: Ground, style: str, lit: bool) -> None:
+    """A dark hole between boulders, glowing at night, or a mine's timbered entrance with a
+    cart on its rails."""
+    x, y = (v * MM for v in mouth["at"])
+    a = math.radians(mouth["heading"])
+    front = (x + 3.4 * math.cos(a), y + 3.4 * math.sin(a))
+    z = ground.under(*front) + CURB + 0.05
+    seed, mine = seed_of(*mouth["at"]), mouth["kind"] == "mine"
+
+    def draw() -> None:
+        # Its x runs along the wall and its -y out of it.
+        half, high = (1.7, 3.3) if mine else (2.3, 4.6)
+        glow = lit or mine
+        inside_colour = (0.95, 0.45, 0.14) if glow else (0.05, 0.05, 0.06)
+        n = 8
+        ring = [(half, 0.0)] + [(half * math.cos(math.pi * k / n),
+                                 high * 0.45 + high * 0.55 * math.sin(math.pi * k / n))
+                                for k in range(n + 1)] + [(-half, 0.0)]  # fmt: skip
+        back, face = -1.0, -2.7
+        add_face(bm, layer, [(u, back - 0.05, z + h) for u, h in ring[::-1]],
+                 tuple(c * 0.35 for c in inside_colour) if glow else inside_colour,
+                 EMISSIVE if glow else BASE)  # fmt: skip
+        for (u, h), (v, k) in zip(ring, ring[1:], strict=False):
+            add_face(bm, layer, ((u, face, z + h), (v, face, z + k), (v, back, z + k),
+                                 (u, back, z + h)), ROCK_DARK)  # fmt: skip
+        # Rock heaped round it.
+        for k in range(15):
+            t = math.pi * k / 14
+            m = mix32(seed, k)
+            r = 1.15 + m % 60 / 100
+            u, h = (half + 0.8) * math.cos(t), (high + 0.5) * math.sin(t)
+            boulder(bm, layer, (u, -1.55), z + max(h - r * 0.8, -0.4), r, r * 1.7, m % 9973,
+                    (ROCK, ROCK_DARK, ROCK_MOSS if k % 3 == 0 else ROCK))  # fmt: skip
+        if mine:
+            for dy in (-2.9, -4.1):
+                for u in (-half, half):
+                    add_beam(bm, layer, (u, dy, z), (u, dy, z + 3.4), 0.38, DARK_WOOD)
+                add_beam(bm, layer, (-half - 0.5, dy, z + 3.5), (half + 0.5, dy, z + 3.5), 0.42,
+                         DARK_WOOD)  # fmt: skip
+            for u in (-0.55, 0.55):
+                add_beam(bm, layer, (u, -1.0, z + 0.12), (u, -6.2, z + 0.12), 0.12, STEEL)
+            for k in range(7):
+                yy = -1.5 - k * 0.75
+                add_box(bm, layer, (-0.85, yy - 0.12, 0.85, yy + 0.12), z, z + 0.07, WOOD, WOOD)
+            add_box(bm, layer, (-0.65, -5.6, 0.65, -4.3), z + 0.4, z + 1.3, STEEL, DARK_WOOD)
+            for k in range(4):
+                boulder(bm, layer, (-0.3 + 0.6 * (k % 2), -5.3 + 0.6 * (k // 2)), z + 1.1, 0.35,
+                        0.55, k, ((0.85, 0.62, 0.15), ROCK, ROCK_DARK))  # fmt: skip
+            add_box(bm, layer, (half + 0.1, -4.3, half + 0.4, -4.0), z + 2.3, z + 2.8, LIT_WINDOW,
+                    LIT_WINDOW, EMISSIVE)  # fmt: skip
+        else:
+            for k in range(5):
+                u = -1.4 + 0.7 * k
+                drop = 0.5 + mix32(seed, 60 + k) % 80 / 100
+                roof = z + high * 0.45 + high * 0.5 * math.sqrt(max(0.0, 1 - (u / half) ** 2))
+                add_prism(bm, layer, (u, -2.4), roof - drop, roof, 0.03, 0.22, 5, ROCK_PALE)
+
+    framed(bm, Frame({"origin": [round(x * 1000), round(y * 1000)],
+                      "heading": (mouth["heading"] + 90) % 360}), draw)  # fmt: skip
+
+
+def rock_arch(bm, layer, arch_mm, ground: Ground, snow) -> None:
+    """A natural arch: a bow of rough rock, thick at its feet."""
+    x, y, heading, half, high = arch_mm
+    x, y, half, high = x * MM, y * MM, half * MM, high * MM
+    a = math.radians(heading)
+    c, s = math.cos(a), math.sin(a)
+    seed, n, sides = seed_of(*arch_mm[:2]), 14, 7
+    feet = [ground.under(x + side * half * c, y + side * half * s) for side in (1, -1)]
+    rings = []
+    for k in range(n + 1):
+        t = math.pi * k / n
+        u, h = half * math.cos(t), high * math.sin(t) ** 0.8
+        z = feet[0] + (feet[1] - feet[0]) * k / n + CURB
+        wide = 1.75 - 0.65 * math.sin(t) + (mix32(seed, k) % 100) / 220
+        tx, tz = -half * math.sin(t), high * math.cos(t)
+        size = math.hypot(tx, tz) or 1.0
+        nx, nz = tz / size, -tx / size  # across the bow, in its plane
+        ring = []
+        for i in range(sides):
+            b = 2 * math.pi * i / sides
+            q = wide * (0.82 + (mix32(seed, k * 19 + i + 100) % 100) / 280)
+            along, side = u + nx * q * math.cos(b), q * 0.85 * math.sin(b)
+            up = max(h + nz * q * math.cos(b), -0.8) if 0 < k < n else -0.8
+            ring.append((x + along * c - side * s, y + along * s + side * c, z + up))
+        rings.append(ring)
+    strata = (ROCK, ROCK_PALE, ROCK, ROCK_DARK)
+    for k, (low, top) in enumerate(zip(rings, rings[1:], strict=False)):
+        for i in range(sides):
+            j = (i + 1) % sides
+            for m, tri in enumerate(((low[i], low[j], top[j]), (low[i], top[j], top[i]))):
+                p, q, r = (Vector(v) for v in tri)
+                up = (q - p).cross(r - p)
+                middle = (p + q + r) / 3
+                centre = sum((Vector(v) for v in low + top), Vector()) / (2 * sides)
+                if up.dot(middle - centre) < 0:
+                    tri, up = tri[::-1], -up
+                if up.length < 1e-6:
+                    continue
+                flat = up.normalized().z > 0.55
+                colour = strata[int(middle.z / 1.7 + mix32(seed, k + i + m) % 2) % 4]
+                if flat:
+                    colour = SNOW if snow is not None else ROCK_MOSS
+                add_face(bm, layer, tri, colour)
+
+
+def cliff_ladder(bm, layer, ferrata, cliffs: Cliffs, ground: Ground) -> None:
+    """A climbing route: a steel rope and rungs up the rock, with a small flag on top."""
+    x, y, z = (v * MM for v in ferrata["at"])
+    a = math.radians(ferrata["heading"])
+    d, top = (math.cos(a), math.sin(a)), z + CURB
+    n, spots = (-d[1], d[0]), []
+    low = ground.at(x, y) + 1.0
+    rows = max(4, round((top - low) / 0.75))
+    for k in range(rows + 1):
+        zz = low + (top - low) * k / rows
+        w = 1.1 * math.sin(k * 0.33)
+        out = max(cliffs.out(x + n[0] * (w + e), y + n[1] * (w + e), zz, d) for e in (-0.5, 0, 0.5))
+        spots.append((x + n[0] * w + d[0] * (out + 0.18), y + n[1] * w + d[1] * (out + 0.18), zz))
+    for k, p in enumerate(spots):
+        e = 0.5
+        add_beam(
+            bm,
+            layer,
+            (p[0] - n[0] * e, p[1] - n[1] * e, p[2]),
+            (p[0] + n[0] * e, p[1] + n[1] * e, p[2]),
+            0.13,
+            CABLE_RED if k % 4 == 0 else WHITE,
+        )
+    for p, q in zip(spots, spots[1:], strict=False):
+        add_beam(bm, layer, (p[0] + n[0] * 0.75, p[1] + n[1] * 0.75, p[2]),
+                 (q[0] + n[0] * 0.75, q[1] + n[1] * 0.75, q[2]), 0.1, STEEL)  # fmt: skip
+    fx, fy = x - d[0] * 0.8, y - d[1] * 0.8
+    add_beam(bm, layer, (fx, fy, top), (fx, fy, top + 3.0), 0.1, STEEL)
+    flag = ((fx, fy, top + 3.0), (fx + n[0] * 1.5, fy + n[1] * 1.5, top + 2.6), (fx, fy, top + 2.1))
+    add_face(bm, layer, flag, CABLE_RED)
+    add_face(bm, layer, flag[::-1], CABLE_RED)
+
+
+def cliff_stair(bm, layer, flight, style: str, lit: bool) -> None:
+    """Steps along the foot of a cliff, up to the next ledge."""
+    a, b = ([v * MM for v in p] for p in flight)
+    way = Way((a[0], a[1], a[2] + CURB), (b[0], b[1], b[2] + CURB))
+    old = style not in MODERN_STYLES
+    rail = {"asian": LACQUER, "countryside": DARK_WOOD, "medieval": DARK_WOOD, "rome": MARBLE,
+            "ruins": STONE, "cyberpunk": NEON_CYAN}.get(style, WHITE)  # fmt: skip
+    tread = {"rome": MARBLE, "countryside": WOOD, "cyberpunk": (0.30, 0.31, 0.36)}.get(
+        style, ROCK_PALE if old else CONCRETE_PALE)  # fmt: skip
+    n = max(4, round((b[2] - a[2]) / 0.42))
+    flat = Way((a[0], a[1], a[2] + CURB), (b[0], b[1], a[2] + CURB))
+    rise = (b[2] - a[2]) / n
+    solid = style in ("rome", "medieval", "ruins", "asian")
+    for k in range(n):
+        s0, s1 = way.length * k / n, way.length * (k + 1) / n + 0.05
+        if style == "ruins" and k % 9 == 7:
+            continue
+        low = -0.4 if solid else rise * k - 0.15
+        flat.slab(bm, layer, s0, s1, -0.65, 0.65, low, rise * (k + 1),
+                  FIELDSTONE[1] if solid else tread, tread)  # fmt: skip
+    glow = style == "cyberpunk"
+    for w in (-0.65, 0.65):
+        way.beam(
+            bm, layer, (0, w, 1.1), (way.length, w, 1.1), 0.11, rail, EMISSIVE if glow else BASE
+        )
+        for s in way.steps(2.0):
+            way.beam(bm, layer, (s, w, 0.0), (s, w, 1.1), 0.09, STEEL if glow else rail)
+        if not solid:
+            way.beam(
+                bm, layer, (0, w, -0.2), (way.length, w, -0.2), 0.26, rail if not glow else STEEL
+            )
+    if style == "asian":
+        # A tunnel of red gates over the steps.
+        for s in way.steps(2.3):
+            for w in (-0.95, 0.95):
+                way.beam(bm, layer, (s, w, -0.6), (s, w, 3.0), 0.26, LACQUER)
+            way.beam(bm, layer, (s, -1.3, 2.5), (s, 1.3, 2.5), 0.2, LACQUER)
+            way.beam(bm, layer, (s, -1.55, 3.15), (s, 1.55, 3.15), 0.32, (0.14, 0.12, 0.12))
+    elif lit and old:
+        for s in way.steps(5.0):
+            x, y, z = way.at(s, -0.65, 1.1)
+            add_prism(bm, layer, (x, y), z, z + 0.45, 0.16, 0.1, 6, FIRE, EMISSIVE)
+
+
+def lookouts(bm, layer, m, style: str, lit: bool) -> None:
+    """A railing along the top's edge, with telescopes, or fires in the old towns."""
+    z = (m["base"] + m["height"]) * MM + CURB
+    colour = {
+        "asian": LACQUER,
+        "countryside": DARK_WOOD,
+        "medieval": FIELDSTONE[2],
+        "rome": MARBLE,
+        "ruins": STONE,
+        "cyberpunk": NEON_PINK,
+        "contemporary": WHITE,
+    }.get(style, FUT_WHITE)
+    a = math.radians(m["heading"])
+    out = (math.sin(a), -math.cos(a))
+    for p, q in m["features"]["railings"]:
+        way = Way((p[0] * MM, p[1] * MM, z), (q[0] * MM, q[1] * MM, z))
+        if style in ("rome", "medieval", "ruins"):
+            for k, (s, t) in enumerate(zip(way.steps(1.5), way.steps(1.5)[1:], strict=False)):
+                if style == "ruins" and mix32(k, 17) % 3 == 0:
+                    continue
+                way.slab(bm, layer, s, t, -0.2, 0.2, 0.0, 0.9 if k % 2 or style == "rome" else 1.5,
+                         colour, colour)  # fmt: skip
+            continue
+        handrail(bm, layer, way, 0.0, STEEL if style == "cyberpunk" else colour, 1.15, 1.8)
+        if style == "cyberpunk":
+            way.beam(bm, layer, (0, 0, 1.2), (way.length, 0, 1.2), 0.13, colour, EMISSIVE)
+    for x, y in m["features"]["telescopes"]:
+        x, y = x * MM, y * MM
+        if style in MODERN_STYLES:
+            add_prism(bm, layer, (x, y), z, z + 1.2, 0.14, 0.12, 6, STEEL)
+            add_beam(bm, layer, (x - out[0] * 0.5, y - out[1] * 0.5, z + 1.3),
+                     (x + out[0] * 0.7, y + out[1] * 0.7, z + 1.5), 0.42, CABLE_RED)  # fmt: skip
+        elif style == "asian":
+            stone_lantern(bm, layer, x, y, z, lit)
+        elif lit or style in ("rome", "medieval"):
+            fire(bm, layer, (x, y), z, 1.3)
+
+
+def camp(bm, layer, m, style: str) -> None:
+    """Tents round a fire on the top."""
+    tents = m["features"]["tents"]
+    z = (m["base"] + m["height"]) * MM + GRASS
+    for k, (x, y, heading) in enumerate(tents):
+        old = style in ("medieval", "rome", "asian")
+        paint = (CANVAS if old else TENTS)[k % (3 if old else 4)]
+
+        def draw(paint=paint, old=old) -> None:
+            if old:
+                add_prism(bm, layer, (0, 0), z, z + 1.7, 1.7, 1.7, 10, CANVAS[0])
+                add_prism(bm, layer, (0, 0), z + 1.7, z + 3.6, 2.0, 0.0, 10, paint)
+                add_box(bm, layer, (-0.45, -1.78, 0.45, -1.55), z, z + 1.5, DARK_WOOD, DARK_WOOD)
+                return
+            # A ridge tent with an open end.
+            r, h, d = 1.35, 1.75, 1.7
+            add_face(bm, layer, ((r, -d, z), (r, d, z), (0, d, z + h), (0, -d, z + h)), paint)
+            add_face(bm, layer, ((-r, d, z), (-r, -d, z), (0, -d, z + h), (0, d, z + h)), paint)
+            for y0, turn in ((-d, 1), (d, -1)):
+                add_face(bm, layer, ((-r, y0, z), (r, y0, z), (0, y0, z + h))[::turn], CANVAS[0])
+            add_face(bm, layer, ((-0.5, -d - 0.03, z), (0.5, -d - 0.03, z),
+                                 (0, -d - 0.03, z + 1.2)),
+                     (0.12, 0.10, 0.10))  # fmt: skip
+
+        framed(bm, Frame({"origin": [x, y], "heading": heading}), draw)
+    if len(tents) > 1:
+        # Between the first two.
+        x, y = ((tents[0][i] + tents[1][i]) / 2 * MM for i in (0, 1))
+        for k in range(7):
+            t = 2 * math.pi * k / 7
+            add_prism(bm, layer, (x + 0.6 * math.cos(t), y + 0.6 * math.sin(t)), z, z + 0.25, 0.2,
+                      0.15, 5, ROCK_DARK)  # fmt: skip
+        add_prism(bm, layer, (x, y), z, z + 0.95, 0.36, 0.0, 6, FIRE, EMISSIVE)
+
+
+SIGHTS = {"observatory": sight_observatory, "grand_hotel": sight_grand_hotel, "relay": sight_relay,
+          "halo": sight_halo, "terraces": sight_terraces, "temple": sight_temple,
+          "castle": sight_castle, "monastery": sight_monastery, "refuge": sight_refuge,
+          "colossus": sight_colossus}  # fmt: skip
+RIMS = {"skywalk": rim_skywalk, "neon_sign": rim_neon_sign, "cliff_temple": rim_cliff_temple}
+
+
+def build_sights(plan, materials, collection, cliffs: Cliffs, ground: Ground) -> None:
+    """Everything that stands on the mountain or hangs from it."""
+    m, f = plan["massif"], plan["massif"]["features"]
+    style, lit = plan["traits"]["style"], plan["lighting"]["lamps_on"]
+    palette, grass = plan["traits"]["palette"], GRASS_BY_SEASON[plan["traits"]["season"]]
+    snow = None if f["snow"] is None else f["snow"] * MM + CURB
+    look = {"style": style, "lit": lit, "roof": oklch(palette["roof"]), "grass": grass,
+            "accent": oklch(palette["accents"][0]), "seed": seed_of(*m["origin"])}  # fmt: skip
+    lots = {lot["use"]: lot for b in plan["blocks"] for lot in b["lots"]
+            if lot["use"] in ("sight", "stack", "station")}  # fmt: skip
+    bm, layer = new_bmesh()
+    if "sight" in lots:
+        lot = lots["sight"]
+        what = lot["sight"]
+        framed(bm, Frame(what["frame"]), SIGHTS[what["kind"]], bm, layer, rect_m(what["rect"]),
+               lot["base"] * MM + GRASS, what["height"] * MM, look)  # fmt: skip
+    if f["rim"]:
+        x, y, z = f["rim"]["at"]
+        framed(bm, Frame({"origin": [x, y], "heading": f["rim"]["heading"]}),
+               RIMS[f["rim"]["kind"]], bm, layer, z * MM + CURB, f["rim"]["width"] * MM,
+               f["rim"]["reach"] * MM, look)  # fmt: skip
+    if f["bridge"]:
+        pinnacle(bm, layer, lots["stack"], style, grass, snow, lit)
+        mountain_bridge(bm, layer, f["bridge"], style, lit)
+    ascent = f["ascent"]
+    if ascent and ascent["kind"] == "cableway":
+        cableway(bm, layer, ascent, lots["station"], style, lit)
+    elif ascent and ascent["kind"] == "funicular":
+        funicular(bm, layer, ascent, lots["station"], style, lit)
+    elif ascent and ascent["kind"] == "lift":
+        glass_lift(bm, layer, ascent, style, lit)
+    elif ascent:
+        hoist(bm, layer, ascent, m["heading"], style)
+    if f["fall"]:
+        waterfall(bm, layer, f["fall"], cliffs, ground)
+    for mouth in f["mouths"]:
+        cave_mouth(bm, layer, mouth, ground, style, lit)
+    if f["arch"]:
+        rock_arch(bm, layer, f["arch"], ground, snow)
+    if f["ferrata"]:
+        cliff_ladder(bm, layer, f["ferrata"], cliffs, ground)
+    for flight in f["stairs"]:
+        cliff_stair(bm, layer, flight, style, lit)
+    lookouts(bm, layer, m, style, lit)
+    camp(bm, layer, m, style)
+    new_object("mountain_sights", bm, materials, collection)
+
+
+def hillside_stairs(bm, layer, lot, a, b, width: float = 2.4) -> None:
+    """A flight up to every terrace, on the one below, and paving between the flights."""
+    run = math.dist(a, b)
+    d = ((b[0] - a[0]) / run, (b[1] - a[1]) / run)
+    bases = [base * MM + CURB for base, _ in lot["terraces"]]
+    # Where each wall crosses the stairs.
+    cuts = [0.0]
+    for _, polygon in lot["terraces"][:-1]:
+        along = [(x * MM - a[0]) * d[0] + (y * MM - a[1]) * d[1] for x, y in polygon]
+        cuts.append(min(run, max(along)))
+    cuts.append(run)
+
+    def piece(s0: float, s1: float, z0: float, z1: float, side, top) -> None:
+        corners = [(a[0] + d[0] * s - d[1] * w, a[1] + d[1] * s + d[0] * w)
+                   for s, w in ((s0, -width / 2), (s1, -width / 2), (s1, width / 2),
+                                (s0, width / 2))]  # fmt: skip
+        add_slab(bm, layer, corners, z0, z1, side, top)
+
+    for k, low in enumerate(bases):
+        start, end = cuts[k], cuts[k + 1]
+        deep = end - start
+        rise = bases[k + 1] - low if k + 1 < len(bases) else 0.0
+        flight = min(rise * 0.9, deep * 0.8)
+        piece(start, end - flight, low - 0.1, low + 0.04, STONE, STONE)
+        steps = math.ceil(rise / 0.35)
+        for i in range(steps):
+            piece(end - flight + flight * i / steps, end - flight + flight * (i + 1) / steps,
+                  low - 0.1, low + rise * (i + 1) / steps, ROCK_PALE,
+                  STONE if i % 2 else ROCK_PALE)  # fmt: skip
+
+
+def build_outcrops(plan, materials, collection) -> None:
+    """Bare rocks breaking through the meadows and the parks of a rocky city."""
+    if not plan["outcrops"]:
+        return
+    relief = Relief(plan)
+    bm, layer = new_bmesh()
+    for x_mm, y_mm, r_mm, h_mm in plan["outcrops"]:
+        boulder(bm, layer, (x_mm * MM, y_mm * MM), relief.at(x_mm, y_mm) - 1.2, r_mm * MM,
+                h_mm * MM + 1.2, x_mm * 7 + y_mm, (ROCK, ROCK_DARK, ROCK_MOSS))  # fmt: skip
+    new_object("outcrops", bm, materials, collection)
+
+
+def boulder(bm, layer, centre, z0: float, r: float, h: float, seed: int, colours) -> None:
+    """A faceted rock: jittered rings of seven corners narrowing to an off-centre top."""
+    sides, rings = 7, []
+    shares = ((0.0, 1.0), (0.45, 0.92), (0.8, 0.62), (1.0, 0.28))
+    for k, (up, wide) in enumerate(shares):
+        ring = []
+        for i in range(sides):
+            n = mix32(seed, k * 31 + i)
+            a = 2 * math.pi * (i + (n % 100) / 260) / sides
+            q = r * wide * (0.78 + (n // 100 % 100) / 230)
+            z = z0 + h * up - (h * 0.12 * (n // 10_000 % 100) / 100 if k else 0.0)
+            ring.append((centre[0] + q * math.cos(a), centre[1] + q * math.sin(a), z))
+        rings.append(ring)
+    for k in range(len(rings) - 1):
+        for i in range(sides):
+            j = (i + 1) % sides
+            a, b, c, d = rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i]
+            colour = colours[(mix32(seed, 200 + k * 9 + i) % 5) // 2]
+            add_face(bm, layer, (a, b, c), colour)
+            add_face(bm, layer, (a, c, d), colour)
+    add_face(bm, layer, rings[-1], colours[-1])
+
+
+class Shore:
+    """A sea cliff's own frame: `a` metres along the shore, `out` metres out to sea."""
+
+    def __init__(self, plan) -> None:
+        x0, y0, x1, y1 = rect_m(plan["site"]["rect"])
+        self.side = plan["water"]["side"]
+        strip = [rect_m(r) for r in plan["site"]["promenade"]]
+        self.along_x = self.side in ("north", "south")
+        self.low, self.high = (x0, x1) if self.along_x else (y0, y1)
+        k = {"north": 3, "south": 1, "east": 2, "west": 0}[self.side]
+        self.sign = 1 if self.side in ("north", "east") else -1
+        self.edge = (max if self.sign > 0 else min)(r[k] for r in strip)
+
+    def point(self, a: float, out: float, z: float) -> tuple[float, float, float]:
+        v = self.edge + self.sign * out
+        return (a, v, z) if self.along_x else (v, a, z)
+
+    def face(self, bm, layer, corners, colour, material: int = BASE) -> None:
+        """Corners seen from the sea counter-clockwise when `a` grows to the right."""
+        flip = self.side in ("north", "west")
+        points = [self.point(*c) for c in corners]
+        add_face(bm, layer, points[::-1] if flip else points, colour, material)
+
+    def box(self, bm, layer, a0, a1, o0, o1, z0, z1, side, top) -> None:
+        p, q = self.point(a0, o0, 0)[:2], self.point(a1, o1, 0)[:2]
+        rect = (min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1]))
+        add_box(bm, layer, rect, z0, z1, side, top)
+
+    def span(self, rect) -> tuple[float, float]:
+        r = rect_m(rect[:4])
+        return (r[0], r[2]) if self.along_x else (r[1], r[3])
+
+
+def cliff_jetty(plan, rect) -> list[int]:
+    """The part of a jetty out at sea: under a cliff it starts at the cliff's foot."""
+    shore = Shore(plan)
+    out = list(rect)
+    k = {"north": 1, "south": 3, "east": 0, "west": 2}[shore.side]
+    out[k] = round(shore.edge / MM)
+    return out
+
+
+def build_cliff(plan, materials, collection) -> None:
+    """The rock face from the promenade down to the sea, its parapet, a stair to the jetty,
+    the hamlet on its ledges and the sea stacks (docs/plan-format.md, "Sea cliffs")."""
+    if not plan["traits"]["cliffs"]:
+        return
+    shore = Shore(plan)
+    life = plan["water_life"]
+    top = plan["site"]["elevation"]["cliff"] * MM + CURB
+    seed = int(plan["terrain_seed"][:8], 16) % 1_000_003
+    bm, layer = new_bmesh()
+    count = max(2, round((shore.high - shore.low) / CLIFF_STEP))
+    foot = GROUND_BOTTOM
+
+    def corner(i: int, row: int):
+        """A corner of the face: it juts out further towards the water, in buttresses."""
+        n = mix32(seed, i * 17 + row)
+        share = CLIFF_ROWS[row]
+        buttress = 0.5 + 0.5 * math.sin(i * 0.9 + seed % 7) * math.sin(i * 0.37)
+        out = 0.12 + (1 - share) * (0.9 + 1.9 * buttress) + (n % 100) / 110 * (row < 5)
+        a = shore.low + (shore.high - shore.low) * i / count
+        if 0 < i < count and row < 5:
+            a += ((n // 100) % 100 / 100 - 0.5) * CLIFF_STEP * 0.45
+        return (a, out, foot + (top - foot) * share)
+
+    for i in range(count):
+        for row in range(len(CLIFF_ROWS) - 1):
+            a, b = corner(i, row), corner(i + 1, row)
+            c, d = corner(i + 1, row + 1), corner(i, row + 1)
+            for k, tri in enumerate(((a, b, c), (a, c, d))):
+                n = mix32(seed, i * 5 + row * 7919 + k)
+                green = row >= 3 and n % 6 == 0
+                shore.face(bm, layer, tri, ROCK_MOSS if green else
+                           CLIFF_ROCK[(row + n % 3) % len(CLIFF_ROCK)])  # fmt: skip
+        a, b = corner(i, 5), corner(i + 1, 5)
+        shore.face(bm, layer, (a, b, (b[0], 0.0, top), (a[0], 0.0, top)), CLIFF_ROCK[2])
+        # Foam where the waves break on the rocks.
+        wash = WATER_LEVEL + 0.012
+        a, b = corner(i, 1), corner(i + 1, 1)
+        shore.face(bm, layer, ((a[0], 0.2, wash), (a[0], a[1] + 1.3, wash),
+                               (b[0], b[1] + 1.3, wash), (b[0], 0.2, wash))[::-1],
+                   FOAM, GLOSS)  # fmt: skip
+    for i, flip in ((0, False), (count, True)):
+        # Where the slab is cut, the rock's own profile closes the face.
+        profile = [corner(i, row) for row in range(len(CLIFF_ROWS))]
+        profile += [(profile[0][0], 0.0, top), (profile[0][0], 0.0, foot)]
+        shore.face(bm, layer, profile[::-1] if flip else profile, CLIFF_ROCK[1])
+    gaps = [shore.span(r) for r in life["jetties"]]
+    for a, b in _runs(shore.low, shore.high, gaps):
+        shore.box(bm, layer, a, b, -0.45, 0.0, top, top + 0.85, TERRACE_WALL, STONE)
+    for rect in life["jetties"]:
+        a0, a1 = shore.span(rect)
+        steps = max(4, round((top - CURB) / 0.42))
+        reach = min(12.0, (top - CURB) * 1.15)
+        for k in range(steps):
+            shore.box(bm, layer, a0 + 0.4, a1 - 0.4, reach * k / steps, reach * (k + 1) / steps,
+                      foot, top - (top - CURB) * (k + 1) / steps, TERRACE_WALL, STONE)  # fmt: skip
+    hamlet = life["hamlet"] or {"ledges": [], "houses": []}
+    for k, ledge in enumerate(hamlet["ledges"]):
+        x0, y0, x1, y1 = rect_m(ledge[:4])
+        level = ledge[4] * MM
+        add_box(bm, layer, (x0, y0, x1, y1), foot, level, CLIFF_ROCK[k % 2], TERRACE_WALL)
+        # Rough rock against the ledge's walls.
+        for i in range(10):
+            n = mix32(seed + k, i)
+            t = (n % 100) / 100
+            spots = ((x0 + (x1 - x0) * t, y0), (x0 + (x1 - x0) * t, y1),
+                     (x0, y0 + (y1 - y0) * t), (x1, y0 + (y1 - y0) * t))  # fmt: skip
+            r = 0.7 + (n // 100 % 100) / 130
+            boulder(bm, layer, spots[i % 4], foot, r, (level - foot) * (0.45 + t * 0.4), n,
+                    CLIFF_ROCK[:3])  # fmt: skip
+    new_object("cliff", bm, materials, collection)
+    bm, layer = new_bmesh()
+    for k, house in enumerate(hamlet["houses"]):
+        cliff_house(bm, layer, house, plan, shore, seed + k)
+    new_object("hamlet", bm, materials, collection)
+    bm, layer = new_bmesh()
+    for x, y, r, h in life["stacks"]:
+        c = (x * MM, y * MM)
+        boulder(bm, layer, c, foot, r * MM, h * MM - foot, x * 7 + y, CLIFF_ROCK[:2] + (ROCK_MOSS,))
+        add_prism(bm, layer, c, WATER_LEVEL, WATER_LEVEL + 0.012, r * MM + 0.9, r * MM + 0.9, 10,
+                  FOAM, GLOSS)  # fmt: skip
+    new_object("sea_stacks", bm, materials, collection)
+
+
+def cliff_house(bm, layer, house, plan, shore: Shore, seed: int) -> None:
+    """A tall narrow fisherman's house: painted walls, shuttered windows and a tiled roof."""
+    rect = rect_m(house[:4])
+    base, floors = house[4] * MM, house[5]
+    palette = plan["traits"]["palette"]
+    wall = oklch(palette["walls"][house[6]])
+    shutter = SHUTTERS[mix32(seed, 1) % len(SHUTTERS)]
+    lit = plan["lighting"]["lamps_on"]
+    top = base + floors * 2.9 + 0.3
+    add_box(bm, layer, rect, base, top, wall, wall)
+    if mix32(seed, 2) % 3:
+        add_hip(bm, layer, rect, top, oklch(palette["roof"]))
+    else:
+        add_ring(bm, layer, rect, top, top + 0.7, 0.25, wall, wall)
+    # Windows on the three free sides; the fourth stands against the ledge above.
+    behind = {"north": (0, -1), "south": (0, 1), "east": (-1, 0), "west": (1, 0)}[shore.side]
+    for side in walls(rect):
+        if (round(side.nx), round(side.ny)) == behind:
+            continue
+        n = 2 if side.length > 3.4 else 1
+        for floor in range(floors):
+            for i in range(n):
+                t, half = (i + 0.5) / n, 0.42 / side.length
+                z = base + floor * 2.9 + 0.95
+                if floor == 0 and i == 0:
+                    side.quad(bm, layer, t - half, t + half, base, base + 2.1, 0.04, shutter)
+                    continue
+                glow = lit and mix32(seed, floor * 7 + i + round(side.nx * 3 + side.ny)) % 3 > 0
+                glass, material = (LIT_WINDOW, EMISSIVE) if glow else (CURTAIN_GLASS, BASE)
+                side.quad(bm, layer, t - half, t + half, z, z + 1.25, 0.04, glass, material)
+                for s in (-1, 1):
+                    m = t + s * half * 1.45
+                    side.quad(bm, layer, m - half * 0.4, m + half * 0.4, z, z + 1.25, 0.06,
+                              shutter)  # fmt: skip
 
 
 # --------------------------------------------------------------------------------- scene
@@ -7925,31 +10752,38 @@ def clear_scene() -> None:
 def frame_points(plan) -> list[Vector]:
     """Points the frame must hold: the slab's top rim over the hills and its bottom
     corners, and the top corners of every building volume and landmark."""
-    relief = Relief(plan)
+    relief, ground = Relief(plan), Ground(plan)
     x0, y0, x1, y1 = plan["site"]["rect"]
     bottom = GROUND_BOTTOM - slab_depth(plan)
     points = [Vector((x * MM, y * MM, bottom)) for x in (x0, x1) for y in (y0, y1)]
     step = relief.step
     rim = [(x, y) for x in range(x0, x1 + 1, step) for y in (y0, y1)]
     rim += [(x, y) for y in range(y0, y1 + 1, step) for x in (x0, x1)]
-    points += [Vector((x * MM, y * MM, 0.1 + relief.at(x, y))) for x, y in rim]
+    points += [Vector((x * MM, y * MM, 0.1 + relief.at(x, y)
+                       + ground.cut(x * MM, y * MM))) for x, y in rim]  # fmt: skip
     for entry in plan["blocks"]:
         for lot in entry["lots"]:
+            if lot["use"] in ("sight", "stack"):
+                # Masts and spires rise over a sight's own height.
+                high = lot[lot["use"]]["height"] * MM
+                z = CURB + lot["base"] * MM + (high * 1.4 + 5.0 if lot["use"] == "sight"
+                                               else high + 12.0)  # fmt: skip
+                points += [Vector((x, y, z)) for x, y in poly_m(lot["polygon"])]
             if lot["use"] != "build":
                 continue
             frame = Frame(lot["building"]["frame"])
             for tier in lot["building"]["tiers"]:
                 if "polygon" in tier:
-                    z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
+                    z = CURB + (lot["base"] + tier["z"][1]) * MM + ROOF_ALLOWANCE
                     points += [Vector((x, y, z)) for x, y in poly_m(tier["polygon"])]
                     continue
                 rx0, ry0, rx1, ry1 = rect_m(tier["rect"])
-                z = CURB + tier["z"][1] * MM + ROOF_ALLOWANCE
+                z = CURB + (lot["base"] + tier["z"][1]) * MM + ROOF_ALLOWANCE
                 points += [Vector((*frame.world(x, y), z)) for x in (rx0, rx1)
                            for y in (ry0, ry1)]  # fmt: skip
     for lm in plan["landmarks"]:
         lx0, ly0, lx1, ly1 = rect_m(lm["rect"])
-        z = CURB + lm["height"] * MM
+        z = CURB + (lm["base"] + lm["height"]) * MM
         points += [Vector((x, y, z)) for x in (lx0, lx1) for y in (ly0, ly1)]
     return points
 
@@ -8155,6 +10989,11 @@ def use_engine(scene, engine: str) -> None:
         # CPU path tracing needs no GPU; a few samples are enough for flat low-poly shading.
         scene.cycles.device = "CPU"
         scene.cycles.samples = CYCLES_SAMPLES
+        # Nor may compositing or the .blend's thumbnail open a GPU context: on a Windows
+        # machine without a graphics driver that crashes Blender.
+        scene.render.compositor_device = "CPU"
+        scene.render.compositor_denoise_device = "CPU"
+        bpy.context.preferences.filepaths.file_preview_type = "NONE"
     if engine == "EEVEE":
         # Screen-space ray tracing and fast GI give the soft contact shadows of a diorama.
         scene.eevee.use_raytracing = True
@@ -8392,12 +11231,15 @@ def highlight_block(plan, index: int, materials) -> None:
             tree.links.new(dim.outputs["Fac"], glow.inputs[0])
             tree.links.new(glow.outputs[0], principled.inputs["Emission Strength"])
     lots = plan["blocks"][index]["lots"]
-    tops = [t["z"][1] * MM for lot in lots if lot["use"] == "build"
+    tops = [(lot["base"] + t["z"][1]) * MM for lot in lots if lot["use"] == "build"
             for t in lot["building"]["tiers"]]  # fmt: skip
-    tops += [lm["height"] * MM for lm in plan["landmarks"] if lm["block"] == index]
+    tops += [(lm["base"] + lm["height"]) * MM for lm in plan["landmarks"] if lm["block"] == index]
     top = CURB + max(tops, default=0.0) + 14.0
     bm, layer = new_bmesh()
-    add_ring(bm, layer, (x0, y0, x1, y1), CURB, CURB + 0.25, 0.8, MARKER, MARKER)
+    ground = Ground(plan)
+    feet = [ground.at(x, y) for x in (x0, x1) for y in (y0, y1)]
+    add_ring(bm, layer, (x0, y0, x1, y1), CURB + min(feet), CURB + max(feet) + 0.25, 0.8, MARKER,
+             MARKER)  # fmt: skip
     centre = ((x0 + x1) / 2, (y0 + y1) / 2)
     add_prism(bm, layer, centre, top, top + 9.0, 0.0001, 3.2, 12, MARKER, EMISSIVE)
     add_blob(bm, layer, centre, top + 8.0, top + 15.0, 3.8, 12, MARKER)
@@ -8487,6 +11329,8 @@ def main(argv: list[str]) -> None:
     collection = bpy.context.scene.collection
     carved = build_ground(plan, materials, collection)
     carved += build_blocks(plan, materials, collection)
+    build_hillsides(plan, materials, collection)
+    build_massifs(plan, materials, collection)
     build_water(plan, materials, collection, carved)
     build_props(plan, materials, collection)
     build_street_life(plan, materials, collection)
@@ -8502,6 +11346,9 @@ def main(argv: list[str]) -> None:
     build_pastures(plan, materials, collection)
     build_peaks(plan, materials, collection)
     water_gates(plan, materials, collection)
+    build_outcrops(plan, materials, collection)
+    raise_city(plan)
+    build_cliff(plan, materials, collection)
     framing = setup_scene(plan, args.engine, args.resolution)
     if args.holograms_in_glb:
         add_holograms(plan, collection)

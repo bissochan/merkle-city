@@ -1,9 +1,11 @@
 """The medieval style: castle, houses, cathedrals, fields, walls, gallows and forests."""
 
 from collections import Counter
+from hashlib import sha256
 
 from style_cities import styled_plans
 
+from merkle_city.core.plan import build_plan
 from merkle_city.core.styles import MEDIEVAL
 from merkle_city.core.validate import validate_plan
 
@@ -35,3 +37,11 @@ def test_medieval_towns_are_valid_and_medieval():
         seen["gallows"] += any(lm["kind"] == "gallows" for lm in plan["landmarks"])
     assert seen["timber"] and seen["thatch"] and seen["cathedral"] and seen["field"], seen
     assert 0 < seen["walls"] < len(plans) and seen["gallows"] >= len(plans) // 3, seen
+
+
+def test_the_moat_stays_out_of_the_sea():
+    # A radial seafront whose sea wall stands closer to the water than a moat is wide.
+    salt = bytes.fromhex("838d25b2abf23cb8")
+    plan = build_plan([sha256(salt + i.to_bytes(4, "big")).digest() for i in range(14)])
+    assert plan["water"]["kind"] == "sea" and plan["moat"]
+    assert validate_plan(plan) == []
