@@ -29,6 +29,8 @@ interface Summary {
   time_of_day: string;
   layout: string;
   water: string;
+  terrain: string;
+  sights: string[];
   landmarks: string[];
   blocks: number;
   leaves: number;
@@ -64,6 +66,7 @@ if (REPO) {
 function badges(city: Summary): string {
   const water = city.water === 'none' ? 'inland' : city.water;
   const items = [city.style, city.season, city.time_of_day.replace('_', ' '), water, city.layout];
+  if (city.terrain !== 'flat') items.splice(1, 0, city.terrain);
   return items
     .map((item, k) => `<span class="badge${k === 0 ? ' brand' : ''}">${escape(item)}</span>`)
     .join('');
@@ -84,7 +87,7 @@ async function showCity(
   $<HTMLElement & { src: string }>('model').src = files.glb;
   $<HTMLImageElement>('viewer-png').src = files.png;
   $('viewer-badges').innerHTML = badges(city);
-  const landmarks = city.landmarks.map((k) => k.replace(/_/g, ' ')).join(', ');
+  const landmarks = [...city.landmarks, ...city.sights].map((k) => k.replace(/_/g, ' ')).join(', ');
   $('viewer-root').textContent = `root ${city.root} · ${city.blocks} blocks · ${landmarks}`;
   $<HTMLAnchorElement>('download-png').href = files.png;
   $<HTMLAnchorElement>('download-glb').href = files.glb;
@@ -96,10 +99,10 @@ async function showCity(
 
 interface GalleryCity extends Summary {
   folder: string;
+  section: 'styles' | 'mountains';
 }
 
 async function loadGallery() {
-  const grid = $('gallery-grid');
   let cities: GalleryCity[] = [];
   try {
     const response = await fetch(`${BASE}cities/index.json`);
@@ -113,19 +116,22 @@ async function loadGallery() {
     document.querySelector<HTMLElement>('a[href="#gallery"]')?.setAttribute('hidden', '');
     return;
   }
+  $('mountains').hidden = !cities.some((city) => city.section === 'mountains');
   for (const city of cities) {
+    const mountain = city.section === 'mountains';
+    const name = mountain ? `${city.style} mountain` : city.style;
     const folder = `${BASE}cities/${city.folder}/`;
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'card city-card';
-    card.innerHTML = `<img src="${folder}city.png" alt="A ${escape(city.style)} city" loading="lazy" />
-      <div class="meta"><span class="name">${escape(city.style)}</span>
+    card.innerHTML = `<img src="${folder}city.png" alt="A ${escape(city.style)} city${mountain ? ' around a mountain' : ''}" loading="lazy" />
+      <div class="meta"><span class="name">${escape(name)}</span>
       <div class="badges">${badges(city)}</div>
       <span class="mono root">${city.root.slice(0, 16)}…</span></div>`;
     card.addEventListener('click', () =>
-      void showCity(city, { png: `${folder}city.png`, glb: `${folder}city.glb`, plan: `${folder}plan.json` }, `A ${city.style} city`),
+      void showCity(city, { png: `${folder}city.png`, glb: `${folder}city.glb`, plan: `${folder}plan.json` }, `A ${city.style} ${mountain ? 'mountain' : 'city'}`),
     );
-    grid.append(card);
+    $(mountain ? 'mountains-grid' : 'gallery-grid').append(card);
   }
 }
 

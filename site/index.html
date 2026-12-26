@@ -44,6 +44,7 @@
           low-poly city, built in Blender. The same data always gives the same city, and
           similar data gives similar cities, from today's colourful towns to cyberpunk
           megablocks, Roman insulae, medieval villages, overgrown ruins and Asian valleys.
+          One city in four climbs a hillside or grows around a mountain.
         </p>
         <div class="actions">
           <a class="button primary" href="#build">Build your city</a>
@@ -56,6 +57,18 @@
         <h2 id="gallery-title">One city per style</h2>
         <p class="muted">Each built from a bare merkle root. Pick one to turn it around in 3D.</p>
         <div class="grid" id="gallery-grid"></div>
+      </section>
+
+      <section class="section" id="mountains" aria-labelledby="mountains-title" hidden>
+        <p class="eyebrow">// mountains</p>
+        <h2 id="mountains-title">A mountain in town</h2>
+        <p class="muted">
+          Some roots raise a mountain among the blocks, with a road in hairpins, streets in
+          tunnels and houses in the rock. Its bridge, its main sight and its way up follow the
+          city's style: a rope bridge and a refuge, a neon sign and a cable car, a red bridge
+          and a hanging temple.
+        </p>
+        <div class="grid" id="mountains-grid"></div>
       </section>
 
       <section class="section" id="viewer" aria-labelledby="viewer-title" hidden>
@@ -163,7 +176,7 @@
             <h3>A plan from the root</h3>
             <p class="muted small">
               The root seeds integer-only random streams: style, season, time of day, water,
-              layout, streets, lots, buildings and landmarks. The plan is a JSON document with
+              terrain, layout, streets, lots, buildings and landmarks. The plan is a JSON document with
               its own hash, identical on every machine.
             </p>
           </article>

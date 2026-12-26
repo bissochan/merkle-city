@@ -107,7 +107,7 @@ code, pre, .mono { font-family: var(--font-mono); }
 .grid { display: grid; gap: 1rem; margin-top: 1.25rem; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
 .grid.three { grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
 
-.city-card { padding: 0; overflow: hidden; cursor: pointer; text-align: left; font: inherit; border: 0; transition: box-shadow 0.15s, transform 0.15s; }
+.city-card { display: flex; flex-direction: column; justify-content: flex-start; padding: 0; overflow: hidden; cursor: pointer; text-align: left; font: inherit; border: 0; transition: box-shadow 0.15s, transform 0.15s; }
 .city-card:hover { box-shadow: 0 0 0 1px var(--brand); }
 .city-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--muted); }
 .city-card .meta { padding: 0.75rem 0.875rem 0.875rem; display: flex; flex-direction: column; gap: 0.375rem; }

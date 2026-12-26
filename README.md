@@ -107,8 +107,8 @@ runs the CLI on the current folder.
 
 ## Website
 
-`site/` is a static site (Vite, TypeScript): a gallery of one city per style with a 3D
-viewer (model-viewer, Draco decoder self-hosted), and a form that computes the merkle
+`site/` is a static site (Vite, TypeScript): a gallery of one city and one mountain per
+style with a 3D viewer (model-viewer, Draco decoder self-hosted), and a form that computes the merkle
 root of text lines, files or a folder in the browser, exactly as the CLI does, then asks
 a builder to make the city.
 
@@ -118,8 +118,8 @@ a builder to make the city.
   `GET /api/cities/{id}/city.png|city.glb|plan.json`. A city's id is its plan hash, so
   the same input is built once; one city is built at a time. Limits and paths are set
   in `.env` (see `.env.example`); `ALLOWED_ORIGINS` lets the GitHub Pages site call it.
-- **Gallery**: `uv run python scripts/build_gallery.py` renders one city per style into
-  `site/public/cities/` (not tracked); an image built after it includes the gallery, and
+- **Gallery**: `uv run python scripts/build_gallery.py` renders one city and one mountain
+  per style into `site/public/cities/` (not tracked); an image built after it includes the gallery, and
   a site without one leaves the section out.
 - **Development**: `cd site && npm ci && npm run dev` proxies `/api` to a local
   `merkle-city-web`; `npm test` checks the browser's merkle root against the
