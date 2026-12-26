@@ -35,6 +35,7 @@ def summary(plan: dict[str, Any]) -> dict[str, Any]:
         "water": plan["water"]["kind"],
         "terrain": _terrain(plan),
         "sights": _sights(plan),
+        "view": traits["view"],
         "landmarks": [lm["kind"] for lm in plan["landmarks"]],
         "algorithm": plan["algorithm"],
     }

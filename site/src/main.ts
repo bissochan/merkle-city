@@ -1,6 +1,7 @@
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
 import './styles.css';
+import type { ModelViewerElement } from '@google/model-viewer';
 import { code, loader, moon, sun } from './icons';
 import { fileLeaves, hex, lineLeaves, merkleRoot, type NamedFile } from './merkle';
 
@@ -31,6 +32,7 @@ interface Summary {
   water: string;
   terrain: string;
   sights: string[];
+  view: string;
   landmarks: string[];
   blocks: number;
   leaves: number;
@@ -76,6 +78,16 @@ function escape(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/** The render's camera heading for each `view` trait, and its tilt (VIEW_YAW and CAMERA_TILT in
+ *  blender/build.py): model-viewer measures both angles the same way. */
+const VIEW_YAW: Record<string, number> = {
+  southeast: 45,
+  northeast: 135,
+  northwest: 225,
+  southwest: 315,
+};
+const CAMERA_TILT = 58;
+
 async function showCity(
   city: Summary,
   files: { png: string; glb: string; plan: string },
@@ -84,7 +96,11 @@ async function showCity(
   $('viewer').hidden = false;
   $('viewer-title').textContent = title;
   await loadViewer();
-  $<HTMLElement & { src: string }>('model').src = files.glb;
+  const model = $<ModelViewerElement>('model');
+  // Open from the side of the picture, also after the visitor has turned the last city.
+  model.cameraOrbit = `${VIEW_YAW[city.view] ?? 45}deg ${CAMERA_TILT}deg auto`;
+  model.src = files.glb;
+  model.jumpCameraToGoal();
   $<HTMLImageElement>('viewer-png').src = files.png;
   $('viewer-badges').innerHTML = badges(city);
   const landmarks = [...city.landmarks, ...city.sights].map((k) => k.replace(/_/g, ' ')).join(', ');

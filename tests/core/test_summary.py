@@ -16,4 +16,5 @@ def test_the_summary_names_the_terrain_and_the_sights_of_the_mountain():
     slope = city("513cb4efbc83075adb2b4714322cd7d07079413b238ef2f364c2964d1cdd334b")
     assert (slope["terrain"], slope["sights"]) == ("hillside", [])
     mountain = city("d4070709f08b49fac22a10df4cbcf60a5eda08b0d82ac083a4aa3dc54a3d7ccd")
+    assert (flat["view"], slope["view"]) == ("southwest", "northeast")
     assert mountain["terrain"] == "mountain" and mountain["sights"][0] == "relay"
